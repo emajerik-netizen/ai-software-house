@@ -1,6 +1,6 @@
 # AI Software House for Claude Code
 
-**macOS & Linux (Windows: planned for v0.3)**
+**macOS, Linux and Windows 10/11 (beta)**
 
 [![test](https://github.com/emajerik-netizen/ai-software-house/actions/workflows/test.yml/badge.svg)](https://github.com/emajerik-netizen/ai-software-house/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -65,7 +65,7 @@ All screenshots show **synthetic demo data** (`house.mjs dashboard --demo`), nev
 
 ## Requirements
 - Requires Claude Code (CLI, VS Code extension, or the Code tab of Claude Desktop) - plain Claude Desktop Chat and claude.ai are not supported. Install Claude Code: https://docs.claude.com/en/docs/claude-code/overview
-- macOS or Linux (Windows: planned for v0.3), Node.js >= 18. Node must be on the PATH of the shell that runs `install.sh`; its absolute path is written into the hooks, so **re-run `./install.sh` after switching or removing your Node version**.
+- macOS, Linux, Windows 10/11 (beta, CI-tested; WSL2 via the Linux installer), Node.js >= 18. Node must be on the PATH of the shell that runs `install.sh`; its absolute path is written into the hooks, so **re-run `./install.sh` after switching or removing your Node version**.
 - Claude Code >= 2.1.333 (the version this was tested with; the installer checks it, `--force` skips the check).
 - Optional: the third-party `graphify` tool for code-graph queries. Everything works without it.
 
@@ -77,6 +77,15 @@ echo 'alias aih="$HOME/.claude/ai-house/bin/aih"' >> ~/.zshrc   # the installer 
 ```
 Without the alias use the full path: `~/.claude/ai-house/bin/aih dashboard`. Then open a **new** Claude Code session.
 
+**Windows 10/11 (beta)** - PowerShell or cmd, no WSL needed (WSL2 users: use the Linux steps above inside WSL):
+```powershell
+git clone https://github.com/emajerik-netizen/ai-software-house.git; cd ai-software-house
+.\install.cmd --dry-run     # prints the plan, writes nothing (install.cmd needs no change to the PowerShell execution policy)
+.\install.cmd               # installs into %USERPROFILE%\.claude (everything is backed up first)
+& "$env:USERPROFILE\.claude\ai-house\bin\aih.cmd" dashboard
+```
+Windows details, the exact hook command format and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md#windows-10--11-beta).
+
 ## Quick install
 ```bash
 git clone https://github.com/emajerik-netizen/ai-software-house.git
@@ -84,7 +93,7 @@ cd ai-software-house
 ./install.sh --dry-run     # prints the plan, writes nothing
 ./install.sh               # installs into ~/.claude (backs everything up first)
 ```
-Flags: `--language en|sk`, `--statusline`, `--prefix aih-`, `--yes`, `--force`, `--detect-models`, `--dashboard-autostart` (macOS, default off). Step by step and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
+Flags: `--language en|sk`, `--statusline`, `--prefix aih-`, `--yes`, `--force`, `--detect-models`, `--dashboard-autostart` (macOS and Windows, default off), `--statusline-node` (Node status line on any OS; the default on Windows). Step by step and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
 
 The installer backs up every file it changes, never overwrites your own files (a name collision is skipped and reported),
 merges its hooks into `settings.json` without touching your other hooks or permissions, and adds one marked block to `CLAUDE.md`.
@@ -109,6 +118,7 @@ merges its hooks into `settings.json` without touching your other hooks or permi
 - **Short command:** the installer prints an alias suggestion, e.g. `echo 'alias aih="$HOME/.claude/ai-house/bin/aih"' >> ~/.zshrc`, or put `~/.claude/ai-house/bin` on your `PATH`. Then: `aih dashboard`, `aih status`, `aih agents`, `aih report tokens`, `aih models`.
 - **How the background mode works:** `house.mjs dashboard --background` starts the server detached, writes `~/.claude/ai-house/state/dashboard.pid.json` and a log next to it, and is idempotent (a second call only prints the URL). `--stop` verifies that the pid really serves the Control Center before it stops it, so a reused pid is never killed. Uninstall stops it too.
 - **macOS autostart (optional, default off):** `./install.sh --dashboard-autostart` writes a user-level LaunchAgent (`~/Library/LaunchAgents/com.ai-software-house.dashboard.plist`, runs at login, listens on `127.0.0.1` only). The installer does not load it; it prints the `launchctl bootstrap` command, or it starts at your next login. `./install.sh --dashboard-autostart=off` or `./uninstall.sh` removes it.
+- **Windows autostart (optional, default off):** `install.cmd --dashboard-autostart` writes `ai-house-dashboard.cmd` into your per-user Startup folder (no registry, no Task Scheduler, no admin rights); `--dashboard-autostart=off` and the uninstaller remove it.
 - **Linux autostart:** not installed automatically. Example `~/.config/systemd/user/ai-house-dashboard.service` (adjust the two paths, then `systemctl --user enable --now ai-house-dashboard`):
 ```ini
 [Unit]

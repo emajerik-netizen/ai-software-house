@@ -134,14 +134,20 @@ export function build({ days = 30, now = Date.now() } = {}) {
         break;
       }
       case 'agent.started': {
-        runs.set(e.agent_id, { agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, project: e.project, started: e.ts, status: 'RUNNING', usage: zeroU(), usd: 0, usdKnown: true });
+        // the current task of a running agent: SubagentStart carries no description, so link the latest not yet linked delegation (task.assigned)
+        // of the same subagent type in the same session, from 5 s before to 120 s after the start (DERIVED). The text is the short label of the CEO's brief.
+        const startMs = Date.parse(e.ts);
+        const cand = [...tasks.values()].filter((t) => !t.agent_id && !t.linked && t.session_id === e.session_id && (t.agent || 'general-purpose') === e.agent_type && startMs - Date.parse(t.created) >= -5000 && startMs - Date.parse(t.created) <= 120000).pop();
+        if (cand) cand.linked = true;
+        runs.set(e.agent_id, { agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, project: e.project, started: e.ts, status: 'RUNNING', usage: zeroU(), usd: 0, usdKnown: true,
+          task_id: cand?.task_id, description: cand?.description, descriptionQ: cand ? 'DERIVED' : 'UNAVAILABLE', background: cand?.background });
         if (s) s.agents++;
         break;
       }
       case 'agent.completed': {
         const r = runs.get(e.agent_id) || { agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, project: e.project, started: null, usage: zeroU(), usd: 0, usdKnown: true };
         if (!r.started && !r.agent_type) r.agent_type = 'internal (Claude Code)';
-        Object.assign(r, { status: 'COMPLETED', finished: e.ts, duration_ms: e.duration_ms, model: e.model, task_id: e.task_id, description: e.meta?.description, background: e.meta?.background, reads: e.meta?.reads });
+        Object.assign(r, { status: 'COMPLETED', finished: e.ts, duration_ms: e.duration_ms, model: e.model, task_id: e.task_id || r.task_id, description: e.meta?.description || r.description, descriptionQ: e.meta?.description ? 'MEASURED' : r.descriptionQ, background: e.meta?.background ?? r.background, reads: e.meta?.reads });
         runs.set(e.agent_id, r);
         const t = e.task_id && tasks.get(e.task_id);
         if (t) { t.agent_id = e.agent_id; t.model = e.model || t.model; if (r.background != null) t.background = r.background; if (t.status === 'IN_PROGRESS') { t.status = 'DONE'; t.finished = e.ts; t.duration_ms = e.duration_ms ?? (Date.parse(e.ts) - Date.parse(t.started)); } }

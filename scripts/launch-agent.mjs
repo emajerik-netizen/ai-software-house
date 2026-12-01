@@ -1,6 +1,7 @@
 // macOS LaunchAgent for the Control Center (optional, user level, default OFF). Pure functions, no side effects.
 // The server binds to 127.0.0.1 only; the agent just starts it at login (RunAtLoad), it does not restart it on exit.
-import { join } from 'node:path';
+import path from 'node:path';
+const join = path.posix.join; // the plist is macOS-only: always POSIX paths, whatever OS runs the code
 
 export const LAUNCH_AGENT_LABEL = 'com.ai-software-house.dashboard';
 export const launchAgentPath = (home) => join(home, 'Library', 'LaunchAgents', LAUNCH_AGENT_LABEL + '.plist');

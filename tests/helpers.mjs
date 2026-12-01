@@ -1,10 +1,17 @@
 // Test helpers: temporary HOME, running scripts with that HOME, reading fixtures. Never touches the real ~/.claude.
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
+export const IS_WIN = process.platform === 'win32';
+export const IS_MAC = process.platform === 'darwin';
+// environment for child processes with a temporary home (HOME for POSIX, USERPROFILE/APPDATA for Windows, where os.homedir() reads USERPROFILE)
+export const baseEnv = (home) => ({
+  PATH: process.env.PATH, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'),
+  ...(IS_WIN ? { SystemRoot: process.env.SystemRoot, windir: process.env.windir, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT, TEMP: process.env.TEMP, TMP: process.env.TMP } : {}),
+});
 export const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export function tempHome(prefix = 'aih-test-') {
@@ -16,7 +23,7 @@ export function tempHome(prefix = 'aih-test-') {
 export function run(script, args = [], { home, input, env = {} } = {}) {
   const r = spawnSync(process.execPath, [script, ...args], {
     input, encoding: 'utf8', timeout: 30000,
-    env: { PATH: process.env.PATH, HOME: home, ...env },
+    env: { ...baseEnv(home), ...env },
   });
   return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
 }
@@ -56,3 +63,36 @@ export function seedClaude(home) {
   writeFileSync(join(c, 'agents', 'code-reviewer.md'), 'foreign agent');
   return c;
 }
+
+// run the installed aih launcher: the POSIX script on macOS/Linux, `node aih.mjs` (what aih.cmd / aih.ps1 call) on Windows
+export function aihRunIn(home, args, env = {}) {
+  const bin = join(home, '.claude', 'ai-house', 'bin');
+  const [cmd, argv] = IS_WIN ? [process.execPath, [join(bin, 'aih.mjs'), ...args]] : [join(bin, 'aih'), args];
+  const r = spawnSync(cmd, argv, { encoding: 'utf8', timeout: 30000, env: { ...baseEnv(home), ...env } });
+  return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+}
+
+// a fake `claude` for the model probe: --version works, --model <alias> fails with model_not_found for the aliases in `missing`.
+// POSIX: a /bin/sh script (`extra` = extra shell lines). Windows: claude.cmd -> node fake script (`extra` is not supported there: pass '' or skip the test).
+export function fakeClaude(dir, missing, extra = '') {
+  mkdirSync(dir, { recursive: true });
+  if (IS_WIN) {
+    writeFileSync(join(dir, 'fake-claude.mjs'), `const a = process.argv.slice(2); if (a[0] === '--version') { console.log('2.1.400 (Claude Code)'); process.exit(0); }
+const model = a[a.indexOf('--model') + 1]; if (${JSON.stringify(missing)}.includes(model)) { console.error("API Error: 404 model_not_found: There's an issue with the selected model (" + model + ")"); process.exit(1); }
+console.log('OK');\n`);
+    writeFileSync(join(dir, 'claude.cmd'), `@"${process.execPath}" "${join(dir, 'fake-claude.mjs')}" %*\r\n`);
+    return dir;
+  }
+  const f = join(dir, 'claude');
+  writeFileSync(f, `#!/bin/sh
+case "$1" in --version) echo "2.1.400 (Claude Code)"; exit 0 ;; esac
+model=""; while [ $# -gt 0 ]; do [ "$1" = "--model" ] && model="$2"; shift; done
+${extra}
+for m in ${missing.join(' ')}; do
+  if [ "$m" = "$model" ]; then echo "API Error: 404 model_not_found: There's an issue with the selected model ($model)" >&2; exit 1; fi
+done
+echo OK
+`);
+  chmodSync(f, 0o755); return dir;
+}
+export const withFakeClaude = (home, missing = [], extra = '') => ({ PATH: fakeClaude(join(home, 'fakebin'), missing, extra) + delimiter + process.env.PATH, AIH_SKIP_LAUNCHCTL: '1' });

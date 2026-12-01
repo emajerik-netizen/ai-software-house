@@ -15,5 +15,15 @@
   "guard.deny.docs_only": "This agent may only write documentation (.md or docs/). Hand the implementation to a developer.",
   "guard.deny.settings": "A subagent must not change the Claude Code configuration or the security hooks.",
   "guard.deny.agent_files": "A subagent must not change agents, mode, approvals or the audit log.",
-  "guard.ask.env_write": "Writing to an .env file (secrets) - requires approval."
+  "guard.ask.env_write": "Writing to an .env file (secrets) - requires approval.",
+  "guard.deny.encoded_command": "PowerShell -EncodedCommand hides what runs and is forbidden.",
+  "guard.deny.exec_policy": "Weakening the PowerShell execution policy for the whole machine is forbidden.",
+  "guard.deny.disk_ops": "Formatting or wiping disks / deleting shadow copies is forbidden.",
+  "guard.deny.reg_delete": "Deleting registry keys under HKLM or a hive root is forbidden.",
+  "guard.ask.reg_delete": "Deleting registry keys - requires approval.",
+  "guard.ask.exec_policy": "Changing the PowerShell execution policy - requires approval.",
+  "guard.ask.diskpart": "diskpart changes disks and partitions - requires approval.",
+  "guard.ask.defender": "Changing Windows Defender protection - requires approval.",
+  "guard.ask.cloud_delete": "Deleting cloud resources - requires approval.",
+  "guard.deny.path_trick": "This file path form (device prefix or alternate data stream) is not allowed."
 }

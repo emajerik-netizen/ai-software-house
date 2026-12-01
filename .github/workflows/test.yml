@@ -7,9 +7,11 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: [18, 22]
     steps:
       - uses: actions/checkout@v4
@@ -18,3 +20,61 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
       - run: node scripts/prepublish-scan.mjs
+
+  # Real install on Windows into a throw-away profile (spaces + a diacritic in the path): install, start the Control Center through aih.cmd,
+  # fetch "/", stop it, uninstall, and compare the whole ~/.claude tree (the backups folder is the installer's own record and is excluded).
+  windows-install-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install -> dashboard -> uninstall in a temporary USERPROFILE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $profileDir = Join-Path $env:RUNNER_TEMP 'aih smoke Ž ü'
+          $claude = Join-Path $profileDir '.claude'
+          New-Item -ItemType Directory -Force -Path $claude | Out-Null
+          $env:USERPROFILE = $profileDir
+          $env:HOME = $profileDir
+          $env:APPDATA = Join-Path $profileDir 'AppData\Roaming'
+          $env:LOCALAPPDATA = Join-Path $profileDir 'AppData\Local'
+          Set-Content -LiteralPath (Join-Path $claude 'settings.json') -Value '{ "theme": "dark", "permissions": { "allow": ["Bash(dir)"] } }' -Encoding utf8
+          Set-Content -LiteralPath (Join-Path $claude 'CLAUDE.md') -Value '# My notes' -Encoding utf8
+          function Get-Tree([string]$root) {
+            Get-ChildItem -LiteralPath $root -Recurse -Force -File |
+              Where-Object { $_.FullName -notlike (Join-Path $root 'backups\*') } |
+              Sort-Object FullName |
+              ForEach-Object { '{0} {1}' -f $_.FullName.Substring($root.Length), (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          }
+          $before = @(Get-Tree $claude)
+
+          node scripts/install.mjs --yes
+          if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
+          $aih = Join-Path $claude 'ai-house\bin\aih.cmd'
+          if (-not (Test-Path -LiteralPath $aih)) { throw 'aih.cmd was not installed' }
+          $help = cmd /d /c "`"$aih`" help" | Out-String
+          if ($help -notmatch 'aih dashboard') { throw "aih help output unexpected: $help" }
+
+          try {
+            $start = cmd /d /c "`"$aih`" dashboard --port 0 --no-open" | Out-String
+            Write-Host $start
+            $m = [regex]::Match($start, 'http://127\.0\.0\.1:\d+/')
+            if (-not $m.Success) { throw 'no dashboard URL in the output' }
+            $page = curl.exe -fsS $m.Value | Out-String
+            if ($page -notmatch 'aih-token') { throw 'GET / did not return the Control Center page' }
+            Write-Host "GET / OK at $($m.Value)"
+          } finally {
+            cmd /d /c "`"$aih`" dashboard --stop"
+          }
+          $gone = cmd /d /c "`"$aih`" dashboard --status" | Out-String
+          if ($gone -notmatch 'not running') { throw "dashboard still running after --stop: $gone" }
+
+          node scripts/uninstall.mjs
+          if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }
+          $after = @(Get-Tree $claude)
+          $diff = Compare-Object -ReferenceObject $before -DifferenceObject $after
+          if ($diff) { $diff | Format-Table | Out-String | Write-Host; throw 'the ~/.claude tree differs after uninstall' }
+          Write-Host 'Smoke test passed: install, dashboard, uninstall leave the tree unchanged.'

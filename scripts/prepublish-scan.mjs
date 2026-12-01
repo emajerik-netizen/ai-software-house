@@ -4,11 +4,11 @@
 //   node scripts/prepublish-scan.mjs [dir]      (default: the repository root)
 // Optional manual step before publishing: `gitleaks detect` (if installed).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, dirname, relative, sep } from 'node:path';
+import { join, dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ROOT = process.argv[2] ? join(process.cwd(), process.argv[2]) : join(here, '..');
+const ROOT = process.argv[2] ? resolve(process.cwd(), process.argv[2]) : join(here, '..');
 const SELF = join(here, 'prepublish-scan.mjs');
 
 const PATTERNS = [
@@ -29,13 +29,13 @@ try {
 const FORBIDDEN_NAMES = [/^\.env(\..+)?$/, /^manual\.json$/, /^audit\.jsonl$/];
 const FORBIDDEN_DIRS = new Set(['events', 'state']);
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'graphify-out']);
-const SKIP_REL = [`docs${sep}internal`];
+const SKIP_REL = ['docs/internal'];
 
 const findings = [];
 function walk(dir) {
   let entries = []; try { entries = readdirSync(dir); } catch { return; }
   for (const e of entries.sort()) {
-    const p = join(dir, e); const r = relative(ROOT, p);
+    const p = join(dir, e); const r = relative(ROOT, p).split(sep).join('/'); // report with '/' on every OS
     let st; try { st = statSync(p); } catch { continue; }
     if (st.isDirectory()) {
       if (SKIP_DIRS.has(e) || SKIP_REL.includes(r)) continue;

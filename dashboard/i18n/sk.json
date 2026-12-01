@@ -434,6 +434,8 @@
   "{0} h {1} min ago": "pred {0} h {1} min",
   "no report for a long time": "dlho bez hlásenia",
   "Report history ({0})": "História hlásení ({0})",
+  "Task: ": "Úloha: ",
+  "short label from the CEO's delegation brief": "krátky popis zo zadania CEO",
   "Reports from subordinates": "Hlásenia podriadených",
   "No subordinate agent is running right now.": "Momentálne nebeží žiadny podriadený agent.",
   "{0} active subordinates are reporting progress": "{0} aktívnych podriadených hlási priebeh",

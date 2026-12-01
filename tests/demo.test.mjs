@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import http from 'node:http';
-import { REPO, tempHome } from './helpers.mjs';
+import { REPO, tempHome, baseEnv } from './helpers.mjs';
 
 let child, port, home, html;
 const get = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
@@ -19,7 +19,7 @@ before(async () => {
   // a "real" activity log with a sentinel: demo mode must never read it
   const root = join(home, '.claude', 'ai-house'); mkdirSync(join(root, 'events'), { recursive: true });
   writeFileSync(join(root, 'events', new Date().toISOString().slice(0, 7) + '.jsonl'), JSON.stringify({ v: 1, id: 'x', type: 'session.started', ts: new Date().toISOString(), session_id: 'REAL-SENTINEL', project: 'real/secret-project' }) + '\n');
-  child = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '--demo', '--port', '0', '--no-open'], { env: { PATH: process.env.PATH, HOME: home }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '--demo', '--port', '0', '--no-open'], { env: baseEnv(home), stdio: ['ignore', 'pipe', 'pipe'] });
   port = await new Promise((resolve, reject) => {
     let buf = ''; const t = setTimeout(() => reject(new Error('no start: ' + buf)), 15000);
     child.stdout.on('data', (c) => { buf += c; const m = /127\.0\.0\.1:(\d+)\//.exec(buf); if (m) { clearTimeout(t); resolve(Number(m[1])); } });
