@@ -90,7 +90,7 @@ if (man?.launchAgent && man.launchAgent.path === LA) {
 if (!DRY) { for (const f of ['dashboard.pid.json', 'dashboard.log']) { try { rmSync(join(AIH, 'state', f), { force: true }); } catch { /* ignore */ } } try { rmdirSync(join(AIH, 'state')); } catch { /* not empty or absent */ } }
 
 // ---- data (activity log etc.) ----
-const DATA = ['events', 'state', 'manual.json', 'audit.jsonl', 'org.custom.json', 'backups'];
+const DATA = ['events', 'state', 'manual.json', 'audit.jsonl', 'org.custom.json', 'backups', 'factory-state', 'factory.local.json'];
 const present = DATA.filter((d) => existsSync(join(AIH, d)));
 if (present.length) {
   if (a['keep-data']) log(`  data kept in place (--keep-data): ${present.join(', ')}`);

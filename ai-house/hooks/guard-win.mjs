@@ -2,7 +2,7 @@
 // Used by guard.mjs on every platform (a Windows command can be proposed on any OS; the path logic always uses path.win32 so it is unit-tested on macOS/Linux).
 // A safety net, not a sandbox: it catches common destructive / remote-exec shapes; Claude Code's own permissions still apply.
 import path from 'node:path';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 
 const W = path.win32;
 const lc = (s) => String(s).toLowerCase();
@@ -267,7 +267,73 @@ export function normalizeWinFilePath(p) {
   const segs = rest.split('\\').map((x) => (x === '.' || x === '..' ? x : x.replace(/[. ]+$/, '')));
   return drive + segs.join('\\');
 }
-export function fileVerdict({ filePath, home, mode = 'default', isAgent = false, platform = process.platform, _real = false }) {
+// ---- Extension 4: factory store, project agent / settings files, shell rules ----
+// THREAT MODEL (read first): this is ACCIDENT / CASUAL-TAMPER FRICTION for a careless or shortcut-taking model. It is NOT protection against a
+// program deliberately written to evade it (a script file that is then run, string-built paths, forged events or headers). Tampering is made
+// harder to do by accident and detectable afterwards, not impossible. The real controls are independent review and the owner opening the artifact.
+export const STORE_NAMES = ['factory', 'factory.local.json', 'factory-state', 'events']; // below <AI_HOUSE_ROOT>
+
+// Is `filePath` inside the protected part of the AI House root? Two independent checks:
+//  1. lexical (case-folded, both slash kinds) against <aihRoot>/<name>
+//  2. file system (only when `platform` is the host platform): walk from the path up to "/" and compare (dev, ino) of every EXISTING ancestor with the
+//     inodes of the protected entries and of the root itself. This sees through symlinks, the macOS /System/Volumes/Data firmlink, case-insensitive
+//     volumes and hard links of the protected files, because the kernel decides what is "the same directory". A not-yet-existing protected
+//     directory is covered by "ancestor == root and the next path segment is a protected name". Errors never block (no verdict).
+export function storeVerdict({ filePath, aihRoot, cwd, home, platform = process.platform }) {
+  if (!aihRoot || !filePath) return false;
+  const api = platform === 'win32' ? path.win32 : path.posix;
+  const lcAll = (s) => String(s).toLowerCase();
+  const names = new Set(STORE_NAMES.map(lcAll));
+  const norm = (s) => api.resolve(String(s)).replace(/\\/g, '/').replace(/\/+$/, '');
+  const expand = (s) => String(s).replace(/^~(?=[\\/]|$)/, home || '');
+  let abs;
+  try { abs = api.resolve(cwd && (platform === 'win32' ? isWinAbs(cwd) : api.isAbsolute(cwd)) ? cwd : '/', expand(filePath)); } catch { return false; }
+  const rootN = lcAll(norm(aihRoot)); const absN = lcAll(norm(abs));
+  if (absN.startsWith(rootN + '/') && names.has(absN.slice(rootN.length + 1).split('/')[0])) return true; // 1. lexical
+  if (platform !== process.platform) return false;
+  try {
+    const id = (p) => { const s = statSync(p, { bigint: true }); return s.ino === 0n ? null : `${s.dev}:${s.ino}`; };
+    const rootId = (() => { try { return id(aihRoot); } catch { return null; } })();
+    const protectedIds = new Set();
+    for (const n of STORE_NAMES) { try { const i = id(api.join(aihRoot, n)); if (i) protectedIds.add(i); } catch { /* does not exist (yet) */ } }
+    if (!rootId && protectedIds.size === 0) return false;
+    // second candidate: the nearest existing ancestor resolved to its real location, then the rest appended
+    const cands = [abs];
+    try {
+      let d = abs; const rest = [];
+      for (;;) { try { const rp = realpathSync.native(d); cands.push(rest.length ? api.join(rp, ...rest.reverse()) : rp); break; } catch { const par = api.dirname(d); if (par === d) break; rest.push(api.basename(d)); d = par; } }
+    } catch { /* ignore */ }
+    for (const cand of cands) {
+      let d = cand; const segs = [];
+      for (let depth = 0; depth < 64; depth++) {
+        let cur = null; try { cur = id(d); } catch { /* does not exist */ }
+        if (cur) {
+          if (protectedIds.has(cur)) return true;
+          if (rootId && cur === rootId && segs.length && names.has(lcAll(segs[segs.length - 1]))) return true;
+        }
+        const par = api.dirname(d); if (par === d) break;
+        segs.push(api.basename(d)); d = par;
+      }
+    }
+  } catch { /* a guard error never blocks */ }
+  return false;
+}
+
+// `.claude/agents/**` and `.claude/settings*.json` of ANY project (lexical, case-folded; the real path of an existing file is judged too by the caller)
+const PROJECT_AGENT_RE = /(^|\/)\.claude\/(agents(\/|$)|settings[^/]*\.json$)/;
+// callers pass a path already folded for the platform (key()): case-insensitive on win32 / darwin, exact on linux
+export const isProjectAgentFile = (fp) => PROJECT_AGENT_RE.test(String(fp).replace(/\\/g, '/'));
+
+// the real location of the nearest existing ancestor + the not-yet-existing rest (host platform only); '' when unknown
+function realOf(p, api, platform) {
+  if (platform !== process.platform) return '';
+  try {
+    let d = api.resolve(String(p)); const rest = [];
+    for (;;) { try { return api.join(realpathSync.native(d), ...rest.reverse()); } catch { const par = api.dirname(d); if (par === d) return ''; rest.push(api.basename(d)); d = par; } }
+  } catch { return ''; }
+}
+
+export function fileVerdict({ filePath, home, mode = 'default', isAgent = false, platform = process.platform, aihRoot, cwd, _real = false }) {
   const api = platform === 'win32' ? path.win32 : path.posix;
   const ci = platform === 'win32' || platform === 'darwin';
   let input = String(filePath);
@@ -286,13 +352,84 @@ export function fileVerdict({ filePath, home, mode = 'default', isAgent = false,
   const expand = (p) => String(p).replace(/^~(?=[\\/]|$)/, home);
   const fp = key(expand(input));
   const H = (...x) => key(api.resolve(home, ...x));
+  // the factory store: all sessions, main session included (the CLI is the only writer)
+  if (!_real && storeVerdict({ filePath: input, aihRoot: aihRoot || api.join(home, '.claude', 'ai-house'), cwd, home, platform })) return { verdict: 'deny', why: 'guard.deny.store' };
   if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) return { verdict: 'deny', why: 'guard.deny.docs_only' };
   if (isAgent && (fp === H('.claude/settings.json') || fp.startsWith(H('.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
+  // the approvals store: agents deny, the main session is asked (it is only written by the house.mjs CLI)
+  if (!isAgent && fp === H('.claude/ai-house/manual.json')) return { verdict: 'ask', why: 'guard.ask.manual_store' };
   if (isAgent && (fp.startsWith(H('.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === H('.claude/ai-house', f)) || fp.startsWith(H('.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
+  // agent definitions and Claude Code settings of ANY project: agents deny, the main session is asked
+  if (isProjectAgentFile(fp) || isProjectAgentFile(key(realOf(input, api, platform) || '/'))) return { verdict: isAgent ? 'deny' : 'ask', why: isAgent ? 'guard.deny.project_agents' : 'guard.ask.project_agents' };
   if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
   // an existing file: also judge where it really is (junctions, symlinks, short names resolve here); the only file system access in this module
   if (platform === 'win32' && process.platform === 'win32' && !_real) {
     try { const rp = realpathSync.native(String(input)); if (key(rp) !== fp) { const v = fileVerdict({ filePath: rp, home, mode, isAgent, platform, _real: true }); if (v.verdict) return v; } } catch { /* does not exist (yet) */ }
   }
   return { verdict: null, why: null };
+}
+
+// ---- Extension 4: shell rules (pure; same threat model as above - friction against accidents, not against deliberate evasion) ----
+const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// a word that writes / changes files (POSIX + PowerShell + cmd), or a redirect once harmless stderr/null redirects are removed
+const WRITER_WORDS = /(?:^|[\s;&|(`'"])(?:\S*[\\/])?(?:tee|cp|mv|rm|ln|install|rsync|truncate|dd|touch|sponge|unlink|shred|perl|python3?|node|ruby|set-content|add-content|out-file|copy-item|move-item|remove-item|new-item|clear-content|rename-item|ri|del|erase|rd|rmdir|ren|move|copy|xcopy|robocopy|mklink|ni|cpi|mi|ac|sc)(?:\.exe)?(?=[\s;&|)`'"]|$)|\[(?:System\.)?IO\.File\]::(?:Write|Append|Copy|Move|Delete|Create|Open|Replace)|\bsed\s+(?:-\S*i|--in-place)|\bperl\s+-\S*i/i;
+export function isWriterCommand(cmd) {
+  const c = String(cmd).replace(/\d*>&\d+/g, ' ').replace(/\d*>>?\s*(\/dev\/null|nul)\b/gi, ' ').replace(/=>/g, ' ');
+  return c.includes('>') || WRITER_WORDS.test(c);
+}
+const POSTISH = /(?:^|\s)(?:--post-data\b|--post-file\b|--body-data\b|--body-file\b|--method[=\s]+['"]?(?!GET\b|HEAD\b)\w+|-[A-Za-z]+X['"]?\s*(?!GET\b|HEAD\b)\S+|-[A-Za-z]*[dFT](?![A-Za-z-])|-[A-Za-z]+[dFT](?=[@'"{\w])|-X\s*(?!GET\b|HEAD\b)\S+|--request[=\s]+(?!GET\b|HEAD\b)\S+|-d\b|--data(?:-\w+)?\b|--json\b|-F\b|--form\b|-T\b|--upload-file\b)|-Method\s+(?:Post|Put|Patch|Delete)\b|-Body\b|(?:^|[\s;&|])https?\s+(?:-\S+\s+)*(?:POST|PUT|PATCH|DELETE)\b|\b(?:requests|httpx|session|client)\.(?:post|put|patch|delete)\s*\(|\burllib\b[^\n]*\bdata\s*=|\burlopen\s*\([^)]*\bdata\s*=|\bmethod['"]?\s*[:=]\s*['"]?(?:POST|PUT|PATCH|DELETE)\b/i;
+const HOSTFORM = /(?:\b127(?:\.\d{1,3}){0,3}\b|\blocalhost\b|\[::1?\]|(?<![\w:])::1(?![\w:])|\b0\.0\.0\.0\b)/i;
+const HTTP_CLIENT = /\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|fetch|http\.request|requests\.\w+|httpx|axios)\b/i;
+const JS_RUNNERS = new Set(['node', 'nodejs', 'deno', 'bun', 'tsx', 'ts-node']);
+// does this command run inline JavaScript (-e / -p / --eval / --print / --input-type / --import / --require / -r / "-" / heredoc / stdin pipe)?
+// Flags are only read directly after the runner name (before the script path), so "node house.mjs ... -p x" is not inline. Recurses into bash -c "...".
+function runsInlineJs(cmd, depth = 0) {
+  for (const seg of splitSegments(String(cmd), false)) {
+    const toks = tokenizeWin(seg);
+    for (let i = 0; i < toks.length; i++) {
+      if (depth < 2 && /\s/.test(toks[i]) && /^-[a-z]*c$/.test(toks[i - 1] || '') && runsInlineJs(toks[i], depth + 1)) return true;
+      if (!JS_RUNNERS.has(baseName(toks[i]))) continue;
+      const rest = toks.slice(i + 1);
+      if (rest.some((x) => /^\d*<<?-?/.test(x))) return true; // heredoc / here-string / "< file"
+      if (baseName(toks[i]) === 'deno' && rest[0] === 'eval') return true;
+      let k = 0;
+      for (; k < rest.length && rest[k].startsWith('-') && rest[k] !== '-'; k++) {
+        if (/^(-e|-p|--eval|--print|--input-type.*|--import(=.*)?|--require(=.*)?|-r|-pe|-ep)$/.test(rest[k])) return true;
+      }
+      if (rest[k] === '-' || rest.length === 0) return true; // reads the program from stdin
+      break;
+    }
+  }
+  return false;
+}
+
+// -> { verdict: 'deny'|'ask'|null, why }.  ctx: { isAgent, aihRoot }
+// Rules (see the table in the extension 4 plan, 2.2): store writers (agents), AI House module imports / emit( from inline scripts (agents),
+// agent-definition + Claude Code settings writers (agents deny, main ask), dashboard token / POST decision / preview-frame (agents deny, main ask).
+// Read-only GETs, repo greps (no host in the command) and /api/state stay allowed.
+export function factoryShellVerdict(cmd, ctx = {}) {
+  const c = String(cmd || '');
+  const { isAgent = false, aihRoot } = ctx;
+  const res = (verdict, why) => ({ verdict, why });
+  const writer = isWriterCommand(c);
+  if (isAgent && writer) {
+    // the live AI House folder only: the repository's own ai-house/factory/ source folder is an ordinary project path
+    const rootRe = aihRoot ? `|${reEsc(String(aihRoot).replace(/\\/g, '/')).replace(/\//g, '[\\\\/]+')}` : '';
+    const live = new RegExp(`(?:\\.claude[\\\\/]+ai-house${rootRe}|AI_HOUSE_ROOT)`, 'i');
+    const names = /(?:^|[\s\/\\'"=:])(?:events|factory|factory-state|factory\.local\.json)(?=[\s\/\\'"]|$)/i;
+    if (/factory-state|factory\.local\.json/i.test(c) || (live.test(c) && names.test(c))) return res('deny', 'guard.deny.store_shell');
+  }
+  if (isAgent) {
+    const inline = runsInlineJs(c);
+    // emit( and AI House module paths only count in a command that runs inline JavaScript (a grep for "emit(" in the repository stays allowed)
+    if (inline && (/ai-house[\\/]+(lib|hooks|bin)\b/i.test(c) || /\bemit\s*\(/.test(c))) return res('deny', 'guard.deny.agent_import');
+  }
+  if (writer && /\.claude[\\/]+(?:agents(?:[\\/]|\b)|settings[^\s'"`;|&)]*\.json)/i.test(c)) return res(isAgent ? 'deny' : 'ask', isAgent ? 'guard.deny.project_agents' : 'guard.ask.project_agents');
+  const host = HOSTFORM.test(c);
+  const dash = () => res(isAgent ? 'deny' : 'ask', isAgent ? 'guard.deny.dashboard_token' : 'guard.ask.dashboard_token');
+  if ((host || HTTP_CLIENT.test(c)) && /x-aih-token/i.test(c)) return dash();
+  if (host && /aih-token/i.test(c)) return dash();
+  if (host && /\/api\/agents\b/i.test(c) && POSTISH.test(c)) return dash();
+  if (host && /\/preview-frame\b/i.test(c)) return dash();
+  return res(null, null);
 }

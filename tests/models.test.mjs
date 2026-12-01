@@ -80,9 +80,11 @@ test('heuristics: name -> class and rank (SUGGESTION), non-chat models are exclu
   assert.ok(classifyModelId('llama-3.3-70b-versatile').score > classifyModelId('llama-3.1-8b-instant').score);
   assert.ok(classifyModelId('claude-opus-4').score > classifyModelId('some-pro-model').score, 'capability word first');
   const ranked = rankTiers(GW_MODELS);
-  assert.deepEqual(ranked, { top: ['deepseek-r1', 'llama-3.3-70b-versatile'], senior: ['deepseek-r1', 'llama-3.3-70b-versatile'], standard: ['llama-3.3-70b-versatile'], light: ['gpt-4o-mini'] });
+  // gpt-4o is not recognised by name -> mid class, behind the recognised mid models (Extension 4, plan 4.1)
+  assert.deepEqual(ranked, { top: ['deepseek-r1', 'llama-3.3-70b-versatile', 'gpt-4o'], senior: ['deepseek-r1', 'llama-3.3-70b-versatile', 'gpt-4o'], standard: ['llama-3.3-70b-versatile', 'gpt-4o'], light: ['gpt-4o-mini'] });
   assert.deepEqual(suggestTiers(GW_MODELS), { top: 'deepseek-r1', senior: 'deepseek-r1', standard: 'llama-3.3-70b-versatile', light: 'gpt-4o-mini' });
-  assert.deepEqual(suggestTiers(['foo', 'bar']), { top: null, senior: null, standard: null, light: null });
+  assert.deepEqual(suggestTiers(['foo', 'bar']), { top: 'bar', senior: 'bar', standard: 'bar', light: null }, 'unrecognised ids are mid class (alphabetical); nothing is light');
+  assert.deepEqual(suggestTiers(['text-embedding-3-small', 'whisper-1', 'tts-1']), { top: null, senior: null, standard: null, light: null }, 'non-chat ids are still excluded');
   assert.deepEqual(rankTiers(['a-pro', 'b-ultra', 'c-large']).senior.slice(0, 3), ['a-pro', 'c-large', 'b-ultra'].sort((x, y) => classifyModelId(y).score - classifyModelId(x).score).slice(1).concat(['b-ultra']).slice(0, 3), 'senior prefers the 2nd best high model first');
 });
 
@@ -105,13 +107,13 @@ test('probe command (Windows): no shell with args - %ComSpec% /d /s /c with ONE 
   const exists = (f) => f === 'C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd';
   const w = probeInvocation('deepseek/r1:free', { platform: 'win32', env, exists });
   assert.equal(w.file, 'C:\\Windows\\System32\\cmd.exe'); assert.deepEqual(w.args.slice(0, 3), ['/d', '/s', '/c']); assert.equal(w.args.length, 4);
-  assert.equal(w.args[3], '"' + '"C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd" -p "Reply OK" --model "deepseek/r1:free"' + '"'); assert.equal(w.options.windowsVerbatimArguments, true);
+  assert.equal(w.args[3], '"' + '"C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd" -p "Reply OK" --model "deepseek/r1:free" --tools ""' + '"'); assert.equal(w.options.windowsVerbatimArguments, true);
   assert.equal(Object.hasOwn(w.options, 'shell'), false);
-  const exe = probeInvocation('opus', { platform: 'win32', env, exists: (f) => f === 'C:\\x\\claude.exe' }); assert.deepEqual([exe.file, exe.args], ['C:\\x\\claude.exe', ['-p', 'Reply OK', '--model', 'opus']]);
+  const exe = probeInvocation('opus', { platform: 'win32', env, exists: (f) => f === 'C:\\x\\claude.exe' }); assert.deepEqual([exe.file, exe.args], ['C:\\x\\claude.exe', ['-p', 'Reply OK', '--model', 'opus', '--tools', '']]);
   assert.equal(probeInvocation('opus; calc', { platform: 'win32', env, exists }), null); assert.equal(probeInvocation('a"b', { platform: 'win32', env, exists }), null);
   assert.equal(probeInvocation('opus', { platform: 'win32', env, exists: () => false, bin: 'C:\\we ird&x\\claude.cmd' }), null, 'cmd metacharacter in the path');
   assert.equal(probeInvocation('opus', { platform: 'win32', env, exists: () => false, bin: 'C:\\50%off\\claude.cmd' }), null, '% in the path');
-  const p = probeInvocation('opus', { platform: 'linux', env }); assert.deepEqual([p.file, p.args], ['claude', ['-p', 'Reply OK', '--model', 'opus']]);
+  const p = probeInvocation('opus', { platform: 'linux', env }); assert.deepEqual([p.file, p.args], ['claude', ['-p', 'Reply OK', '--model', 'opus', '--tools', '']]);
 });
 
 test('probeModel emits no Node warning (DEP0190 gone) and works through the fake claude', () => {
@@ -197,18 +199,18 @@ test('chooseModels (injected probes): auto-assigns per tier, probes the top 2 pe
   const r = await chooseModels({ useGateway: true, detect: true, env: { ANTHROPIC_BASE_URL: 'http://gw.local:1' }, settingsFile: '/nonexistent.json', listFn: async () => ({ ok: true, models: GW_MODELS.map((id) => ({ id })) }), probeFn: (id) => { probed.push(id); return answer[id] || 'available'; }, log: () => {} });
   assert.equal(r.modelSource, 'gateway'); assert.equal(r.gateway, 'http://gw.local:1');
   assert.deepEqual(r.tierModels, { top: 'llama-3.3-70b-versatile', senior: 'llama-3.3-70b-versatile', standard: 'llama-3.3-70b-versatile', light: 'gpt-4o-mini' });
-  assert.deepEqual([...probed].sort(), ['deepseek-r1', 'gpt-4o-mini', 'llama-3.3-70b-versatile']); assert.ok(!probed.some((p) => /embedding|whisper/.test(p)));
+  assert.deepEqual([...probed].sort(), ['deepseek-r1', 'gpt-4o', 'gpt-4o-mini', 'llama-3.3-70b-versatile']); assert.ok(!probed.some((p) => /embedding|whisper/.test(p)));
   assert.deepEqual(r.alternatives.top, []);
   // gateway without detection consent in non-interactive mode and without the flag: nothing happens
   assert.equal(await chooseModels({ detect: 'ask', interactive: false, env: { ANTHROPIC_BASE_URL: 'http://gw.local:1' }, settingsFile: '/nonexistent.json', listFn: async () => { throw new Error('must not be called'); } }), null);
-  // interactive: one prompt, default Yes when a gateway is configured; one combined prompt for the stronger-model case
+  // interactive: ONE prompt (default Yes when a gateway is configured). A gateway never gets the stronger-model prompt any more: empty tiers are filled from the pool (plan 4.1)
   const asked = []; const answers = ['', 'y'];
   const q = await chooseModels({ detect: 'ask', interactive: true, ask: async (s) => { asked.push(s); return answers.shift(); }, env: { ANTHROPIC_BASE_URL: 'http://gw.local:1' }, settingsFile: '/nonexistent.json',
     listFn: async () => ({ ok: true, models: [{ id: 'big-pro-model' }] }), probeFn: () => 'available', log: () => {} });
-  assert.match(asked[0], /Detect available models and assign them to agent roles automatically\? .*\[Y\/n\]/); assert.match(asked[1], /Only stronger\/more expensive models are available \(big-pro-model\)\. Use them for lower tiers \(standard, light\)\?.*\[y\/N\]/);
+  assert.match(asked[0], /Detect available models and assign them to agent roles automatically\? .*\[Y\/n\]/); assert.equal(asked.length, 1, 'no upgrade prompt on a gateway'); assert.deepEqual(Object.keys(q.tierFilled).sort(), ['light', 'standard']);
   assert.deepEqual(q.tierModels, { top: 'big-pro-model', senior: 'big-pro-model', standard: 'big-pro-model', light: 'big-pro-model' });
   const noUp = await chooseModels({ useGateway: true, detect: true, env: { ANTHROPIC_BASE_URL: 'http://gw.local:1' }, settingsFile: '/nonexistent.json', listFn: async () => ({ ok: true, models: [{ id: 'big-pro-model' }] }), probeFn: () => 'available', log: () => {} });
-  assert.deepEqual(noUp.tierModels, { top: 'big-pro-model', senior: 'big-pro-model' }); assert.deepEqual(Object.keys(noUp.blocked).sort(), ['light', 'standard']);
+  assert.deepEqual(noUp.tierModels, { top: 'big-pro-model', senior: 'big-pro-model', standard: 'big-pro-model', light: 'big-pro-model' }); assert.deepEqual(noUp.blocked, {}, 'nothing is blocked on a gateway'); assert.deepEqual(noUp.tierFilled, { standard: 'big-pro-model', light: 'big-pro-model' });
   // --choose-models: the owner types an id per tier (Enter accepts the suggestion)
   const typed = ['my/own:1', '', '', 'gpt-4o-mini']; const c = await chooseModels({ useGateway: true, choose: true, detect: 'ask', interactive: true, ask: async () => typed.shift() ?? '', env: { ANTHROPIC_BASE_URL: 'http://gw.local:1' }, settingsFile: '/nonexistent.json', listFn: async () => ({ ok: true, models: GW_MODELS.map((id) => ({ id })) }), log: () => {} });
   assert.deepEqual(c.tierModels, { top: 'my/own:1', senior: 'deepseek-r1', standard: 'llama-3.3-70b-versatile', light: 'gpt-4o-mini' });
@@ -234,7 +236,7 @@ test('install --yes --detect-models with a gateway: automatic role -> model tabl
   assert.equal(A(['models', 'set', 'top=deepseek-r1']).code, 0, 'a discovered id needs no --force'); assert.equal(model(c, 'cto-advisor'), 'deepseek-r1');
   const det = A(['models', 'detect', '--gateway']); assert.equal(det.code, 0, det.err + det.out); assert.equal(model(c, 'tech-writer'), 'gpt-4o-mini');
   assert.match(readFileSync(join(c, 'ai-house', 'audit.jsonl'), 'utf8'), /config\.tierModels/);
-  const reset = A(['models', 'reset']); assert.equal(reset.code, 0, reset.err); assert.equal(model(c, 'cto-advisor'), 'opus'); assert.equal(model(c, 'tech-writer'), 'haiku'); assert.equal(cfgOf(c).tierModels, undefined);
+  const reset = A(['models', 'reset']); assert.equal(reset.code, 0, reset.err); assert.equal(model(c, 'cto-advisor'), 'llama-3.3-70b-versatile', 'a gateway advisor defaults to the top tier model, which is what the agent file shipped with'); assert.equal(model(c, 'tech-writer'), 'haiku'); assert.equal(cfgOf(c).tierModels, undefined);
   noTokenAnywhere(home); assert.ok(!r.out.includes(TOKEN) && !r.err.includes(TOKEN) && !det.out.includes(TOKEN));
   const u = run(UNINSTALL, [], { home, env }); assert.equal(u.code, 0, u.err); noTokenAnywhere(home);
   gw.stop();
@@ -325,6 +327,6 @@ test('aih models: hand-edited agents are kept; unknown id needs --force; audited
 
 test('CEO block: retry once with the next model of the SAME tier, then a lower tier; never more expensive without consent', () => {
   const b = readFileSync(join(REPO, 'claude-md', 'block.md'), 'utf8');
-  assert.match(b, /model_not_found[\s\S]*retry ONCE[\s\S]*SAME role tier[\s\S]*LOWER tier[\s\S]*never use a more expensive model without the owner's consent/);
+  assert.match(b, /model_not_found[\s\S]*retry ONCE[\s\S]*SAME tier[\s\S]*LOWER tier[\s\S]*never use a more expensive model without the owner's consent/);
   assert.match(b, /aih models set <tier>=<model-id>/);
 });

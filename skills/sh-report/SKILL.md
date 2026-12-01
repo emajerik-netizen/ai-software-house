@@ -7,7 +7,7 @@ description: Reports from real telemetry - tokens per agent/model/project, effic
 
 - **Purpose:** Report from measured data with quality labels (MEASURED/DERIVED/ESTIMATED/MANUAL/UNAVAILABLE).
 - **Input:** `tokens|cost|efficiency|agents|fable|time` + period
-- **Agents:** none; optionally a haiku agent for root-cause analysis of consumption
+- **Agents:** none; optionally a light-tier agent for root-cause analysis of consumption
 - **When:** Questions about consumption, efficiency, advisor usage.
 - **Quality gates:** -
 - **Output:** Report + recommendations

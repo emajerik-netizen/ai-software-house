@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { execFileSync, execSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { userInfo } from 'node:os';
-import { TIERS, chooseModels, effectiveTierModels, formatTierTable, makeAsk, renderAgentModel, frontmatterModel } from '../ai-house/lib/models.mjs';
+import { TIERS, ALIASES, isModelId, isFableFamily, chooseModels, effectiveTierModels, formatTierTable, makeAsk, renderAgentModel, frontmatterModel, withCapabilityDefaults } from '../ai-house/lib/models.mjs';
 import { t as msg } from '../ai-house/lib/i18n.mjs';
 import { LAUNCH_AGENT_LABEL, launchAgentPath, launchAgentPlist, bootoutCommand } from './launch-agent.mjs';
 import { startupPath, startupScript, STARTUP_FILE } from './startup-win.mjs';
@@ -35,7 +35,6 @@ const IS_WIN = process.platform === 'win32';
 const rel = (abs) => (IS_WIN ? toFwd(abs.slice(CLAUDE.length + 1)) : abs.slice(CLAUDE.length + 1)); // manifest paths always use '/'
 const fwd = (p) => (IS_WIN ? toFwd(p) : p);
 const ts = new Date().toISOString().replace(/[:.]/g, '-');
-const MODELS = ['haiku', 'sonnet', 'opus', 'fable', 'inherit'];
 
 // ---- 1. preflight ----
 if (IS_WIN) log('NOTE: Windows support is BETA (tested in CI on windows-latest, limited real-world testing). Please report problems: https://github.com/emajerik-netizen/ai-software-house/issues\n');
@@ -54,7 +53,9 @@ const inClaude = (r) => typeof r === 'string' && r !== '' && isInside(CLAUDE, re
 const oldFiles = new Map((oldManifest?.files || []).filter((f) => inClaude(f.path)).map((f) => [f.path, f])); // manifest paths outside ~/.claude are ignored
 const existingCfg = (() => { try { return JSON.parse(readFileSync(join(AIH, 'config.json'), 'utf8')); } catch { return {}; } })();
 const language = a.language === 'sk' || a.language === 'en' ? a.language : (a.language ? die('--language must be en or sk') : (existingCfg.language === 'sk' ? 'sk' : 'en'));
-const advisorModel = MODELS.includes(existingCfg.advisorModel) ? existingCfg.advisorModel : 'opus';
+// the advisor model: any valid model id (a gateway model too); a gateway install defaults it to the top tier model after detection (plan 4.1)
+const advisorExisting = isModelId(existingCfg.advisorModel) || existingCfg.advisorModel === 'inherit' ? existingCfg.advisorModel : null;
+let advisorModel = advisorExisting || 'opus';
 const prefix = typeof a.prefix === 'string' ? a.prefix : null;
 if (prefix && !/^[a-z][a-z0-9-]{0,20}$/.test(prefix)) die('--prefix must look like aih-');
 // ---- 1b. model availability (optional): which models can this plan use? Agents get a model map instead of failing with model_not_found ----
@@ -75,10 +76,17 @@ if (!DRY && (wantDetect || (interactiveInstall && a['detect-models'] !== 'off'))
     finally { rl?.close(); }
   }
 }
+// a gateway has no Claude aliases: unless the owner picked a non-alias advisor, the advisor follows the top tier model
+if (detected && detected.modelSource === 'gateway' && detected.tierModels.top && (!advisorExisting || ALIASES.includes(advisorExisting))) {
+  if (isFableFamily(detected.tierModels.top)) console.log(`Advisor model kept as "${advisorModel}": the gateway's top model (${detected.tierModels.top}) is Fable-family, which is an opt-in. To use it, set "advisorModel" in config.json by hand after an approval.`);
+  else advisorModel = detected.tierModels.top;
+}
 // config keys written by detection (never a token or a URL with credentials: only the gateway ORIGIN)
 function applyDetected(c) {
   c.availableModels = detected.availability; c.tierAlternatives = Object.fromEntries(Object.entries(detected.alternatives || {}).filter(([, l]) => l.length)); c.tierModels = detected.tierModels; c.modelSource = detected.modelSource; delete c.modelMap;
   if (detected.gateway) { c.gateway = detected.gateway; if (detected.discovered?.length) c.discoveredModels = detected.discovered; } else { delete c.gateway; delete c.discoveredModels; }
+  if (detected.modelSource === 'gateway') { c.tierFilled = detected.tierFilled || {}; if (!advisorExisting || ALIASES.includes(advisorExisting)) c.advisorModel = advisorModel; } else delete c.tierFilled;
+  c.modelCapabilities = withCapabilityDefaults(c.modelCapabilities, Object.values(detected.tierModels)); // Anthropic / claude-* ids: vision + tools true; gateway ids: unknown
 }
 const tierModels = detected ? detected.tierModels : effectiveTierModels(existingCfg, advisorModel);
 const shippedOrg = JSON.parse(readFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), 'utf8'));
@@ -141,7 +149,7 @@ for (const f of walk(join(REPO, 'skills'))) {
   } else addFile(join(CLAUDE, 'skills', f), content, 'skill');
 }
 // ai-house runtime
-for (const sub of ['hooks', 'lib', 'bin', 'templates']) for (const f of walk(join(REPO, 'ai-house', sub))) if (IS_WIN || !/\.(cmd|ps1)$/.test(f)) addFile(join(AIH, sub, f), render(readFileSync(join(REPO, 'ai-house', sub, f), 'utf8'), vars), 'aih');
+for (const sub of ['hooks', 'lib', 'bin', 'templates', 'factory']) for (const f of walk(join(REPO, 'ai-house', sub))) if (IS_WIN || !/\.(cmd|ps1)$/.test(f)) addFile(join(AIH, sub, f), render(readFileSync(join(REPO, 'ai-house', sub, f), 'utf8'), vars), 'aih');
 for (const f of walk(join(REPO, 'dashboard'))) addFile(join(AIH, 'dashboard', f), readFileSync(join(REPO, 'dashboard', f), 'utf8'), 'aih');
 for (const f of ['MANUAL.md', 'METRICS.md', 'PROTOCOL.md']) addFile(join(AIH, 'docs', f), readFileSync(join(REPO, 'docs', f), 'utf8'), 'aih');
 if (NODE_SL) addFile(join(AIH, 'statusline.mjs'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.mjs'), 'utf8'), vars), 'aih');

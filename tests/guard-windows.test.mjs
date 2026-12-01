@@ -148,7 +148,9 @@ test('fileVerdict on win32: settings/agents/config protected from subagents (cas
   assert.equal(F('C:\\Users\\dev\\.claude\\settings.json', { isAgent: true }), 'deny'); assert.equal(F('c:\\USERS\\Dev\\.CLAUDE\\Settings.json', { isAgent: true }), 'deny');
   assert.equal(F(`${FS}/dev/.claude/ai-house/hooks/guard.mjs`, { isAgent: true }), 'deny'); assert.equal(F('~\\.claude\\agents\\x.md', { isAgent: true }), 'deny'); assert.equal(F('~/.claude/ai-house/config.json', { isAgent: true }), 'deny');
   assert.equal(F('C:\\Users\\dev\\.claude\\ai-house\\backups\\b\\x', { isAgent: true }), 'deny');
-  assert.equal(F('C:\\Users\\dev\\.claude\\settings.json'), null, 'the main session (owner) is not blocked');
+  assert.equal(F('C:\\Users\\dev\\.claude\\settings.json'), 'ask', 'the main session is asked (Extension 4: settings*.json in any project), never silently allowed or denied');
+  assert.equal(F('C:\\Users\\dev\\proj\\.claude\\agents\\x.md', { isAgent: true }), 'deny'); assert.equal(F('C:\\Users\\dev\\proj\\.claude\\agents\\x.md'), 'ask');
+  assert.equal(F('C:\\Users\\dev\\proj\\.CLAUDE\\Settings.Local.json', { isAgent: true }), 'deny');
   assert.equal(F('C:\\Users\\dev\\proj\\.env'), 'ask'); assert.equal(F('C:\\Users\\dev\\proj\\.ENV.local'), 'ask'); assert.equal(F('C:\\Users\\dev\\proj\\.env.example'), null);
   assert.equal(F('C:\\p\\src\\x.ts', { mode: 'docs-only' }), 'deny'); assert.equal(F('C:\\p\\docs\\x.txt', { mode: 'docs-only' }), null); assert.equal(F('C:\\p\\README.MD', { mode: 'docs-only' }), null); assert.equal(F('C:\\p\\Docs\\x.txt', { mode: 'docs-only' }), null);
 });
