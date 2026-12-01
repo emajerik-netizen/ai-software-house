@@ -14,10 +14,11 @@ const IS_WIN = process.platform === 'win32';
 // The Windows / path rules live in guard-win.mjs. If that file is missing or broken the POSIX rules below still work (no Windows rules, POSIX file rules inline).
 let winVerdict = () => ({ verdict: null, why: null });
 let fileVerdict = ({ filePath, mode, isAgent }) => {
-  const fp = resolve(String(filePath || '').replace(/^~/, HOME));
+  const R = (...x) => resolve(...x).replace(/\\/g, '/'); // forward slashes so the same checks work on a Windows host
+  const fp = R(String(filePath || '').replace(/^~/, HOME));
   if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) return { verdict: 'deny', why: 'guard.deny.docs_only' };
-  if (isAgent && (fp === resolve(HOME, '.claude/settings.json') || fp.startsWith(resolve(HOME, '.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
-  if (isAgent && (fp.startsWith(resolve(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === resolve(HOME, '.claude/ai-house', f)) || fp.startsWith(resolve(HOME, '.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
+  if (isAgent && (fp === R(HOME, '.claude/settings.json') || fp.startsWith(R(HOME, '.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
+  if (isAgent && (fp.startsWith(R(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === R(HOME, '.claude/ai-house', f)) || fp.startsWith(R(HOME, '.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
   if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
   return { verdict: null, why: null };
 };
