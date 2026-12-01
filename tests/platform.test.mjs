@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO, tempHome, run, seedClaude, snapshot, baseEnv, IS_WIN } from './helpers.mjs';
-import { pathApi, toFwd, unsafeEmbeddedChars, isInside, pathKey, hookCommand, openerFor, taskkillArgs } from '../ai-house/lib/platform.mjs';
+import { pathApi, toFwd, unsafeEmbeddedChars, isInside, pathKey, hookCommand, openerFor, taskkillArgs, taskkillPath, gitBashCandidates } from '../ai-house/lib/platform.mjs';
 import { projectOfWith, expandRoots } from '../ai-house/lib/config-core.mjs';
 import { mergeSettings, stripOurs, isOurs, HOOK_PLAN } from '../scripts/merge-settings.mjs';
 import { startupPath, startupScript, schtasksCreateArgs, STARTUP_FILE } from '../scripts/startup-win.mjs';
@@ -54,7 +54,11 @@ test('isInside / pathKey: case-insensitive on win32 with both slashes, strict co
 test('openerFor / taskkillArgs', () => {
   assert.deepEqual(openerFor('darwin', 'http://127.0.0.1:4520/'), { cmd: 'open', args: ['http://127.0.0.1:4520/'] });
   assert.deepEqual(openerFor('linux', 'http://127.0.0.1:4520/'), { cmd: 'xdg-open', args: ['http://127.0.0.1:4520/'] });
-  const w = openerFor('win32', 'http://127.0.0.1:4520/'); assert.equal(w.cmd, 'cmd.exe'); assert.deepEqual(w.args, ['/d', '/s', '/c', 'start "" "http://127.0.0.1:4520/"']);
+  const w = openerFor('win32', 'http://127.0.0.1:4520/', { SystemRoot: 'C:\\Windows' }); assert.equal(w.cmd, 'C:\\Windows\\System32\\cmd.exe', 'absolute path, not found via PATH'); assert.deepEqual(w.args, ['/d', '/s', '/c', 'start "" "http://127.0.0.1:4520/"']);
+  assert.equal(openerFor('win32', 'http://127.0.0.1:1/', { ComSpec: 'D:\\x\\cmd.exe' }).cmd, 'D:\\x\\cmd.exe', '%ComSpec% wins');
+  for (const bad of ['http://evil.example/', 'http://127.0.0.1:4520/x', 'http://127.0.0.1:4520/" & calc & "', 'file:///etc/passwd', 'http://127.0.0.1.evil.com:80/', 42, undefined]) assert.throws(() => openerFor('win32', bad), /non-loopback/, String(bad));
+  assert.equal(taskkillPath({ SystemRoot: 'C:\\Windows' }), 'C:\\Windows\\System32\\taskkill.exe');
+  assert.deepEqual(gitBashCandidates({ CLAUDE_CODE_GIT_BASH_PATH: 'D:\\g\\bash.exe', ProgramFiles: 'C:\\Program Files' }), ['D:\\g\\bash.exe', 'C:\\Program Files\\Git\\bin\\bash.exe']);
   assert.deepEqual(taskkillArgs(1234), ['/PID', '1234', '/T', '/F']); assert.deepEqual(taskkillArgs('12; calc'), ['/PID', 'NaN', '/T', '/F'], 'the pid is always numeric');
 });
 

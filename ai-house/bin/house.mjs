@@ -18,7 +18,7 @@ import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSyn
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { openerFor, taskkillArgs } from '../lib/platform.mjs';
+import { openerFor, taskkillArgs, taskkillPath } from '../lib/platform.mjs';
 import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
 import { TIERS, probeModel, buildMap, cleanMap } from '../lib/models.mjs';
@@ -64,7 +64,7 @@ if (cmd === 'dashboard') {
       // Windows: process.kill ends the process hard (no SIGTERM handler runs; the pid file is removed below). If it is refused, taskkill is the fallback.
       try { process.kill(j.pid, 'SIGTERM'); } catch (e) {
         let ok = false;
-        if (process.platform === 'win32') { const r = spawnSync('taskkill', taskkillArgs(j.pid), { stdio: 'ignore', windowsHide: true, timeout: 10000 }); ok = r.status === 0; }
+        if (process.platform === 'win32') { const r = spawnSync(taskkillPath(), taskkillArgs(j.pid), { stdio: 'ignore', windowsHide: true, timeout: 10000 }); ok = r.status === 0; }
         if (!ok) { console.error('Could not stop the server: ' + (e.code || e.message)); process.exit(1); }
       }
       for (let i = 0; i < 40 && alive(j.pid); i++) await sleep(100);

@@ -4,10 +4,14 @@
 // 2) if the installer found a status line of yours, it is still called afterwards (command stored in config.statuslineChain),
 // 3) otherwise prints a small default line. Never fails loudly, always exits 0.
 // It lives in <ai-house>/statusline.mjs and finds everything relative to itself (no placeholders).
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// The installed copy sits in <ai-house>/ and the shared helpers in <ai-house>/lib/; in the repository they are in ../ai-house/lib/.
+const here0 = dirname(fileURLToPath(import.meta.url));
+const { gitBashCandidates, comSpec } = await import(pathToFileURL(existsSync(join(here0, 'lib', 'platform.mjs')) ? join(here0, 'lib', 'platform.mjs') : join(here0, '..', 'ai-house', 'lib', 'platform.mjs')).href);
 
 // true when this file is the entry point (realpath on both sides: temp dirs are often symlinked, e.g. /var -> /private/var)
 const isMain = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
@@ -41,9 +45,14 @@ async function main() {
   } catch { /* snapshot is optional */ }
   const chain = chainCommand(join(root, 'config.json'));
   if (chain) {
-    // Windows: Claude Code runs status lines through a POSIX shell (Git Bash) - ASSUMPTION - so a chained command written for it is run with bash if present, else cmd.exe.
-    let r = process.platform === 'win32' ? spawnSync('bash', ['-c', chain], { input, encoding: 'utf8', windowsHide: true }) : null;
-    if (!r || r.error) r = spawnSync(chain, { input, encoding: 'utf8', shell: true, windowsHide: true });
+    // Windows: your chained command is run with Git Bash located explicitly (CLAUDE_CODE_GIT_BASH_PATH or Program Files\Git\bin\bash.exe - never a bare `bash` from PATH),
+    // else with %ComSpec% (cmd.exe by absolute path).
+    let r = null;
+    if (process.platform === 'win32') {
+      const bash = gitBashCandidates().find((f) => existsSync(f));
+      if (bash) r = spawnSync(bash, ['-c', chain], { input, encoding: 'utf8', windowsHide: true });
+    }
+    if (!r || r.error) r = spawnSync(chain, { input, encoding: 'utf8', shell: process.platform === 'win32' ? comSpec() : true, windowsHide: true });
     process.stdout.write(r.stdout || '');
     return;
   }

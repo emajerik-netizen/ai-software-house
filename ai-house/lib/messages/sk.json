@@ -24,5 +24,6 @@
   "guard.ask.exec_policy": "Zmena politiky vykonávania PowerShellu - vyžaduje schválenie.",
   "guard.ask.diskpart": "diskpart mení disky a oddiely - vyžaduje schválenie.",
   "guard.ask.defender": "Zmena ochrany Windows Defender - vyžaduje schválenie.",
-  "guard.ask.cloud_delete": "Mazanie cloudových zdrojov - vyžaduje schválenie."
+  "guard.ask.cloud_delete": "Mazanie cloudových zdrojov - vyžaduje schválenie.",
+  "guard.deny.path_trick": "Tento tvar cesty k súboru (prefix zariadenia alebo alternatívny dátový prúd) nie je povolený."
 }

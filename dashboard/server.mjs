@@ -123,7 +123,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`AI Software House Control Center: ${url}  (${DEMO ? 'DEMO MODE - synthetic data, read-only' : 'data: ' + ROOT}; Ctrl+C to stop)`);
   if (OPEN && process.stdout.isTTY) {
     // the url is always http://127.0.0.1:<port>/ ; on Windows it is passed to `cmd /c start "" "<url>"` (nothing else is interpolated)
-    const opener = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd.exe', ['/d', '/s', '/c', `start "" "${url}"`]] : ['xdg-open', [url]];
+    const opener = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? [process.env.ComSpec || join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', `start "" "${url}"`]] : ['xdg-open', [url]];
     try { spawn(opener[0], opener[1], { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: process.platform === 'win32' }).on('error', () => {}).unref(); } catch { /* ignore */ }
   }
 });

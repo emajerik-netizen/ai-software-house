@@ -54,11 +54,27 @@ export function toExecFrontmatter(text) {
 
 // How to open a URL in the default browser (loopback URLs only; the caller validates). No shell metacharacters are interpreted on Windows
 // because the URL is passed as a single quoted argument to `cmd /c start ""`.
-export function openerFor(platform, url) {
+// The URL is validated here (only http://127.0.0.1:<port>/ is ever opened) and the Windows shell is an absolute path (%ComSpec%), never found via PATH.
+export const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:\d+\/$/;
+export const sysRoot = (env = process.env) => env.SystemRoot || env.windir || 'C:\\Windows';
+export const comSpec = (env = process.env) => env.ComSpec || path.win32.join(sysRoot(env), 'System32', 'cmd.exe');
+export function openerFor(platform, url, env = process.env) {
+  if (typeof url !== 'string' || !LOOPBACK_URL.test(url)) throw new Error('refusing to open a non-loopback URL');
   if (platform === 'darwin') return { cmd: 'open', args: [url] };
-  if (platform === 'win32') return { cmd: 'cmd.exe', args: ['/d', '/s', '/c', `start "" "${url}"`], windowsVerbatimArguments: true };
+  if (platform === 'win32') return { cmd: comSpec(env), args: ['/d', '/s', '/c', `start "" "${url}"`], windowsVerbatimArguments: true };
   return { cmd: 'xdg-open', args: [url] };
 }
 
-// Windows: how to kill a process tree if process.kill is refused (EPERM).
+// Windows: how to kill a process tree if process.kill is refused (EPERM) - absolute path, not looked up on PATH.
 export const taskkillArgs = (pid) => ['/PID', String(Number(pid)), '/T', '/F'];
+export const taskkillPath = (env = process.env) => path.win32.join(sysRoot(env), 'System32', 'taskkill.exe');
+
+// Git Bash locations to try for the chained status line (first existing one wins; the caller checks existence). Never a bare `bash` from PATH.
+export function gitBashCandidates(env = process.env) {
+  const out = [];
+  if (env.CLAUDE_CODE_GIT_BASH_PATH) out.push(env.CLAUDE_CODE_GIT_BASH_PATH);
+  for (const base of [env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramW6432, env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, 'Programs')]) {
+    if (base) out.push(path.win32.join(base, 'Git', 'bin', 'bash.exe'));
+  }
+  return [...new Set(out)];
+}

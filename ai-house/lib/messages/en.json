@@ -24,5 +24,6 @@
   "guard.ask.exec_policy": "Changing the PowerShell execution policy - requires approval.",
   "guard.ask.diskpart": "diskpart changes disks and partitions - requires approval.",
   "guard.ask.defender": "Changing Windows Defender protection - requires approval.",
-  "guard.ask.cloud_delete": "Deleting cloud resources - requires approval."
+  "guard.ask.cloud_delete": "Deleting cloud resources - requires approval.",
+  "guard.deny.path_trick": "This file path form (device prefix or alternate data stream) is not allowed."
 }

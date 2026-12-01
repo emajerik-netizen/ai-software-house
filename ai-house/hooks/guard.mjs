@@ -8,10 +8,20 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { readStdin, emit, sanitize, projectOf, loadConfig } from './lib.mjs';
 import { t } from '../lib/i18n.mjs';
-import { winVerdict, fileVerdict } from './guard-win.mjs';
 
 const HOME = homedir();
 const IS_WIN = process.platform === 'win32';
+// The Windows / path rules live in guard-win.mjs. If that file is missing or broken the POSIX rules below still work (no Windows rules, POSIX file rules inline).
+let winVerdict = () => ({ verdict: null, why: null });
+let fileVerdict = ({ filePath, mode, isAgent }) => {
+  const fp = resolve(String(filePath || '').replace(/^~/, HOME));
+  if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) return { verdict: 'deny', why: 'guard.deny.docs_only' };
+  if (isAgent && (fp === resolve(HOME, '.claude/settings.json') || fp.startsWith(resolve(HOME, '.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
+  if (isAgent && (fp.startsWith(resolve(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === resolve(HOME, '.claude/ai-house', f)) || fp.startsWith(resolve(HOME, '.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
+  if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
+  return { verdict: null, why: null };
+};
+try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; } catch { /* keep the fallbacks */ }
 const p = await readStdin();
 const mode = process.argv[2] || 'default';
 const ti = p.tool_input || {};
@@ -26,13 +36,14 @@ const DENY = [
 ];
 
 // --- rm analysis: split into simple commands, tokenize with quotes, check EVERY target ---
-function tokenize(seg) {
+// esc: treat a backslash as a bash escape. Off by default on Windows hosts (it is the path separator there); the escaped pass is added separately.
+function tokenize(seg, esc = !IS_WIN) {
   const out = []; let cur = null; let q = null;
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i];
-    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && !IS_WIN && i + 1 < seg.length) cur += seg[++i]; else cur += c; continue; }
+    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && esc && i + 1 < seg.length) cur += seg[++i]; else cur += c; continue; }
     if (c === '"' || c === "'") { q = c; cur = cur ?? ''; continue; }
-    if (c === '\\' && !IS_WIN && i + 1 < seg.length) { cur = (cur ?? '') + seg[++i]; continue; }
+    if (c === '\\' && esc && i + 1 < seg.length) { cur = (cur ?? '') + seg[++i]; continue; }
     if (/\s/.test(c)) { if (cur !== null) { out.push(cur); cur = null; } continue; }
     cur = (cur ?? '') + c;
   }
@@ -43,11 +54,11 @@ function expand(tok) {
   return tok.replace(/^~(?=\/|$)/, HOME).replace(/\$\{HOME\}|\$HOME(?![\w])/g, HOME);
 }
 // returns 'deny' | 'ask' | null for the rm commands found in cmd
-function rmVerdict(cmd) {
+function rmVerdict(cmd, esc = !IS_WIN) {
   let verdict = null;
   const cwd = p.cwd ? resolve(p.cwd) : null;
   for (const seg of cmd.split(/&&|\|\||[;&|\n]|\$\(|`|\(|\)/)) {
-    const toks = tokenize(seg);
+    const toks = tokenize(seg, esc);
     const i = toks.findIndex((x) => /^(\S*\/)?rm$/.test(x));
     if (i < 0) continue;
     let recursive = false; const targets = []; let endOpts = false;
@@ -101,6 +112,8 @@ try {
     if (win.verdict === 'deny') decide('deny', win.why);
     const rmv = rmVerdict(cmd); // POSIX-shaped rm also on Windows hosts (Git Bash), with paths normalized; the win rules above are additional
     if (rmv === 'deny') decide('deny', 'guard.deny.rm_home');
+    // Windows host: a second pass that reads backslashes as bash escapes (r\m -rf ~); only a deny counts (an escaped Windows path would look "outside the project")
+    if (IS_WIN && rmVerdict(cmd, true) === 'deny') decide('deny', 'guard.deny.rm_home');
     // a subagent must not control agents through the local dashboard API or rewrite their configuration through the shell
     if (p.agent_id && new RegExp(`(127\\.0\\.0\\.1|localhost):${port}/api/agents`).test(cmd)) decide('deny', 'guard.deny.dashboard_api');
     if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
