@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { t } from '../lib/i18n.mjs';
 
 // true when this file is the entry point (realpath on both sides: temp dirs are often symlinked, e.g. /var -> /private/var)
 const isMain = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
@@ -19,7 +20,7 @@ export const USAGE = `aih - AI Software House launcher
   aih status               short status (mode, activity log, running agents)
   aih agents               running agents and their last progress report
   aih report <tokens|cost|agents|time|score|improve> [--days N]
-  aih models               model availability and map (aih models set opus=sonnet | reset | detect)
+  aih models               role tiers -> models (aih models set <tier>=<id> | reset | detect [--gateway])
   aih help                 this text
 
 Every other command is passed to house.mjs (item, approval, mode, progress, baseline, ...).
@@ -38,7 +39,7 @@ export function plan(argv) {
 
 if (isMain()) {
   const p = plan(process.argv.slice(2));
-  if (p.help) { process.stdout.write(USAGE); process.exit(0); }
+  if (p.help) { const m = t('cli.aih.usage'); process.stdout.write(m === 'cli.aih.usage' ? USAGE : m); process.exit(0); } // localized (config.language); USAGE = English fallback
   const house = join(dirname(fileURLToPath(import.meta.url)), 'house.mjs');
   const r = spawnSync(process.execPath, [house, ...p.args], { stdio: 'inherit', windowsHide: true });
   process.exit(r.status ?? 1);

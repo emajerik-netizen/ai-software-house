@@ -29,13 +29,12 @@ if (DEMO) {
 process.env.AI_HOUSE_ROOT ||= join(homedir(), '.claude', 'ai-house');
 process.env.AI_HOUSE_VIA = 'gui';
 const ROOT = process.env.AI_HOUSE_ROOT;
-const { agentsData, agentsAction, agentsGet } = await import('./agents-api.mjs');
+const { agentsData, agentsAction, agentsGet, i18n } = await import('./agents-api.mjs');
 
 const argVal = (n) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : undefined; };
 let cfg = {}; try { cfg = JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')); } catch { /* defaults */ }
 const pick = [argVal('port'), process.env.AIH_PORT, cfg.dashboard?.port, 4520].find((v) => v !== undefined && v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) < 65536);
 const PORT = Number(pick);
-const LANG = cfg.language === 'sk' ? 'sk' : 'en';
 const PIDFILE = argVal('pid-file');
 const OPEN = !argv.includes('--no-open') && cfg.dashboard?.openBrowser !== false;
 const TOKEN = randomBytes(24).toString('hex');
@@ -72,8 +71,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(code, { ...SEC, 'X-AIH-Pid': String(process.pid), 'Content-Type': type || 'application/json; charset=utf-8' });
     res.end(type ? obj : JSON.stringify(obj));
   };
+  const tt = await i18n(); const LANG = tt.lang(); // language per request (config.language), not once at start
+  const E = (k) => tt.t('srv.' + k);
   try {
-    if (!allowedHosts().has(req.headers.host || '')) return send(403, { error: 'forbidden' });
+    if (!allowedHosts().has(req.headers.host || '')) return send(403, { error: E('forbidden') });
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     if (req.method === 'GET' && p === '/') {
@@ -92,22 +93,23 @@ const server = http.createServer(async (req, res) => {
       let masked = JSON.stringify({ ...d, demo: true });
       for (const [from, to] of [[join(ROOT, 'agents'), '~/.claude/agents'], [ROOT, '~/.claude/ai-house']]) masked = masked.split(esc(from)).join(to).split(from).join(to);
       return send(200, masked, 'application/json; charset=utf-8'); }
-    if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/'))) return send(403, { error: 'demo mode is read-only' });
+    if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/'))) return send(403, { error: E('demo') });
     if (req.method === 'GET' && p.startsWith('/api/agents/')) {
-      if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: 'missing token' });
+      if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: E('token') });
       return send(200, await agentsGet(p.slice('/api/agents/'.length), url.searchParams));
     }
     if (req.method === 'POST' && p.startsWith('/api/agents/')) {
       const origin = req.headers.origin;
-      if (origin && !allowedHosts().has(origin.replace(/^https?:\/\//, ''))) return send(403, { error: 'forbidden' });
-      if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(415, { error: 'JSON expected' });
-      if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: 'missing token' });
+      if (origin && !allowedHosts().has(origin.replace(/^https?:\/\//, ''))) return send(403, { error: E('forbidden') });
+      if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(415, { error: E('json') });
+      if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: E('token') });
       return send(200, await agentsAction(p.slice('/api/agents/'.length), await readBody(req)));
     }
-    return send(404, { error: 'not found' });
+    return send(404, { error: E('notfound') });
   } catch (e) {
     const code = e?.status || (e?.code === 'INVALID' ? 400 : 500);
-    return send(code, { error: code === 500 ? 'server error' : String(e?.message || e) });
+    const known = { 'body too large': 'body', 'invalid JSON': 'badjson', 'unknown action': 'action', 'not found': 'notfound' }[e?.message];
+    return send(code, { error: code === 500 ? E('error') : known ? E(known) : String(e?.message || e) });
   }
 });
 

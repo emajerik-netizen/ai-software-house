@@ -27,14 +27,14 @@ test('models set/reset: a user agent with the same name is never changed (prefix
   const mine = join(c, 'agents', 'aih-code-reviewer.md'); assert.match(readFileSync(mine, 'utf8'), /^model: sonnet$/m, 'our prefixed copy is remapped');
   const reset = aihOf(home, ['models', 'reset'], env); assert.equal(reset.code, 0, reset.err);
   assert.match(readFileSync(mine, 'utf8'), /^model: opus$/m); assert.equal(readFileSync(user, 'utf8'), USER_AGENT);
-  const set = aihOf(home, ['models', 'set', 'opus=haiku'], env); assert.equal(set.code, 0, set.err);
+  const set = aihOf(home, ['models', 'set', 'senior=haiku'], env); assert.equal(set.code, 0, set.err);
   assert.match(readFileSync(mine, 'utf8'), /^model: haiku$/m); assert.equal(readFileSync(user, 'utf8'), USER_AGENT);
 });
 test('models set: skipped name collision without --prefix leaves the user agent alone', () => {
   const home = tempHome(); const c = seedClaude(home); const user = join(c, 'agents', 'code-reviewer.md'); writeFileSync(user, USER_AGENT);
   const env = envFor(home, []);
   const r = run(INSTALL, ['--yes'], { home, env }); assert.equal(r.code, 0, r.err); assert.match(r.out, /collision, skipped/);
-  const s = aihOf(home, ['models', 'set', 'opus=sonnet'], env); assert.equal(s.code, 0, s.err);
+  const s = aihOf(home, ['models', 'set', 'senior=sonnet'], env); assert.equal(s.code, 0, s.err);
   assert.equal(readFileSync(user, 'utf8'), USER_AGENT); assert.match(s.out, /code-reviewer: kept opus \(not installed by AI House\)/);
   assert.equal(aihOf(home, ['models', 'reset'], env).code, 0); assert.equal(readFileSync(user, 'utf8'), USER_AGENT);
 });
@@ -113,7 +113,7 @@ test('install --detect-models on an existing user config.json: backed up, patche
 test('B1: uninstall after --detect-models and models set/reset removes config.json (tool-written keys are not a user edit); byte-identical', () => {
   const home = tempHome(); const c = seedClaude(home); const original = snapshot(c); const env = envFor(home, ['opus']);
   assert.equal(run(INSTALL, ['--yes', '--detect-models'], { home, env }).code, 0);
-  assert.equal(aihOf(home, ['models', 'set', 'fable=sonnet'], env).code, 0); assert.equal(aihOf(home, ['models', 'reset'], env).code, 0);
+  assert.equal(aihOf(home, ['models', 'set', 'top=sonnet'], env).code, 0); assert.equal(aihOf(home, ['models', 'reset'], env).code, 0);
   assert.equal(aihOf(home, ['models', 'detect'], env).code, 0);
   const u = run(UNINSTALL, [], { home, env }); assert.equal(u.code, 0, u.err); assert.doesNotMatch(u.out, /kept: ai-house\/config\.json/);
   assert.deepEqual(stripBackups(snapshot(c)), original);
@@ -127,12 +127,12 @@ test('B2: aih dashboard --help prints help (no server); unknown flags are refuse
   const bad = aihOf(home, ['dashboard', '--bogus'], env); assert.equal(bad.code, 2); assert.match(bad.err, /Unknown option/);
   assert.equal(aihOf(home, ['dashboard', '--port', 'abc'], env).code, 2);
 });
-test('B3: models / reset warn when a tier is unavailable and not mapped away', () => {
+test('B3: models shows the role table with the availability; reset goes back to the shipped models', () => {
   const home = tempHome(); seedClaude(home); const env = envFor(home, ['opus']);
   assert.equal(run(INSTALL, ['--yes', '--detect-models'], { home, env }).code, 0);
-  const r = aihOf(home, ['models', 'reset'], env); assert.equal(r.code, 0, r.err); assert.match(r.out, /opus is unavailable.*aih models set opus=sonnet/);
-  assert.match(aihOf(home, ['models'], env).out, /opus is unavailable.*aih models set opus=sonnet/);
-  assert.doesNotMatch(aihOf(home, ['models', 'set', 'opus=sonnet'], env).out, /WARNING/);
+  assert.match(aihOf(home, ['models'], env).out, /senior\s+sonnet\s+available\s+.*solution-architect/);
+  const r = aihOf(home, ['models', 'reset'], env); assert.equal(r.code, 0, r.err); assert.match(r.out, /solution-architect: sonnet -> opus/);
+  assert.match(aihOf(home, ['models'], env).out, /senior\s+\(shipped model\)/);
 });
 test('install --detect-models summary says it applies to new sessions', () => {
   const home = tempHome(); seedClaude(home); const r = run(INSTALL, ['--yes', '--detect-models'], { home, env: envFor(home) }); assert.match(r.out, /applies to NEW Claude Code sessions/);

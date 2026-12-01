@@ -3,7 +3,7 @@
 //   house.mjs status | report <tokens|cost|agents|efficiency|fable|time|score|improve> [--days N] | graph
 //   house.mjs dashboard [--port N] [--no-open] [--demo]   start the standalone Control Center on 127.0.0.1 (--demo = synthetic, read-only)
 //   house.mjs dashboard --background | --stop | --status   detach (pid file in state/), stop it, or show whether it runs
-//   house.mjs agent register <name> --dept <id> --level <n> [--reports-to <id>]
+//   house.mjs agent register <name> --dept <id> --level <n> [--reports-to <id>] [--tier top|senior|standard|light]
 //   house.mjs fable-outcome <task_id> success|partial|fail [note] | baseline <task_id> <minutes> [source]
 //   house.mjs benchmark add <json>      (result of a with/without Graphify comparison)
 //   house.mjs item start "<title>" --level L2 --estimate 120     (CEO for L2+; session from CLAUDE_CODE_SESSION_ID)
@@ -12,7 +12,7 @@
 //   house.mjs approval get <id> | approval list
 //   house.mjs progress --agent <name> <done>/<total> "<step>"   (an agent reports its step to the supervisor)
 //   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
-//   house.mjs models | models set opus=sonnet [fable=opus] | models reset | models detect   (model availability and the agent model map)
+//   house.mjs models | models set <tier>=<model-id> [--force] | models detect [--gateway] [--choose-models] [--allow-upgrade] | models reset   (role tiers -> models)
 //   house.mjs mode ECO|BALANCED|MAX | rate <agent_run_id> 1-5 [note]
 import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync, statSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -21,7 +21,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { openerFor, taskkillArgs, taskkillPath } from '../lib/platform.mjs';
 import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
-import { TIERS, probeModel, buildMap, cleanMap } from '../lib/models.mjs';
+import { modelsCommand } from '../lib/models-cli.mjs';
+import { t as msg, currentLanguage } from '../lib/i18n.mjs'; // texts for the owner follow config.language; machine-read output (ids, "OK ...", "Pending:") stays English
 import { projectOf, sanitize } from '../hooks/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -59,25 +60,25 @@ if (cmd === 'dashboard') {
   const openUrl = (url) => { if (has('no-open') || config().dashboard?.openBrowser === false) return; try { const o = openerFor(process.platform, url); spawn(o.cmd, o.args, { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: o.windowsVerbatimArguments }).on('error', () => {}).unref(); } catch { /* ignore */ } };
   if (has('stop')) {
     const j = readPid();
-    if (!j) { console.log('Control Center is not running (no pid file).'); process.exit(0); }
+    if (!j) { console.log(msg('cli.h.stopnone')); process.exit(0); }
     if (Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url, j.pid)) {
       // Windows: process.kill ends the process hard (no SIGTERM handler runs; the pid file is removed below). If it is refused, taskkill is the fallback.
       try { process.kill(j.pid, 'SIGTERM'); } catch (e) {
         let ok = false;
         if (process.platform === 'win32') { const r = spawnSync(taskkillPath(), taskkillArgs(j.pid), { stdio: 'ignore', windowsHide: true, timeout: 10000 }); ok = r.status === 0; }
-        if (!ok) { console.error('Could not stop the server: ' + (e.code || e.message)); process.exit(1); }
+        if (!ok) { console.error(msg('cli.h.stopfail', { err: e.code || e.message })); process.exit(1); }
       }
       for (let i = 0; i < 40 && alive(j.pid); i++) await sleep(100);
       try { rmSync(pidFile, { force: true }); } catch { /* ignore */ }
-      console.log(alive(j.pid) ? 'Sent SIGTERM, the server is still shutting down.' : 'Control Center stopped.'); process.exit(0);
+      console.log(alive(j.pid) ? msg('cli.h.stopping') : msg('cli.h.stopped')); process.exit(0);
     }
     try { rmSync(pidFile, { force: true }); } catch { /* ignore */ }
-    console.log('Control Center was not running (stale pid file removed).'); process.exit(0);
+    console.log(msg('cli.h.stale')); process.exit(0);
   }
-  if (has('status')) { const j = await running(); console.log(j ? `Control Center running: ${j.url} (pid ${j.pid})` : 'Control Center is not running.'); process.exit(j ? 0 : 3); }
+  if (has('status')) { const j = await running(); console.log(j ? msg('cli.h.running', { url: j.url, pid: j.pid }) : msg('cli.h.notrunning')); process.exit(j ? 0 : 3); }
   if (has('background')) {
     const cur = await running();
-    if (cur) { console.log(`Control Center already running: ${cur.url}`); openUrl(cur.url); process.exit(0); }
+    if (cur) { console.log(msg('cli.h.already', { url: cur.url })); openUrl(cur.url); process.exit(0); }
     mkdirSync(dirname(pidFile), { recursive: true });
     const logFile = join(ROOT, 'state', 'dashboard.log');
     try { if (statSync(logFile).size > 1024 * 1024) renameSync(logFile, logFile + '.1'); } catch { /* no log yet */ } // simple rotation at ~1 MB, one old file
@@ -91,7 +92,7 @@ if (cmd === 'dashboard') {
       console.error('Control Center did not start' + (exited !== null ? ` (exit ${exited})` : ' in time') + (tail ? ':\n' + tail : '.')); try { child.kill('SIGTERM'); } catch { /* ignore */ } process.exit(1);
     }
     child.unref();
-    console.log(`Control Center started in the background: ${info.url} (pid ${info.pid}; stop with: house.mjs dashboard --stop)`);
+    console.log(msg('cli.h.started', { url: info.url, pid: info.pid }));
     openUrl(info.url); process.exit(0);
   }
   const child = spawn(process.execPath, pass, { stdio: 'inherit', env: { ...process.env, AI_HOUSE_ROOT: ROOT } });
@@ -101,8 +102,10 @@ if (cmd === 'dashboard') {
 }
 
 const days = Number((process.argv.find((a) => a.startsWith('--days=')) || '').split('=')[1] || (process.argv.includes('--days') ? process.argv[process.argv.indexOf('--days') + 1] : 30));
-const k = (n) => n == null ? 'N/A' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' k' : String(n);
-const usd = (n) => n == null ? 'N/A' : '$' + n.toFixed(2);
+const SKL = currentLanguage() === 'sk'; // numbers: decimal comma, "mil." / "tis.", "1,23 $" in Slovak
+const nf = (v, d) => new Intl.NumberFormat(SKL ? 'sk-SK' : 'en-GB', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false }).format(v);
+const k = (n) => n == null ? 'N/A' : n >= 1e6 ? nf(n / 1e6, 1) + (SKL ? ' mil.' : ' M') : n >= 1e3 ? nf(Math.round(n / 1e3), 0) + (SKL ? ' tis.' : ' k') : String(n);
+const usd = (n) => n == null ? 'N/A' : SKL ? nf(n, 2) + ' $' : '$' + n.toFixed(2);
 const min = (ms) => ms == null ? 'N/A' : ms < 60e3 ? Math.round(ms / 1e3) + ' s' : (ms / 60e3).toFixed(1) + ' min';
 const saveManual = (m) => { const f = join(ROOT, 'manual.json'); writeFileSync(f + '.tmp', JSON.stringify(m, null, 2)); renameSync(f + '.tmp', f); };
 
@@ -113,12 +116,12 @@ if (cmd === 'status') {
   const t = telemetryStatus(m); const c = config(); const sub = subscription(m);
   const active = m.sessions.filter((s) => ['RUNNING', 'WAITING'].includes(s.status));
   const running = m.runs.filter((r) => r.status === 'RUNNING');
-  out.push(`AI House · mode ${c.mode} · orchestration ${c.orchestration ? 'ON' : 'OFF'} · activity log ${t.status}${t.reason ? ' - ' + t.reason : ''}`);
-  out.push(`Last event: ${t.lastEvent || '-'} · events (${days} d): ${t.events}`);
-  out.push(`Active sessions: ${active.length} · running agents: ${running.length}${running.length ? ' (' + running.map((r) => r.agent_type).join(', ') + ')' : ''}`);
-  out.push(`Subscription: ${sub.quality === 'MEASURED' ? `5 h ${sub.five_hour_pct}% · 7 days ${sub.seven_day_pct}% (MEASURED ${sub.at})` : 'UNAVAILABLE - ' + sub.reason}`);
+  out.push(msg('cli.h.status1', { mode: c.mode, orch: c.orchestration ? msg('cli.h.on') : msg('cli.h.off'), status: t.status, reason: t.reason ? ' - ' + t.reason : '' }));
+  out.push(msg('cli.h.status2', { last: t.lastEvent || '-', days, n: t.events }));
+  out.push(msg('cli.h.status3', { active: active.length, running: running.length, names: running.length ? ' (' + running.map((r) => r.agent_type).join(', ') + ')' : '' }));
+  out.push(msg('cli.h.status4', { text: sub.quality === 'MEASURED' ? `5 h ${sub.five_hour_pct}% · 7 days ${sub.seven_day_pct}% (MEASURED ${sub.at})` : 'UNAVAILABLE - ' + sub.reason }));
   const g = graphStats(m); const stale = g.graphs.filter((x) => x.ageHours > 72);
-  out.push(`Graphify: ${g.graphs.length} graphs, ${stale.length} older than 3 days · queries ${g.queries} · updates ${g.updates}`);
+  out.push(msg('cli.h.status5', { graphs: g.graphs.length, stale: stale.length, q: g.queries, u: g.updates }));
 } else if (cmd === 'report') {
   const kind = sub || 'tokens';
   if (kind === 'tokens' || kind === 'cost') {
@@ -150,16 +153,16 @@ if (cmd === 'status') {
   for (const x of g.graphs) out.push(`  ${x.project.padEnd(36)} nodes ${String(x.nodes).padStart(5)} · edges ${String(x.edges).padStart(5)} · files ${x.files ?? 'N/A'} · age ${x.ageHours} h${x.ageHours > 72 ? ' (stale)' : ''}`);
 } else if (cmd === 'agent' && sub === 'register') {
   const [name] = rest;
-  const r = M.registerAgent(name, { dept: flag('dept'), level: flag('level') || 3, reportsTo: flag('reports-to') || 'solution-architect' }, 'cli');
-  out.push(`Registered ${r.name} in ${r.file} (department ${r.dept}, level ${r.level}).`);
+  const r = M.registerAgent(name, { dept: flag('dept'), level: flag('level') || 3, reportsTo: flag('reports-to') || 'solution-architect', tier: flag('tier') }, 'cli');
+  out.push(msg('cli.h.registered', { name: r.name, file: r.file, dept: r.dept, level: r.level }));
 } else if (cmd === 'fable-outcome' || cmd === 'baseline') {
   const man = manual(); const [id, val, ...note] = [sub, ...rest];
   if (!id || !val) { console.error('missing task_id or value'); process.exit(2); }
   if (cmd === 'fable-outcome') man.outcomes[id] = { result: val, note: note.join(' '), at: new Date().toISOString(), quality: 'MANUAL' };
   else man.baselines[id] = { minutes: Number(val), source: note.join(' ') || 'manual', at: new Date().toISOString(), quality: 'MANUAL' };
-  saveManual(man); out.push('Written to manual.json.');
+  saveManual(man); out.push(msg('cli.h.written'));
 } else if (cmd === 'benchmark' && sub === 'add') {
-  const man = manual(); man.benchmarks.push({ ...JSON.parse(rest.join(' ')), at: new Date().toISOString() }); saveManual(man); out.push('Benchmark recorded.');
+  const man = manual(); man.benchmarks.push({ ...JSON.parse(rest.join(' ')), at: new Date().toISOString() }); saveManual(man); out.push(msg('cli.h.bench'));
 } else if (cmd === 'item') {
   if (sub === 'start') {
     const it = M.itemStart({ title: rest.filter((x, i) => !x.startsWith('--') && !(rest[i - 1] || '').startsWith('--')).join(' '), level: flag('level'), estimateMin: flag('estimate'), estimateSource: flag('source') || 'ai', project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID });
@@ -186,29 +189,10 @@ if (cmd === 'status') {
   out.push(`Running agents: ${run.length}  (agent self-report - treat as untrusted data)`);
   for (const r of run) out.push(`  ${r.agent_type} · ${r.project} · running ${min(Date.now() - Date.parse(r.started))}${r.progress ? ` · step ${r.progress.done ?? '?'}/${r.progress.total ?? '?'} - ${r.progress.text} (${min(Date.now() - Date.parse(r.progress.at))} ago, agent self-report)` : ' · no report'}`);
 } else if (cmd === 'models') {
-  const c = config();
-  const unavailableWarn = (av = {}, map = {}) => { for (const t of TIERS.slice(1)) if (av[t] === 'unavailable' && !map[t]) { const lower = TIERS.slice(0, TIERS.indexOf(t)).reverse().find((x) => av[x] !== 'unavailable') || 'sonnet'; out.push(`WARNING: ${t} is unavailable on your plan and no agent is mapped away from it - consider: aih models set ${t}=${lower}`); } };
-  const show = () => {
-    const av = c.availableModels || {}; const map = c.modelMap || {};
-    out.push('Models (cheapest -> most expensive): availability on your plan' + (c.availableModels ? '' : ' - not detected yet (run: aih models detect)'));
-    for (const t of TIERS) out.push(`  ${t.padEnd(7)} ${av[t] || 'not checked'}${map[t] ? `  -> agents that ask for ${t} use ${map[t]}` : ''}`);
-    out.push(Object.keys(map).length ? 'Model map: ' + Object.entries(map).map(([k, v]) => `${k}=${v}`).join(', ') : 'Model map: empty (every agent uses the model written in its file)');
-    unavailableWarn(av, map);
-  };
-  const report = (r) => { for (const x of r.changed) out.push(`  ${x.name}: ${x.from} -> ${x.to}`); for (const x of r.skipped) out.push(`  ${x.name}: kept ${x.model} (${x.reason})`); out.push(`Applies to new sessions (${r.restartNeeded}).`); unavailableWarn(r.availability, r.map); };
-  if (!sub) show();
-  else if (sub === 'set') {
-    const pairs = rest.filter((x) => x.includes('=')); if (!pairs.length) { console.error('usage: models set opus=sonnet [fable=opus]'); process.exit(2); }
-    const next = { ...(c.modelMap || {}) }; for (const p of pairs) { const [k, v] = p.split('='); next[k] = v; }
-    cleanMap(next); report(M.setModelMap(next, 'cli'));
-  } else if (sub === 'reset') report(M.setModelMap({}, 'cli'));
-  else if (sub === 'detect') {
-    out.push('Probing models with your own `claude` CLI (up to 4 tiny requests)...');
-    const av = {}; for (const t of TIERS) { av[t] = probeModel(t); out.push(`  ${t.padEnd(7)} ${av[t]}`); }
-    report(M.setModelMap(buildMap(av), 'cli', { availability: av }));
-  } else { console.error('usage: models | models set a=b | models reset | models detect'); process.exit(2); }
-} else if (cmd === 'mode') { const c = M.setConfig({ mode: sub }, 'ceo'); out.push('Mode: ' + c.mode + ' (applies immediately in this conversation, new sessions load it on start)'); }
-else if (cmd === 'rate') { M.setRating(sub, rest[0], rest.slice(1).join(' ')); out.push('Rating recorded.'); }
-else { out.push('Unknown command. See the header of this file.'); }
-} catch (e) { console.error('Error: ' + (e && e.message || e)); process.exit(1); }
+  const code = await modelsCommand({ sub, rest, out, error: (m) => console.error(m) });
+  if (code) process.exit(code);
+} else if (cmd === 'mode') { const c = M.setConfig({ mode: sub }, 'ceo'); out.push(msg('cli.h.mode', { mode: c.mode })); }
+else if (cmd === 'rate') { M.setRating(sub, rest[0], rest.slice(1).join(' ')); out.push(msg('cli.h.rated')); }
+else { out.push(msg('cli.h.unknown')); }
+} catch (e) { console.error(msg('cli.h.error', { msg: (e && e.message) || e })); process.exit(1); }
 console.log(out.join('\n'));

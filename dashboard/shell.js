@@ -14,6 +14,12 @@
     try { localStorage.setItem(KEY, next); } catch { /* no storage */ }
   });
   if (window.AIH_LANG === 'sk') document.documentElement.lang = 'sk';
+  // static texts of index.html: data-i18n (text), data-i18n-aria (aria-label), the page title
+  const D = window.AIH_I18N || {}, TR = (s) => (Object.hasOwn(D, s) && D[s]) || s;
+  document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = TR(n.getAttribute('data-i18n')); });
+  document.querySelectorAll('[data-i18n-aria]').forEach((n) => { n.setAttribute('aria-label', TR(n.getAttribute('data-i18n-aria'))); });
+  document.title = TR(document.title);
+  const demo = document.querySelector('.demo-banner'); if (demo) demo.textContent = TR(demo.textContent);
   const app = document.getElementById('app');
   if (app && typeof window.viewAgenti === 'function') app.replaceChildren(...window.viewAgenti());
 })();
