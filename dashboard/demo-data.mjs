@@ -115,6 +115,14 @@ export function buildDemo(dir) {
   rp('backend-developer', 12, 1, 4, 'schema change drafted'); rp('backend-developer', 11, 2, 4, 'writing the migration and the index');
   add({ type: 'model.usage', ts: iso(now - 30e3), session_id: live, project: lp, scope: 'main', model: MODEL_ID.opus, usage: fin(usageOf('opus', 2)) });
   add({ type: 'approval.requested', ts: iso(now - 5 * min), session_id: live, project: lp, source: 'hook:guard', meta: { tool: 'Bash', reason: 'Deployment / publishing to production - requires owner approval.' } });
+  // failed tasks: one still needs a look ("Waiting for you"); one was retried successfully with the same description (hidden there, still in Tasks)
+  add({ type: 'task.assigned', ts: iso(now - 26 * min), session_id: live, project: lp, task_id: 't-fail-sec', tool_use_id: 't-fail-sec', meta: { subagent: 'security-reviewer', description: 'Review the upload endpoint for injection risks' } });
+  add({ type: 'task.failed', ts: iso(now - 24 * min), session_id: live, project: lp, task_id: 't-fail-sec', tool_use_id: 't-fail-sec' });
+  add({ type: 'task.assigned', ts: iso(now - 33 * min), session_id: live, project: lp, task_id: 't-fail-mig', tool_use_id: 't-fail-mig', meta: { subagent: 'backend-developer', description: 'Write the index migration' } });
+  add({ type: 'task.failed', ts: iso(now - 31 * min), session_id: live, project: lp, task_id: 't-fail-mig', tool_use_id: 't-fail-mig' });
+  add({ type: 'task.assigned', ts: iso(now - 29 * min), session_id: live, project: lp, task_id: 't-retry-mig', tool_use_id: 't-retry-mig', meta: { subagent: 'backend-developer', description: 'Write the index migration' } });
+  add({ type: 'agent.started', ts: iso(now - 29 * min), session_id: live, project: lp, agent_id: 'demo-retry-mig', agent_type: 'backend-developer', status: 'RUNNING' });
+  add({ type: 'agent.completed', ts: iso(now - 27 * min), session_id: live, project: lp, agent_id: 'demo-retry-mig', agent_type: 'backend-developer', status: 'COMPLETED', duration_ms: 2 * min, task_id: 't-retry-mig', tool_use_id: 't-retry-mig', model: MODEL_ID.sonnet, meta: {} });
   add({ type: 'subscription.snapshot', ts: iso(now - 90e3), session_id: live, project: lp, source: 'statusline', quality: 'MEASURED', meta: { five_hour_pct: 37, five_hour_resets: Math.floor((now + 2 * 3600e3) / 1000), seven_day_pct: 18, seven_day_resets: Math.floor((now + 4 * 864e5) / 1000) } });
 
   // a second, idle session today

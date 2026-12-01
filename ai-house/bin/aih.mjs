@@ -19,7 +19,7 @@ export const USAGE = `aih - AI Software House launcher
   aih status               short status (mode, activity log, running agents)
   aih agents               running agents and their last progress report
   aih report <tokens|cost|agents|time|score|improve> [--days N]
-  aih models               model availability and map (aih models set opus=sonnet | reset | detect)
+  aih models               role tiers -> models (aih models set <tier>=<id> | reset | detect [--gateway])
   aih help                 this text
 
 Every other command is passed to house.mjs (item, approval, mode, progress, baseline, ...).

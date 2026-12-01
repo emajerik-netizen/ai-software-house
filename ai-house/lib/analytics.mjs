@@ -13,7 +13,7 @@ const AGENTS_DIR = process.env.AI_HOUSE_AGENTS || join(HOME, '.claude', 'agents'
 
 const readJson = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
 export const config = () => normalizeConfig(readJson(join(ROOT, 'config.json'), {}));
-export const manual = () => ({ baselines: {}, outcomes: {}, ratings: {}, approvals: [], items: [], tasks: [], benchmarks: [], ...readJson(join(ROOT, 'manual.json'), {}) });
+export const manual = () => ({ baselines: {}, outcomes: {}, ratings: {}, approvals: [], items: [], tasks: [], benchmarks: [], acks: {}, ...readJson(join(ROOT, 'manual.json'), {}) });
 let pricingMemo = { mtime: -1, data: null };
 const pricing = () => { const f = join(ROOT, 'pricing.json'); let mt = 0; try { mt = statSync(f).mtimeMs; } catch { /* */ } if (pricingMemo.mtime !== mt) pricingMemo = { mtime: mt, data: readJson(f, { models: {} }) }; return pricingMemo.data; };
 
@@ -64,6 +64,8 @@ export function agentConfigs() {
   const orgNodes = [...(Array.isArray(org.nodes) ? org.nodes : []), ...(Array.isArray(custom.nodes) ? custom.nodes : [])];
   const deptList = [...(org.departments || []), ...(custom.departments || []).filter((d) => !(org.departments || []).some((x) => x.id === d.id))];
   const byId = Object.fromEntries(orgNodes.map((n) => [n.id, n]));
+  const shippedTiers = readJson(join(ROOT, 'agent-tiers.json'), {}); // role tier of the shipped agents (org.custom.json can override / add)
+  const TIER_IDS = ['top', 'senior', 'standard', 'light'];
   const list = [];
   let files = []; try { files = readdirSync(AGENTS_DIR).filter((f) => f.endsWith('.md')); } catch { /* */ }
   for (const f of files) {
@@ -73,7 +75,7 @@ export function agentConfigs() {
     const name = get('name') || basename(f, '.md'); const o = byId[name] || {};
     list.push({
       id: name, name: o.name || name, file: p, description: get('description'), model: get('model') || 'inherit',
-      effort: get('effort'), tools: get('tools') || 'all (inherited)', disallowedTools: get('disallowedTools'),
+      tier: TIER_IDS.includes(o.tier) ? o.tier : (TIER_IDS.includes(shippedTiers[name]) ? shippedTiers[name] : null), effort: get('effort'), tools: get('tools') || 'all (inherited)', disallowedTools: get('disallowedTools'),
       docsOnly: /docs-only/.test(fm), department: o.department || 'unassigned', level: o.level ?? 3, reportsTo: o.reportsTo || 'ceo',
       roles: o.roles || [], approval: !!o.approval, graphify: /Graphify-first/.test(m[2]), protocol: /ai-house:protocol/.test(m[2]),
       promptChars: m[2].length, modified: st.mtime.toISOString(),
@@ -327,6 +329,7 @@ export function timeSavings(m, rawEvents) {
   const auto = autoTasks(m, ev);
   const autoDone = auto.filter((t) => t.saved_ms != null);
   return { auto: auto.slice(0, 300), autoTotals: { tasks: auto.length, withBaseline: auto.filter((t) => t.baseline_ms != null).length, elapsed_ms: auto.reduce((a, t) => a + (t.elapsed_ms || 0), 0), elapsedQ: 'MEASURED' }, items: items.reverse(), totals: { items: items.length + autoDone.length, withData: done.length + autoDone.length, saved_ms: done.reduce((a, x) => a + x.saved_ms, 0) + autoDone.reduce((a, t) => a + t.saved_ms, 0), quality: done.length + autoDone.length ? 'ESTIMATED' : 'UNAVAILABLE',
+      manualBaselines: [...done, ...autoDone].filter((x) => x.baselineQ === 'MANUAL').length, estimatedBaselines: [...done, ...autoDone].filter((x) => x.baselineQ === 'ESTIMATED').length, // how many saved-time numbers rest on an owner baseline vs the CEO's own estimate
     note: 'Saving = baseline (manual effort without AI) - human time with AI (including checks and fixes). Delivery speed-up = baseline / actual delivery time. Parallel agents are not added to delivery time.' } };
 }
 
@@ -363,6 +366,25 @@ export function effectiveness(m, pre) {
   }
   return { weights: W, minRuns, list: out.sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || y.runs - x.runs),
     formula: 'score = sum(weight x component) / sum(weights of available components) x 100; success = done/(done+failed+unknown); quality = mean rating/5 (MANUAL); tokens and speed = model-class median / agent median (max 1); escalation = share of successful advisor outcomes' };
+}
+
+// "Waiting for you": failed delegated tasks that still need a look. A failed task is NOT listed when
+//  - the owner acknowledged it (manual.acks[task_id], action `ack`),
+//  - it is older than 7 days (auto-hidden), or
+//  - a LATER task finished successfully with the same description, or with the same agent type in the same session within 30 minutes after it.
+export const FAILED_MAX_AGE_MS = 7 * 864e5, RETRY_WINDOW_MS = 30 * 60e3;
+export function attention(m, now = Date.now()) {
+  const acks = (m.manual && m.manual.acks) || {}; const tasks = m.tasks || [];
+  const at = (t) => Date.parse(t.finished || t.created) || 0, created = (t) => Date.parse(t.created) || 0;
+  const done = tasks.filter((t) => t.status === 'DONE');
+  const failed = []; let hidden = 0;
+  for (const t of tasks.filter((x) => x.status === 'FAILED')) {
+    const superseded = done.some((u) => created(u) > created(t) && ((u.description && u.description === t.description) || (u.agent && u.agent === t.agent && u.session_id && u.session_id === t.session_id && created(u) - created(t) <= RETRY_WINDOW_MS)));
+    if ((t.task_id && Object.hasOwn(acks, t.task_id)) || now - at(t) > FAILED_MAX_AGE_MS || superseded) { hidden++; continue; }
+    failed.push({ task_id: t.task_id, description: t.description, agent: t.agent, project: t.project, created: t.created, finished: t.finished || null });
+  }
+  failed.sort((a, b) => (a.created < b.created ? 1 : -1));
+  return { failed, hiddenFailed: hidden };
 }
 
 export function approvalsView(m) {
