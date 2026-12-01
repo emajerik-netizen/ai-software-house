@@ -66,7 +66,7 @@ All screenshots show **synthetic demo data** (`house.mjs dashboard --demo`), nev
 ## Requirements
 - Requires Claude Code (CLI, VS Code extension, or the Code tab of Claude Desktop) - plain Claude Desktop Chat and claude.ai are not supported. Install Claude Code: https://docs.claude.com/en/docs/claude-code/overview
 - macOS, Linux, Windows 10/11 (beta, CI-tested; WSL2 via the Linux installer), Node.js >= 18. Node must be on the PATH of the shell that runs `install.sh`; its absolute path is written into the hooks, so **re-run `./install.sh` after switching or removing your Node version**.
-- Claude Code >= 2.1.333 (the version this was tested with; the installer checks it, `--force` skips the check).
+- Claude Code – tested with 2.1.333; older versions get a warning, not an error (`claude update` recommended). The installer checks the `claude` CLI on PATH, which can differ from the version bundled in the VS Code extension.
 - Optional: the third-party `graphify` tool for code-graph queries. Everything works without it.
 
 ## Quick start (3 commands)

@@ -1,11 +1,15 @@
 {
   "name": "ai-software-house",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "An installable AI Software House for Claude Code: CEO routing, specialist agents, quality gates, a safety guard hook, a local activity log and a local Control Center dashboard.",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=18" },
-  "claudeCode": { "min": "2.1.333" },
+  "engines": {
+    "node": ">=18"
+  },
+  "claudeCode": {
+    "min": "2.1.333"
+  },
   "scripts": {
     "test": "node scripts/run-tests.mjs",
     "scan": "node scripts/prepublish-scan.mjs",
