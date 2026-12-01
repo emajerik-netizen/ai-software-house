@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 // AI Software House installer. Wrapped by install.sh.
-//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force] [--dashboard-autostart[=off]] [--detect-models]
+//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force] [--dashboard-autostart[=off]] [--detect-models] [--statusline-node] [--hook-exec]
 // Backup -> copy with manifest -> idempotent settings merge -> CLAUDE.md marker block -> optional status line.
-// Only the user-scope ~/.claude is touched. HOME is respected (tests use a temporary HOME).
+// Only the user-scope ~/.claude is touched. HOME is respected (tests use a temporary HOME; on Windows %USERPROFILE%, which os.homedir() reads).
+// Windows (beta): run `node scripts\\install.mjs` directly, or via install.cmd / install.ps1. Paths embedded in commands use forward slashes.
 import { mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, existsSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { userInfo } from 'node:os';
 import { TIERS, probeModel, buildMap, cleanMap, renderAgentModel, frontmatterModel } from '../ai-house/lib/models.mjs';
 import { LAUNCH_AGENT_LABEL, launchAgentPath, launchAgentPlist, bootoutCommand } from './launch-agent.mjs';
-import { REPO, sha, readText, walk, render, upsertBlock, parseArgs } from './common.mjs';
+import { startupPath, startupScript, STARTUP_FILE } from './startup-win.mjs';
+import { restoreScriptWin } from './restore-script.mjs';
+import { statusLineCommand, toExecFrontmatter } from '../ai-house/lib/platform.mjs';
+import { REPO, sha, readText, walk, render, upsertBlock, parseArgs, isInside, toFwd, unsafeEmbeddedChars, STATUSLINE_RE } from './common.mjs';
 import { mergeSettings, readSettings, serialize, writeAtomic } from './merge-settings.mjs';
 
 const a = parseArgs(process.argv.slice(2));
@@ -26,16 +30,18 @@ const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
 const log = (s = '') => console.log(s);
 const warn = (s) => console.log('WARNING: ' + s);
 const die = (s) => { console.error('ERROR: ' + s); process.exit(1); };
-const rel = (abs) => abs.slice(CLAUDE.length + 1);
+const IS_WIN = process.platform === 'win32';
+const rel = (abs) => (IS_WIN ? toFwd(abs.slice(CLAUDE.length + 1)) : abs.slice(CLAUDE.length + 1)); // manifest paths always use '/'
+const fwd = (p) => (IS_WIN ? toFwd(p) : p);
 const ts = new Date().toISOString().replace(/[:.]/g, '-');
 const MODELS = ['haiku', 'sonnet', 'opus', 'fable', 'inherit'];
 
 // ---- 1. preflight ----
-if (process.platform === 'win32') die('Windows is not supported in v1 (macOS/Linux only).');
+if (IS_WIN) log('NOTE: Windows support is BETA (tested in CI on windows-latest, limited real-world testing). Please report problems: https://github.com/emajerik-netizen/ai-software-house/issues\n');
 if (Number(process.versions.node.split('.')[0]) < 18) die(`Node >= 18 is required (found ${process.versions.node}).`);
 const cmpVer = (x, y) => { const p = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0); const [A, B] = [p(x), p(y)]; for (let i = 0; i < 3; i++) if ((A[i] || 0) !== (B[i] || 0)) return (A[i] || 0) - (B[i] || 0); return 0; };
 let claudeVer = null;
-try { claudeVer = (/(\d+\.\d+\.\d+)/.exec(execFileSync('claude', ['--version'], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }).toString()) || [])[1] || null; } catch { /* not found */ }
+try { claudeVer = (/(\d+\.\d+\.\d+)/.exec((IS_WIN ? execSync('claude --version', { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) : execFileSync('claude', ['--version'], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] })).toString()) || [])[1] || null; } catch { /* not found */ }
 if (!claudeVer) warn('`claude` was not found on PATH - continuing; the hooks only run inside Claude Code.');
 else if (cmpVer(claudeVer, pkg.claudeCode.min) < 0 && !a.force) die(`Claude Code ${claudeVer} is older than the tested minimum ${pkg.claudeCode.min}. Update it, or re-run with --force.`);
 let settings;
@@ -43,7 +49,7 @@ try { settings = readSettings(SETTINGS); } catch (e) { die(e.message); }
 if (typeof settings !== 'object' || Array.isArray(settings)) die(`${SETTINGS} must contain a JSON object.`);
 
 const oldManifest = (() => { try { return JSON.parse(readFileSync(MANIFEST, 'utf8')); } catch { return null; } })();
-const inClaude = (r) => typeof r === 'string' && r !== '' && (resolve(CLAUDE, r) + '/').startsWith(CLAUDE + '/') && resolve(CLAUDE, r) !== CLAUDE;
+const inClaude = (r) => typeof r === 'string' && r !== '' && isInside(CLAUDE, resolve(CLAUDE, r));
 const oldFiles = new Map((oldManifest?.files || []).filter((f) => inClaude(f.path)).map((f) => [f.path, f])); // manifest paths outside ~/.claude are ignored
 const existingCfg = (() => { try { return JSON.parse(readFileSync(join(AIH, 'config.json'), 'utf8')); } catch { return {}; } })();
 const language = a.language === 'sk' || a.language === 'en' ? a.language : (a.language ? die('--language must be en or sk') : (existingCfg.language === 'sk' ? 'sk' : 'en'));
@@ -67,8 +73,13 @@ const modelMap = detected ? detected.map : (() => { try { return cleanMap(existi
 const baseModels = {};
 const NODE = process.execPath;
 // these paths are embedded into hook commands and shell scripts; characters that could break quoting are refused
-for (const [what, v] of [['HOME', HOME], ['Node path', NODE]]) if (/["'$`\\\n\r]/.test(v)) die(`Your ${what} (${v.replace(/[\n\r]/g, '?')}) contains a quote, $, backtick or backslash, which cannot be embedded safely in hook commands. Use a path without those characters.`);
-const vars = { NODE, AIH, ADVISOR_MODEL: advisorModel, LANGUAGE: language === 'sk' ? 'Slovak' : 'English' };
+// (Windows: backslashes are fine, they are written as '/'; % and ! are refused because cmd.exe expands them inside quotes)
+for (const [what, v] of [['HOME', HOME], ['Node path', NODE]]) { const bad = unsafeEmbeddedChars(v); if (bad) die(`Your ${what} (${v.replace(/[\n\r]/g, '?')}) contains the character ${JSON.stringify(bad)}, which cannot be embedded safely in hook commands. Use a path without quotes, $, backticks${IS_WIN ? ', % or !' : ' or backslashes'}.`); }
+// what gets embedded into settings.json commands, launcher scripts and templates: forward slashes on Windows (see docs/INSTALL.md)
+const NODEF = fwd(NODE); const AIHF = fwd(AIH);
+const vars = { NODE: NODEF, AIH: AIHF, NODE_WIN: NODE.replace(/\//g, '\\'), AIH_WIN: AIH.replace(/\//g, '\\'), ADVISOR_MODEL: advisorModel, LANGUAGE: language === 'sk' ? 'Slovak' : 'English' };
+const HOOK_EXEC = IS_WIN || !!a['hook-exec']; // hooks in exec form {command: node, args: [script]}: no shell, so Git Bash and PowerShell behave the same
+const NODE_SL = IS_WIN || !!a['statusline-node']; // status line implementation: Node script (Windows, or opt-in everywhere) or the bash wrapper
 
 // ---- 2. build the desired file set ----
 const desired = [];        // { abs, content, kind }
@@ -105,7 +116,7 @@ function addFile(abs, content, kind, { collisionAlt } = {}) {
 
 // agents
 for (const f of walk(join(REPO, 'agents')).filter((x) => x.endsWith('.md'))) {
-  const id = f.slice(0, -3); const rendered = render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars); baseModels[id] = frontmatterModel(rendered) || 'inherit'; const content = renderAgentModel(rendered, modelMap);
+  const id = f.slice(0, -3); const rendered = (HOOK_EXEC ? toExecFrontmatter : (x) => x)(render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars)); baseModels[id] = frontmatterModel(rendered) || 'inherit'; const content = renderAgentModel(rendered, modelMap);
   addFile(join(CLAUDE, 'agents', f), content, 'agent', { collisionAlt: () => ({ id, newId: prefix + id, abs: join(CLAUDE, 'agents', prefix + f), content: content.replace(/^name:\s*.+$/m, 'name: ' + prefix + id) }) });
 }
 // skills
@@ -117,14 +128,15 @@ for (const f of walk(join(REPO, 'skills'))) {
   } else addFile(join(CLAUDE, 'skills', f), content, 'skill');
 }
 // ai-house runtime
-for (const sub of ['hooks', 'lib', 'bin', 'templates']) for (const f of walk(join(REPO, 'ai-house', sub))) addFile(join(AIH, sub, f), render(readFileSync(join(REPO, 'ai-house', sub, f), 'utf8'), vars), 'aih');
+for (const sub of ['hooks', 'lib', 'bin', 'templates']) for (const f of walk(join(REPO, 'ai-house', sub))) if (IS_WIN || !/\.(cmd|ps1)$/.test(f)) addFile(join(AIH, sub, f), render(readFileSync(join(REPO, 'ai-house', sub, f), 'utf8'), vars), 'aih');
 for (const f of walk(join(REPO, 'dashboard'))) addFile(join(AIH, 'dashboard', f), readFileSync(join(REPO, 'dashboard', f), 'utf8'), 'aih');
 for (const f of ['MANUAL.md', 'METRICS.md', 'PROTOCOL.md']) addFile(join(AIH, 'docs', f), readFileSync(join(REPO, 'docs', f), 'utf8'), 'aih');
-addFile(join(AIH, 'statusline.sh'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.sh'), 'utf8'), vars), 'aih');
+if (NODE_SL) addFile(join(AIH, 'statusline.mjs'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.mjs'), 'utf8'), vars), 'aih');
+else addFile(join(AIH, 'statusline.sh'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.sh'), 'utf8'), vars), 'aih');
 addFile(join(AIH, 'models-base.json'), JSON.stringify(baseModels, null, 2) + '\n', 'aih'); // the models the agents ask for before the map is applied
 // defaults (only if missing)
 const cfgDefault = JSON.parse(readFileSync(join(REPO, 'ai-house', 'defaults', 'config.json'), 'utf8'));
-cfgDefault.language = language; cfgDefault.advisorModel = advisorModel; cfgDefault.nodePath = NODE;
+cfgDefault.language = language; cfgDefault.advisorModel = advisorModel; cfgDefault.nodePath = NODEF;
 if (detected) { cfgDefault.availableModels = detected.availability; cfgDefault.modelMap = detected.map; }
 addFile(join(AIH, 'config.json'), JSON.stringify(cfgDefault, null, 2) + '\n', 'default');
 let orgText = readFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), 'utf8');
@@ -137,15 +149,16 @@ const desiredRel = new Set(desired.map((d) => rel(d.abs)));
 const stale = [...oldFiles.values()].filter((f) => !desiredRel.has(f.path) && !report.same.includes(f.path) && !report.kept.includes(f.path) && readText(join(CLAUDE, f.path)) !== null && sha(readText(join(CLAUDE, f.path))) === f.sha256);
 
 // ---- 2b. optional macOS LaunchAgent for the Control Center (default OFF, user level, 127.0.0.1 only) ----
-const LA_PATH = launchAgentPath(HOME);
-const LA_TEXT = launchAgentPlist({ node: NODE, aih: AIH });
+const AUTOSTART_NAME = IS_WIN ? 'Startup-folder entry' : 'LaunchAgent';
+const LA_PATH = IS_WIN ? startupPath(process.env.APPDATA || join(HOME, 'AppData', 'Roaming')) : launchAgentPath(HOME);
+const LA_TEXT = IS_WIN ? startupScript({ node: NODE, aih: AIH }) : launchAgentPlist({ node: NODE, aih: AIH });
 const oldLA = oldManifest?.launchAgent && oldManifest.launchAgent.path === LA_PATH ? oldManifest.launchAgent : null;
-let laAction = 'none'; let laNote = 'not installed (default; enable with --dashboard-autostart on macOS)';
+let laAction = 'none'; let laNote = `not installed (default; enable with --dashboard-autostart on macOS and Windows)`;
 if (a['dashboard-autostart'] === 'off') {
   if (oldLA && readText(LA_PATH) !== null && sha(readText(LA_PATH)) === oldLA.sha256) { laAction = 'remove'; laNote = 'will be removed'; }
   else laNote = oldLA ? 'left in place (you modified it)' : 'not installed';
 } else if (a['dashboard-autostart']) {
-  if (process.platform !== 'darwin') { laNote = 'skipped: --dashboard-autostart is macOS only (a systemd --user unit for Linux is documented in docs/INSTALL.md)'; }
+  if (process.platform !== 'darwin' && !IS_WIN) { laNote = 'skipped: --dashboard-autostart is available on macOS and Windows (a systemd --user unit for Linux is documented in docs/INSTALL.md)'; }
   else {
     const cur = readText(LA_PATH);
     if (cur === null) { laAction = 'write'; laNote = `will be created: ${LA_PATH}`; }
@@ -157,22 +170,25 @@ if (a['dashboard-autostart'] === 'off') {
 
 // ---- 3. status line decision ----
 let statusLineCmd = null; let statusNote = 'not changed (re-run with --statusline to enable)';
-const wrapperCmd = `bash "${AIH}/statusline.sh"`;
+const wrapperCmd = NODE_SL ? statusLineCommand(process.platform, NODE, `${AIH}/statusline.mjs`) : `bash "${AIHF}/statusline.sh"`;
 let chainCmd = null; let originalStatusLine = oldManifest?.settings?.statusLine?.original ?? null;
 if (a.statusline) {
   const cur = settings.statusLine;
   if (!cur) { statusLineCmd = wrapperCmd; statusNote = 'enabled (no previous status line)'; }
-  else if (typeof cur.command === 'string' && cur.command.includes('/ai-house/statusline.sh')) { statusLineCmd = wrapperCmd; statusNote = 'already enabled'; }
+  else if (typeof cur.command === 'string' && STATUSLINE_RE.test(cur.command)) { statusLineCmd = wrapperCmd; statusNote = 'already enabled'; }
   else {
     let ok = !!a.yes;
     if (!ok && process.stdin.isTTY && !DRY) { const rl = createInterface({ input: process.stdin, output: process.stdout }); ok = await new Promise((res) => rl.question(`You already have a status line (${cur.command || JSON.stringify(cur)}). Chain it behind the AI House wrapper? [y/N] `, (x) => { rl.close(); res(/^y/i.test(x)); })); }
     if (ok && cur.type === 'command' && typeof cur.command === 'string') { statusLineCmd = wrapperCmd; chainCmd = cur.command; originalStatusLine = cur; statusNote = 'enabled; your existing status line is chained'; }
     else statusNote = 'skipped: you already have a status line (confirm with --yes to chain it, or add the snapshot call by hand - see README)';
   }
-} else if (settings.statusLine && String(settings.statusLine.command || '').includes('/ai-house/statusline.sh')) { statusLineCmd = wrapperCmd; statusNote = 'already enabled'; }
+} else if (settings.statusLine && STATUSLINE_RE.test(String(settings.statusLine.command || ''))) { statusLineCmd = wrapperCmd; statusNote = 'already enabled'; }
+
+// Windows: the status line command is `node "<script>"` (statusLine has no args field), so `node` must resolve from PATH in the shell Claude Code uses
+if (IS_WIN && statusLineCmd) { try { execSync('node -v', { stdio: 'ignore', timeout: 8000, windowsHide: true }); } catch { die('The Windows status line runs `node` from your PATH, but `node` was not found on PATH in this terminal. Add Node.js to your PATH (or reinstall Node.js with "Add to PATH"), open a new terminal and run the installer again - or install without --statusline.'); } }
 
 // ---- 4. settings + CLAUDE.md texts ----
-const settingsNext = serialize(mergeSettings(settings, { node: NODE, aih: AIH, statusLine: statusLineCmd }));
+const settingsNext = serialize(mergeSettings(settings, { node: NODEF, aih: AIHF, statusLine: statusLineCmd, exec: HOOK_EXEC }));
 const settingsCur = readText(SETTINGS);
 const blockText = render(readFileSync(join(REPO, 'claude-md', 'block.md'), 'utf8'), vars);
 const mdCur = readText(CLAUDE_MD);
@@ -191,7 +207,7 @@ log(`  settings.json: ${settingsCur === settingsNext ? 'unchanged' : 'hooks merg
 log(`  CLAUDE.md: ${mdCur === mdNext ? 'unchanged' : mdCur === null ? 'created with the AI House block' : 'AI House block added/updated between markers'}`);
 log(`  status line: ${statusNote}`);
 log(`  models: ${detected ? 'detected (table below)' : wantDetect ? 'would be detected with up to 4 tiny requests' : Object.keys(modelMap).length ? 'kept your model map ' + JSON.stringify(modelMap) : 'not checked (use --detect-models)'}`);
-log(`  dashboard autostart (LaunchAgent): ${laNote}`);
+log(`  dashboard autostart (${AUTOSTART_NAME}): ${laNote}`);
 if (DRY) { log('\nDry run finished. No file was written.'); process.exit(0); }
 
 // ---- 6. execute ----
@@ -208,7 +224,7 @@ for (const d of changing) {
   const existed = existsSync(d.abs);
   if (existed) backup(d.abs); else { ensureDir(dirname(d.abs)); createdFiles.push(rel(d.abs)); }
   writeFileSync(d.abs, d.content);
-  if (/\.sh$/.test(d.abs) || /\/ai-house\/bin\/[^/]+$/.test(d.abs)) chmodSync(d.abs, 0o755);
+  if (!IS_WIN && (/\.sh$/.test(d.abs) || /\/ai-house\/bin\/[^/]+$/.test(d.abs))) chmodSync(d.abs, 0o755);
 }
 for (const s of stale) { backup(join(CLAUDE, s.path)); try { unlinkSync(join(CLAUDE, s.path)); } catch { /* ignore */ } }
 
@@ -278,7 +294,11 @@ mkdirSync(AIH, { recursive: true });
 writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2) + '\n');
 
 // restore.sh inside the backup folder (only when something was backed up / created in this run)
-if (backedUp.length || createdFiles.length || createdExternal.length) {
+if (IS_WIN && (backedUp.length || createdFiles.length || createdExternal.length)) {
+  mkdirSync(backupDir, { recursive: true });
+  writeFileSync(join(backupDir, 'restore.ps1'), restoreScriptWin({ claude: CLAUDE, backedUp, createdFiles, createdExternal, createdDirs, manifestRel: rel(MANIFEST) }));
+  log(`\nBackup: ${backupDir}  (restore.ps1 inside; run: powershell -ExecutionPolicy Bypass -File restore.ps1)`);
+} else if (backedUp.length || createdFiles.length || createdExternal.length) {
   mkdirSync(backupDir, { recursive: true });
   const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
   const lines = ['#!/bin/bash', '# Generated by the AI Software House installer. Restores the files it overwrote and removes the files it created.', '# It touches only the paths listed below - never whole folders such as ~/.claude/agents or ~/.claude/skills.', 'set -e', `CLAUDE=${q(CLAUDE)}`, 'BK="$(cd "$(dirname "$0")" && pwd)"'];
@@ -301,8 +321,14 @@ if (detected) {
   log('  (unknown = the probe failed for another reason; the model is kept. Change it later: aih models set opus=sonnet | aih models reset)');
 }
 log('\nDone. Open a NEW Claude Code session to activate AI House.');
-log(`  Control Center:  ${join(AIH, 'bin', 'aih')} dashboard      (opens it in your browser; stop: aih dashboard --stop)`);
-log(`  Optional alias:  echo 'alias aih="${join(AIH, 'bin', 'aih')}"' >> ~/.zshrc      (or add ${join(AIH, 'bin')} to your PATH)`);
+if (IS_WIN) {
+  log(`  Control Center:  "${join(AIH, 'bin', 'aih.cmd')}" dashboard      (opens it in your browser; stop: aih dashboard --stop)`);
+  log(`  Optional:        add ${join(AIH, 'bin')} to your user PATH (Settings > System > About > Advanced system settings > Environment Variables) to type just: aih dashboard`);
+} else {
+  log(`  Control Center:  ${join(AIH, 'bin', 'aih')} dashboard      (opens it in your browser; stop: aih dashboard --stop)`);
+  log(`  Optional alias:  echo 'alias aih="${join(AIH, 'bin', 'aih')}"' >> ~/.zshrc      (or add ${join(AIH, 'bin')} to your PATH)`);
+}
 log('  Or in Claude Code: /sh-dashboard');
-if (launchAgent && laAction !== 'none') log(`  Autostart: LaunchAgent ${LAUNCH_AGENT_LABEL} written (not loaded). It starts at your next login; to start it now: launchctl bootstrap gui/$(id -u) "${LA_PATH}"`);
+if (launchAgent && laAction !== 'none' && IS_WIN) log(`  Autostart: ${STARTUP_FILE} written to your Startup folder (${LA_PATH}). It starts the Control Center at your next login; remove with --dashboard-autostart=off or the uninstaller.`);
+else if (launchAgent && laAction !== 'none') log(`  Autostart: LaunchAgent ${LAUNCH_AGENT_LABEL} written (not loaded). It starts at your next login; to start it now: launchctl bootstrap gui/$(id -u) "${LA_PATH}"`);
 if (!a.statusline) log('  Optional: re-run with --statusline to record subscription usage from the status line.');

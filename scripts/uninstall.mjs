@@ -9,7 +9,8 @@ import { join, dirname, resolve } from 'node:path';
 import { homedir, userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { LAUNCH_AGENT_LABEL, launchAgentPath } from './launch-agent.mjs';
-import { sha, readText, removeBlock, MARK_BEGIN, parseArgs, HOOK_MARKER } from './common.mjs';
+import { startupPath } from './startup-win.mjs';
+import { sha, readText, removeBlock, MARK_BEGIN, parseArgs, HOOK_MARKER, isInside, STATUSLINE_RE } from './common.mjs';
 import { readSettings, stripOurs, serialize, writeAtomic } from './merge-settings.mjs';
 
 const a = parseArgs(process.argv.slice(2));
@@ -40,12 +41,12 @@ const sCur = readText(SETTINGS);
 if (sCur !== null) {
   const orig = man?.settings?.original;
   const unchanged = man && sha(sCur) === man.settings.shaAfter;
-  if (unchanged && orig && typeof orig.backup === 'string' && (resolve(CLAUDE, orig.backup) + '/').startsWith(CLAUDE + '/') && existsSync(join(CLAUDE, orig.backup))) act('settings.json: restored byte-for-byte from the install backup', () => copyFileSync(join(CLAUDE, orig.backup), SETTINGS));
+  if (unchanged && orig && typeof orig.backup === 'string' && isInside(CLAUDE, resolve(CLAUDE, orig.backup)) && existsSync(join(CLAUDE, orig.backup))) act('settings.json: restored byte-for-byte from the install backup', () => copyFileSync(join(CLAUDE, orig.backup), SETTINGS));
   else if (unchanged && orig && !orig.existed) act('settings.json: removed (it did not exist before the install)', () => unlinkSync(SETTINGS));
   else {
     let cur; try { cur = readSettings(SETTINGS); } catch (e) { console.error('ERROR: ' + e.message); process.exit(1); }
     const next = stripOurs(cur);
-    const ours = typeof cur.statusLine?.command === 'string' && cur.statusLine.command.includes('/ai-house/statusline.sh');
+    const ours = typeof cur.statusLine?.command === 'string' && STATUSLINE_RE.test(cur.statusLine.command);
     if (ours) { const o = man?.settings?.statusLine?.original; if (o) next.statusLine = o; else delete next.statusLine; }
     act('settings.json: AI House hook entries removed (your other settings are untouched)', () => writeAtomic(SETTINGS, serialize(next)));
   }
@@ -56,7 +57,7 @@ const mCur = readText(CLAUDE_MD);
 if (mCur !== null && mCur.includes(MARK_BEGIN)) {
   const orig = man?.claudeMd?.original;
   const unchanged = man && sha(mCur) === man.claudeMd.shaAfter;
-  if (unchanged && orig && typeof orig.backup === 'string' && (resolve(CLAUDE, orig.backup) + '/').startsWith(CLAUDE + '/') && existsSync(join(CLAUDE, orig.backup))) act('CLAUDE.md: restored byte-for-byte from the install backup', () => copyFileSync(join(CLAUDE, orig.backup), CLAUDE_MD));
+  if (unchanged && orig && typeof orig.backup === 'string' && isInside(CLAUDE, resolve(CLAUDE, orig.backup)) && existsSync(join(CLAUDE, orig.backup))) act('CLAUDE.md: restored byte-for-byte from the install backup', () => copyFileSync(join(CLAUDE, orig.backup), CLAUDE_MD));
   else if (unchanged && orig && !orig.existed) act('CLAUDE.md: removed (it did not exist before the install)', () => unlinkSync(CLAUDE_MD));
   else act('CLAUDE.md: AI House block removed (your text is untouched)', () => writeFileSync(CLAUDE_MD, removeBlock(mCur)));
 } else log('  CLAUDE.md: no AI House block');
@@ -64,7 +65,7 @@ if (mCur !== null && mCur.includes(MARK_BEGIN)) {
 // ---- manifest files ----
 const kept = []; let removed = 0;
 for (const f of man?.files || []) {
-  if (typeof f.path !== 'string' || !(resolve(CLAUDE, f.path) + '/').startsWith(CLAUDE + '/') || resolve(CLAUDE, f.path) === CLAUDE) { log('  skipped manifest path outside ~/.claude: ' + String(f.path).slice(0, 80)); continue; }
+  if (typeof f.path !== 'string' || !isInside(CLAUDE, resolve(CLAUDE, f.path))) { log('  skipped manifest path outside ~/.claude: ' + String(f.path).slice(0, 80)); continue; }
   const abs = join(CLAUDE, f.path); const cur = readText(abs);
   if (cur === null) continue;
   if (sha(cur) !== f.sha256) { kept.push(f.path); continue; }
@@ -74,12 +75,13 @@ log(`  files: ${removed} removed, ${kept.length} kept because you modified them`
 for (const k of kept) log('    kept: ' + k);
 
 // ---- Control Center: stop a background server, remove the optional LaunchAgent, delete our pid/log files ----
-const LA = launchAgentPath(HOME);
+const IS_WIN = process.platform === 'win32';
+const LA = IS_WIN ? startupPath(process.env.APPDATA || join(HOME, 'AppData', 'Roaming')) : launchAgentPath(HOME);
 if (man?.launchAgent && man.launchAgent.path === LA) {
   const cur = readText(LA);
-  if (cur === null) log('  LaunchAgent: already gone');
-  else if (sha(cur) !== man.launchAgent.sha256) log('  LaunchAgent: kept because you modified it: ' + LA);
-  else act('LaunchAgent removed: ' + LA, () => {
+  if (cur === null) log('  Autostart entry: already gone');
+  else if (sha(cur) !== man.launchAgent.sha256) log('  Autostart entry: kept because you modified it: ' + LA);
+  else act('Autostart entry removed: ' + LA, () => {
     // unload only for the real user's home (never when a test/other HOME is used) and only if requested not to skip
     if (process.platform === 'darwin' && process.env.AIH_SKIP_LAUNCHCTL !== '1' && HOME === userInfo().homedir) { try { execFileSync('launchctl', ['bootout', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`], { stdio: 'ignore', timeout: 10000 }); } catch { /* not loaded */ } }
     unlinkSync(LA);

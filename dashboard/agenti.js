@@ -19,7 +19,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
 
   const st = {
     data: null, err: '', loading: false, days: PERIODS.includes(Number(lsGet('days'))) ? Number(lsGet('days')) : 30,
-    sub: SUBS.some(([id]) => id === (QS.get('sub') || lsGet('sub'))) ? (QS.get('sub') || lsGet('sub')) : 'prehlad', orgMode: 'tree', orgSel: QS.get('sel') || null,
+    sub: SUBS.some(([id]) => id === (QS.get('sub') || lsGet('sub'))) ? (QS.get('sub') || lsGet('sub')) : 'prehlad', orgMode: QS.get('mode') === 'active' ? 'active' : 'tree', orgSel: QS.get('sel') || null,
     fSess: { project: '', family: '', q: '' }, lastKey: '', seq: 0, timer: 0, root: null, head: null, body: null, tabs: null,
     draft: {}, busy: new Set(), toast: null, toastEl: null, editItem: null, openEff: new Set(), modal: null, modalEl: null,
   };
@@ -347,6 +347,12 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const owner = (O.people || []).find((p) => p.id === 'owner'), ceo = (O.people || []).find((p) => p.id === 'ceo');
     const ceoPseudo = { id: 'ceo', name: ceo ? ceo.name : 'CEO / Chief Orchestrator', roles: ceo ? ceo.roles : [], pseudo: true };
     const nodeEta = (a, d2) => { const rs = runningOf(a, d2); if (!rs.length) return null; const r = rs.slice().sort((x, y) => Date.parse(x.started) - Date.parse(y.started))[0]; return h('small', { class: 'ag-node-eta' }, etaEl(r)); };
+    // what the agent is doing right now: the short label of the delegation brief (DERIVED link task.assigned -> agent.started); several runs -> count, tooltip lists all
+    const nodeTask = (a) => {
+      const rs = runningOf(a, d).filter((r) => r.description); if (!rs.length) return null;
+      const t = rs[rs.length - 1].description + (rs.length > 1 ? ' (+' + (rs.length - 1) + ')' : '');
+      return h('small', { class: 'ag-node-task', title: T('Task: ') + rs.map((r) => r.description).join(' · ') + ' – ' + T("short label from the CEO's delegation brief") }, '▸ ' + t);
+    };
     const nodeProg = (a) => {
       const ps = runningOf(a, d).map(latestRep).filter(Boolean).sort((x, y) => Date.parse(y.at) - Date.parse(x.at)); if (!ps.length) return null;
       return h('small', { class: 'ag-node-prog', title: repLine(ps[0]) + ' (' + REP_TIP + ')' }, repShort(ps[0]));
@@ -356,7 +362,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       const sx = agentStatus(a, d);
       return h('button', { type: 'button', class: 'ag-node ag-n-' + sx.toLowerCase() + (st.orgSel === a.id ? ' on' : ''), 'data-node': a.id, 'aria-pressed': String(st.orgSel === a.id), 'aria-label': (a.name || a.id) + ' – ' + (sx === 'RUNNING' ? T('running') : sx === 'IDLE' ? T('idle') : T('not used yet')),
         onclick: () => { st.orgSel = st.orgSel === a.id ? null : a.id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } },
-        h('i', { 'aria-hidden': 'true' }), h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), nodeEta(a, d), nodeProg(a), subBadge(a)));
+        h('i', { 'aria-hidden': 'true' }), h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a)));
     };
     const onlyActive = st.orgMode === 'active';
     const agents = (O.agents || []).filter((a) => !onlyActive || agentStatus(a, d) === 'RUNNING');

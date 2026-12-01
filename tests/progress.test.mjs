@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, copyFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { REPO, tempHome, run, readEvents } from './helpers.mjs';
+import { toFwd } from '../ai-house/lib/platform.mjs';
+const F = (p) => (process.platform === 'win32' ? toFwd(p) : p); // embedded commands use forward slashes on Windows
 
 const HOUSE = join(REPO, 'ai-house', 'bin', 'house.mjs');
 const INSTALL = join(REPO, 'scripts', 'install.mjs');
@@ -52,7 +55,7 @@ test('analytics: a report is attached to the running run of that agent type (lat
   evs.push({ v: 1, id: 'pq', type: 'agent.progress', ts: ago(1), session_id: 'S1', project: 'demo/app', agent_type: 'qa-tester', meta: { done: 1, total: 2, text: 'late' } });
   const { home, root } = rootWith(evs);
   const script = join(home, 'probe.mjs');
-  writeFileSync(script, `import * as A from ${JSON.stringify(join(REPO, 'ai-house', 'lib', 'analytics.mjs'))};\nconst m = A.build({ days: 30 });\nconsole.log(JSON.stringify(m.runs));`);
+  writeFileSync(script, `import * as A from ${JSON.stringify(pathToFileURL(join(REPO, 'ai-house', 'lib', 'analytics.mjs')).href)};\nconst m = A.build({ days: 30 });\nconsole.log(JSON.stringify(m.runs));`);
   const r = run(script, [], { home, env: { AI_HOUSE_ROOT: root } }); assert.equal(r.code, 0, r.err);
   const runs = JSON.parse(r.out);
   const be = runs.find((x) => x.agent_id === 'run-1'); const qa = runs.find((x) => x.agent_id === 'run-2');
@@ -81,7 +84,7 @@ test('every shipped agent carries the progress line with templated, portable pat
   for (const f of files) {
     const t = readFileSync(join(dir, f), 'utf8');
     assert.ok(t.includes('<!-- ai-house:protocol v2 -->'), f);
-    assert.ok(t.includes(`"${process.execPath}" "${aih}/bin/house.mjs" progress --agent <your-name>`), f + ': rendered progress command');
+    assert.ok(t.includes(`"${F(process.execPath)}" "${F(aih)}/bin/house.mjs" progress --agent <your-name>`), f + ': rendered progress command');
     assert.ok(!t.includes('{{'), f + ': no placeholders left');
   }
   const gm = readFileSync(join(dir, 'git-manager.md'), 'utf8');

@@ -10,6 +10,19 @@ import { readStdin, emit, sanitize, projectOf, loadConfig } from './lib.mjs';
 import { t } from '../lib/i18n.mjs';
 
 const HOME = homedir();
+const IS_WIN = process.platform === 'win32';
+// The Windows / path rules live in guard-win.mjs. If that file is missing or broken the POSIX rules below still work (no Windows rules, POSIX file rules inline).
+let winVerdict = () => ({ verdict: null, why: null });
+let fileVerdict = ({ filePath, mode, isAgent }) => {
+  const R = (...x) => resolve(...x).replace(/\\/g, '/'); // forward slashes so the same checks work on a Windows host
+  const fp = R(String(filePath || '').replace(/^~/, HOME));
+  if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) return { verdict: 'deny', why: 'guard.deny.docs_only' };
+  if (isAgent && (fp === R(HOME, '.claude/settings.json') || fp.startsWith(R(HOME, '.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
+  if (isAgent && (fp.startsWith(R(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === R(HOME, '.claude/ai-house', f)) || fp.startsWith(R(HOME, '.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
+  if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
+  return { verdict: null, why: null };
+};
+try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; } catch { /* keep the fallbacks */ }
 const p = await readStdin();
 const mode = process.argv[2] || 'default';
 const ti = p.tool_input || {};
@@ -24,13 +37,14 @@ const DENY = [
 ];
 
 // --- rm analysis: split into simple commands, tokenize with quotes, check EVERY target ---
-function tokenize(seg) {
+// esc: treat a backslash as a bash escape. Off by default on Windows hosts (it is the path separator there); the escaped pass is added separately.
+function tokenize(seg, esc = !IS_WIN) {
   const out = []; let cur = null; let q = null;
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i];
-    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && i + 1 < seg.length) cur += seg[++i]; else cur += c; continue; }
+    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && esc && i + 1 < seg.length) cur += seg[++i]; else cur += c; continue; }
     if (c === '"' || c === "'") { q = c; cur = cur ?? ''; continue; }
-    if (c === '\\' && i + 1 < seg.length) { cur = (cur ?? '') + seg[++i]; continue; }
+    if (c === '\\' && esc && i + 1 < seg.length) { cur = (cur ?? '') + seg[++i]; continue; }
     if (/\s/.test(c)) { if (cur !== null) { out.push(cur); cur = null; } continue; }
     cur = (cur ?? '') + c;
   }
@@ -41,11 +55,11 @@ function expand(tok) {
   return tok.replace(/^~(?=\/|$)/, HOME).replace(/\$\{HOME\}|\$HOME(?![\w])/g, HOME);
 }
 // returns 'deny' | 'ask' | null for the rm commands found in cmd
-function rmVerdict(cmd) {
+function rmVerdict(cmd, esc = !IS_WIN) {
   let verdict = null;
   const cwd = p.cwd ? resolve(p.cwd) : null;
   for (const seg of cmd.split(/&&|\|\||[;&|\n]|\$\(|`|\(|\)/)) {
-    const toks = tokenize(seg);
+    const toks = tokenize(seg, esc);
     const i = toks.findIndex((x) => /^(\S*\/)?rm$/.test(x));
     if (i < 0) continue;
     let recursive = false; const targets = []; let endOpts = false;
@@ -60,12 +74,14 @@ function rmVerdict(cmd) {
       let t0 = expand(raw);
       if (/\$|`/.test(t0)) { verdict = verdict || 'ask'; continue; } // unresolvable variable
       t0 = t0.replace(/\/(\*|\.)?$/, '').replace(/\/+$/, '') || '/';
-      const abs = resolve(cwd || '.', t0);
+      // Windows host (Git Bash): backslashes -> '/', lower case, drive letter dropped, so the same rules as on POSIX apply
+      const N = (s) => (IS_WIN ? s.replace(/\\/g, '/').toLowerCase().replace(/^[a-z]:/, '') : s);
+      const abs = N(resolve(cwd || '.', t0)); const cwdN = cwd ? N(cwd) : null; const homeN = N(resolve(HOME));
       const parts = abs.split('/').filter(Boolean);
-      const isRoot = abs === '/';
-      const isHomeParent = parts.length <= 2 && parts.length >= 1 && /^(Users|home)$/.test(parts[0]);
-      if (isRoot || isHomeParent || abs === resolve(HOME) || resolve(HOME).startsWith(abs + '/')) return 'deny';
-      if (!cwd || !(abs === cwd || abs.startsWith(cwd + '/'))) verdict = verdict || 'ask';
+      const isRoot = abs === '/' || abs === '';
+      const isHomeParent = parts.length <= 2 && parts.length >= 1 && /^(users|home)$/i.test(parts[0]) && (IS_WIN || /^(Users|home)$/.test(parts[0]));
+      if (isRoot || isHomeParent || abs === homeN || homeN.startsWith(abs + '/')) return 'deny';
+      if (!cwdN || !(abs === cwdN || abs.startsWith(cwdN + '/'))) verdict = verdict || 'ask';
     }
   }
   return verdict;
@@ -92,25 +108,28 @@ try {
   if (p.tool_name === 'Bash') {
     const cmd = String(ti.command || '');
     for (const [re, why] of DENY) if (re.test(cmd)) decide('deny', why);
-    const rmv = rmVerdict(cmd);
+    // Windows shapes (PowerShell / cmd.exe / Git Bash drive paths, remote exec, registry, disks, deploys); on Windows hosts these also replace the POSIX rm rules
+    const win = winVerdict(cmd, { cwd: p.cwd, home: process.env.USERPROFILE || HOME, isWinHost: IS_WIN });
+    if (win.verdict === 'deny') decide('deny', win.why);
+    const rmv = rmVerdict(cmd); // POSIX-shaped rm also on Windows hosts (Git Bash), with paths normalized; the win rules above are additional
     if (rmv === 'deny') decide('deny', 'guard.deny.rm_home');
+    // Windows host: a second pass that reads backslashes as bash escapes (r\m -rf ~); only a deny counts (an escaped Windows path would look "outside the project")
+    if (IS_WIN && rmVerdict(cmd, true) === 'deny') decide('deny', 'guard.deny.rm_home');
     // a subagent must not control agents through the local dashboard API or rewrite their configuration through the shell
     if (p.agent_id && new RegExp(`(127\\.0\\.0\\.1|localhost):${port}/api/agents`).test(cmd)) decide('deny', 'guard.deny.dashboard_api');
-    if (p.agent_id && /(\.claude\/agents|\.claude\/ai-house\/(config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
+    if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
     // a subagent must not change the model map, the mode or stop the Control Center through the CLI (reading / progress / items stay allowed)
     // also catches wrapper / quoted forms: bash -c 'aih models reset', aih 'models' set …, "aih" "mode" MAX
-    if (p.agent_id && /(house\.mjs|(^|[\s\/;&|(`'"])aih)["']?\s+["']?(models["']?\s+["']?(set|reset|detect)\b|mode\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
-    if (rmv === 'ask') decide('ask', 'guard.ask.rm_outside');
+    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|reset|detect)\b|mode\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
+    if (rmv === 'ask' || win.verdict === 'ask' && win.why === 'guard.ask.rm_outside') decide('ask', 'guard.ask.rm_outside');
     for (const [re, why] of ASK) {
       if (!re.test(cmd)) continue;
       decide('ask', why);
     }
+    if (win.verdict === 'ask') decide('ask', win.why);
   } else if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(p.tool_name)) {
-    const fp = resolve(String(ti.file_path || ti.notebook_path || '').replace(/^~/, HOME));
-    if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) decide('deny', 'guard.deny.docs_only');
-    if (p.agent_id && (fp === resolve(HOME, '.claude/settings.json') || fp.startsWith(resolve(HOME, '.claude/ai-house/hooks')))) decide('deny', 'guard.deny.settings');
-    if (p.agent_id && (fp.startsWith(resolve(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === resolve(HOME, '.claude/ai-house', f)) || fp.startsWith(resolve(HOME, '.claude/ai-house/backups')))) decide('deny', 'guard.deny.agent_files');
-    if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) decide('ask', 'guard.ask.env_write');
+    const fv = fileVerdict({ filePath: String(ti.file_path || ti.notebook_path || ''), home: HOME, mode, isAgent: !!p.agent_id, platform: process.platform });
+    if (fv.verdict) decide(fv.verdict, fv.why);
   }
 } catch { /* on a guard error the normal permissions apply */ }
 process.exit(0);

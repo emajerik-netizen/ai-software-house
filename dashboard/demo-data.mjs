@@ -100,9 +100,11 @@ export function buildDemo(dir) {
     add({ type: 'model.usage', ts: iso(c), session_id: live, project: lp, scope: 'agent', agent_id: aid, agent_type: ag, task_id: tid, model, usage: fin(usageOf('opus', 1)) });
   }
   add({ type: 'prompt.submitted', ts: iso(now - 12 * min), session_id: live, project: lp, meta: { chars: 140 } });
+  // each running agent has its own short task label (the delegation brief); the dashboard links it to the agent.started that follows (DERIVED)
+  const LIVE_TASK = { 'm365-developer': 'Build the filter web part', 'qa-tester': 'Test the filter on 3 browsers', 'backend-developer': 'Add the filter API endpoint', 'git-manager': 'Commit and open the pull request' };
   for (const [ag, ago] of [['m365-developer', 7], ['qa-tester', 2], ['backend-developer', 14], ['git-manager', 1]]) {
     const tid = 't-live-' + ag;
-    add({ type: 'task.assigned', ts: iso(now - ago * min), session_id: live, project: lp, task_id: tid, tool_use_id: tid, meta: { subagent: ag, description: 'Implement and test the new filter', background: true } });
+    add({ type: 'task.assigned', ts: iso(now - ago * min), session_id: live, project: lp, task_id: tid, tool_use_id: tid, meta: { subagent: ag, description: LIVE_TASK[ag], background: true } });
     add({ type: 'agent.started', ts: iso(now - ago * min), session_id: live, project: lp, agent_id: 'demo-live-run-' + ag, agent_type: ag, status: 'RUNNING' });
     add({ type: 'model.usage', ts: iso(now - 1 * min), session_id: live, project: lp, scope: 'agent', agent_id: 'demo-live-run-' + ag, agent_type: ag, task_id: tid, model: MODEL_ID.sonnet, usage: fin(usageOf('sonnet', 1)) });
   }

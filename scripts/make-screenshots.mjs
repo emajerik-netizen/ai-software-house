@@ -18,18 +18,18 @@ const server = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '
 await new Promise((r) => setTimeout(r, 2500));
 
 const SHOTS = [
-  ['01-overview', 'prehlad'], ['02-live-agents', 'live'], ['03-organization', 'org', 'solution-architect'], ['04-tokens-cost', 'tokeny'],
+  ['01-overview', 'prehlad'], ['02-live-agents', 'live'], ['03-organization', 'org', null, 'active'], ['04-tokens-cost', 'tokeny'],
   ['05-time-savings', 'uspora'], ['06-effectiveness', 'efektivita'], ['07-approvals', 'schvalenia'], ['08-settings', 'nastavenia'],
 ];
-function shot(name, theme, w, h, sub, sel) {
+function shot(name, theme, w, h, sub, sel, mode) {
   // Chrome headless has a minimum window width (~500 px): for the mobile shot the page is forced to w px with ?w= and the image is cropped
   const win = Math.max(w, 500);
-  const url = `http://127.0.0.1:${PORT}/?sub=${sub}&theme=${theme}${sel ? '&sel=' + sel : ''}${w < 600 ? '&w=' + w : ''}`;
+  const url = `http://127.0.0.1:${PORT}/?sub=${sub}&theme=${theme}${sel ? '&sel=' + sel : ''}${mode ? '&mode=' + mode : ''}${w < 600 ? '&w=' + w : ''}`;
   const file = join(OUT, `${name}-${theme}${w < 600 ? '-mobile' : ''}.png`);
   const r = spawnSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', `--window-size=${win},${h}`, '--virtual-time-budget=9000', `--screenshot=${file}`, url], { stdio: 'ignore', timeout: 60000 });
   if (w < win && r.status === 0) spawnSync('sips', ['--cropToHeightWidth', String(h), String(w), file], { stdio: 'ignore' });
   console.log(r.status === 0 ? 'ok  ' : 'FAIL', file);
 }
-for (const theme of ['dark', 'light']) for (const [n, sub, sel] of SHOTS) shot(n, theme, 1440, 900, sub, sel);
+for (const theme of ['dark', 'light']) for (const [n, sub, sel, mode] of SHOTS) shot(n, theme, 1440, 900, sub, sel, mode);
 shot('09-overview', 'dark', 390, 844, 'prehlad');
 server.kill();

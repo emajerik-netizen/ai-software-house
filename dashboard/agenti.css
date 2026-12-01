@@ -145,6 +145,7 @@ p.ag-restart { margin: 8px 0 0; font-size: 13px; }
 .ag-eta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; cursor: help; }
 .ag-eta-na { color: var(--muted); } .ag-eta-na small { display: block; font-size: 11.5px; color: var(--muted); }
 .ag-node small.ag-node-eta { color: var(--ink); font-size: 11.5px; margin-top: 2px; }
+.ag-node small.ag-node-task { color: var(--ink); font-size: 11.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; cursor: help; }
 .ag-running { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 12px; }
 .ag-running h4 { margin: 0 0 6px; font-size: 13px; }
 .ag-running ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import http from 'node:http';
-import { REPO, tempHome, run, fixture } from './helpers.mjs';
+import { REPO, tempHome, run, fixture, baseEnv } from './helpers.mjs';
 
 let child, base, port, token, home;
 const req = (path, { method = 'GET', headers = {}, body, host } = {}) => new Promise((resolve, reject) => {
@@ -20,7 +20,7 @@ before(async () => {
   writeFileSync(join(root, 'events', new Date().toISOString().slice(0, 7) + '.jsonl'), fixture('events.jsonl.txt'));
   for (const f of ['pricing.json', 'org.json']) copyFileSync(join(REPO, 'ai-house', 'defaults', f), join(root, f));
   writeFileSync(join(root, 'config.json'), JSON.stringify({ language: 'en' }));
-  child = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '--port', '0', '--no-open'], { env: { PATH: process.env.PATH, HOME: home }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '--port', '0', '--no-open'], { env: baseEnv(home), stdio: ['ignore', 'pipe', 'pipe'] });
   port = await new Promise((resolve, reject) => {
     let buf = ''; const t = setTimeout(() => reject(new Error('server did not start: ' + buf)), 10000);
     child.stdout.on('data', (c) => { buf += c; const m = /127\.0\.0\.1:(\d+)\//.exec(buf); if (m) { clearTimeout(t); resolve(Number(m[1])); } });

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO, tempHome, run, seedClaude, snapshot } from './helpers.mjs';
+import { toFwd } from '../ai-house/lib/platform.mjs';
+const F = (p) => (process.platform === 'win32' ? toFwd(p) : p); // commands embedded in settings / agents use forward slashes on Windows
 
 const INSTALL = join(REPO, 'scripts', 'install.mjs'); const UNINSTALL = join(REPO, 'scripts', 'uninstall.mjs');
 const J = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -19,7 +21,7 @@ test('install: hooks wired with that HOME, block between markers, foreign data k
   const r1 = run(INSTALL, ['--yes'], { home }); assert.equal(r1.code, 0, r1.err + r1.out);
   const s = J(join(c, 'settings.json'));
   const aih = join(c, 'ai-house');
-  assert.ok(JSON.stringify(s.hooks).includes(join(aih, 'hooks', 'guard.mjs')));
+  assert.ok(JSON.stringify(s.hooks).includes(F(join(aih, 'hooks', 'guard.mjs'))));
   assert.deepEqual(s.permissions, { allow: ['Bash(ls)'], deny: ['Edit(~/x/**)'] });
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'echo foreign');
   assert.equal(s.statusLine.command, 'echo mystatus', 'status line untouched without --statusline');
@@ -28,9 +30,10 @@ test('install: hooks wired with that HOME, block between markers, foreign data k
   assert.equal(readFileSync(join(c, 'agents', 'code-reviewer.md'), 'utf8'), 'foreign agent', 'collision: foreign agent kept');
   assert.ok(existsSync(join(c, 'agents', 'cto-advisor.md')) && existsSync(join(c, 'skills', 'ceo', 'SKILL.md')) && existsSync(join(c, 'skills', 'sh-status', 'SKILL.md')));
   const sa = readFileSync(join(c, 'agents', 'solution-architect.md'), 'utf8');
-  assert.ok(sa.includes(join(aih, 'hooks', 'guard.mjs') + '" docs-only') && !sa.includes('{{'));
+  const gm = F(join(aih, 'hooks', 'guard.mjs')); // Windows: exec form (command + args), elsewhere a shell string
+  assert.ok((process.platform === 'win32' ? sa.includes(`args: ['${gm}', 'docs-only']`) : sa.includes(gm + '" docs-only')) && !sa.includes('{{'));
   assert.match(readFileSync(join(c, 'agents', 'cto-advisor.md'), 'utf8'), /^model: opus$/m);
-  assert.equal(J(join(aih, 'config.json')).nodePath, process.execPath);
+  assert.equal(J(join(aih, 'config.json')).nodePath, F(process.execPath));
 
   const afterFirst = snapshot(c, []);
   const r2 = run(INSTALL, ['--yes'], { home }); assert.equal(r2.code, 0);
@@ -68,7 +71,7 @@ test('uninstall moves the activity log to backups unless --keep-data', () => {
 test('--statusline chains an existing status line (with --yes) and uninstall restores it', () => {
   const home = tempHome(); const c = seedClaude(home);
   run(INSTALL, ['--statusline', '--yes'], { home });
-  assert.match(J(join(c, 'settings.json')).statusLine.command, /ai-house\/statusline\.sh/);
+  assert.match(J(join(c, 'settings.json')).statusLine.command, /ai-house\/statusline\.(sh|mjs)/);
   assert.equal(J(join(c, 'ai-house', 'config.json')).statuslineChain, 'echo mystatus');
   const sl = run(join(c, 'ai-house', 'statusline.sh'), [], { home }); // not executable via node; see shell test below
   assert.ok(sl);

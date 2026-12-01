@@ -87,7 +87,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && m) return send(200, dict(m[1]));
     if (req.method === 'GET' && p === '/api/agents') { const d = await agentsData({ days: url.searchParams.get('days'), fresh: url.searchParams.has('fresh') }); if (!DEMO) return send(200, d);
       // never show the temporary demo folder: present it as the usual location
-      const masked = JSON.stringify({ ...d, demo: true }).split(join(ROOT, 'agents')).join('~/.claude/agents').split(ROOT).join('~/.claude/ai-house');
+      // mask the demo folder in both forms: raw, and JSON-escaped (on Windows backslashes are doubled inside the JSON text)
+      const esc = (x) => JSON.stringify(x).slice(1, -1);
+      let masked = JSON.stringify({ ...d, demo: true });
+      for (const [from, to] of [[join(ROOT, 'agents'), '~/.claude/agents'], [ROOT, '~/.claude/ai-house']]) masked = masked.split(esc(from)).join(to).split(from).join(to);
       return send(200, masked, 'application/json; charset=utf-8'); }
     if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/'))) return send(403, { error: 'demo mode is read-only' });
     if (req.method === 'GET' && p.startsWith('/api/agents/')) {
@@ -119,8 +122,9 @@ server.listen(PORT, '127.0.0.1', () => {
   }
   console.log(`AI Software House Control Center: ${url}  (${DEMO ? 'DEMO MODE - synthetic data, read-only' : 'data: ' + ROOT}; Ctrl+C to stop)`);
   if (OPEN && process.stdout.isTTY) {
-    const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
-    try { spawn(opener, [url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* ignore */ }
+    // the url is always http://127.0.0.1:<port>/ ; on Windows it is passed to `cmd /c start "" "<url>"` (nothing else is interpolated)
+    const opener = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? [process.env.ComSpec || join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', `start "" "${url}"`]] : ['xdg-open', [url]];
+    try { spawn(opener[0], opener[1], { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: process.platform === 'win32' }).on('error', () => {}).unref(); } catch { /* ignore */ }
   }
 });
 server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Use --port N.` : String(e)); process.exit(1); });
