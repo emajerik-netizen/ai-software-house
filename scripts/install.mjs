@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // AI Software House installer. Wrapped by install.sh.
-//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force] [--dashboard-autostart[=off]] [--detect-models] [--statusline-node] [--hook-exec]
+//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force] [--dashboard-autostart[=off]] [--detect-models] [--models-from-gateway] [--choose-models] [--allow-upgrade] [--statusline-node] [--hook-exec]
 // Backup -> copy with manifest -> idempotent settings merge -> CLAUDE.md marker block -> optional status line.
 // Only the user-scope ~/.claude is touched. HOME is respected (tests use a temporary HOME; on Windows %USERPROFILE%, which os.homedir() reads).
 // Windows (beta): run `node scripts\\install.mjs` directly, or via install.cmd / install.ps1. Paths embedded in commands use forward slashes.
@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { execFileSync, execSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { userInfo } from 'node:os';
-import { TIERS, probeModel, buildMap, cleanMap, renderAgentModel, frontmatterModel } from '../ai-house/lib/models.mjs';
+import { TIERS, chooseModels, effectiveTierModels, formatTierTable, makeAsk, renderAgentModel, frontmatterModel } from '../ai-house/lib/models.mjs';
 import { LAUNCH_AGENT_LABEL, launchAgentPath, launchAgentPlist, bootoutCommand } from './launch-agent.mjs';
 import { startupPath, startupScript, STARTUP_FILE } from './startup-win.mjs';
 import { restoreScriptWin } from './restore-script.mjs';
@@ -57,19 +57,31 @@ const advisorModel = MODELS.includes(existingCfg.advisorModel) ? existingCfg.adv
 const prefix = typeof a.prefix === 'string' ? a.prefix : null;
 if (prefix && !/^[a-z][a-z0-9-]{0,20}$/.test(prefix)) die('--prefix must look like aih-');
 // ---- 1b. model availability (optional): which models can this plan use? Agents get a model map instead of failing with model_not_found ----
-let detected = null; // { availability, map }
-let wantDetect = !!a['detect-models'] && a['detect-models'] !== 'off';
-if (!a['detect-models'] && !a.yes && !DRY && process.stdin.isTTY) {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  wantDetect = await new Promise((res) => rl.question('Detect which models your plan can use? This sends 4 short requests with your own `claude` CLI; each includes a full system prompt, so it uses a little of your plan. [y/N] ', (x) => { rl.close(); res(/^y/i.test(x)); }));
+// v0.4: roles (tiers) -> models. With a gateway (ANTHROPIC_BASE_URL) the models are discovered, ranked per role by name heuristics and
+// verified with one tiny `claude -p` request each (top 2 per role); without one the Anthropic aliases are probed.
+//   --detect-models           probe without asking          --models-from-gateway   use the gateway's models (no probes unless --detect-models)
+//   --choose-models           pick every role by hand (interactive only)       --allow-upgrade   accept a stronger/more expensive model for lower roles
+let detected = null; // { tierModels, availability, modelSource, gateway, discovered }
+const detectFlag = !!a['detect-models'] && a['detect-models'] !== 'off';
+const fromGateway = !!a['models-from-gateway'];
+const interactiveInstall = !a.yes && !DRY && !!process.stdin.isTTY;
+const wantDetect = detectFlag || fromGateway;
+if (!DRY && (wantDetect || (interactiveInstall && a['detect-models'] !== 'off'))) {
+  if (!claudeVer) { if (wantDetect) warn('model detection skipped: `claude` was not found on PATH.'); }
+  else {
+    const rl = interactiveInstall ? makeAsk() : null;
+    try { detected = await chooseModels({ useGateway: fromGateway ? true : undefined, choose: !!a['choose-models'], allowUpgrade: !!a['allow-upgrade'], detect: detectFlag ? true : 'ask', interactive: interactiveInstall, ask: rl?.ask, log: (s) => console.log(s), advisor: advisorModel, settingsFile: SETTINGS }); }
+    finally { rl?.close(); }
+  }
 }
-if (wantDetect && !claudeVer) { warn('model detection skipped: `claude` was not found on PATH.'); wantDetect = false; }
-if (wantDetect && !DRY) {
-  console.log('Detecting models (up to 60 s each)...');
-  const availability = {}; for (const t of TIERS) { availability[t] = probeModel(t, { timeoutMs: 60000 }); console.log(`  ${t.padEnd(7)} ${availability[t]}`); }
-  detected = { availability, map: buildMap(availability) };
+// config keys written by detection (never a token or a URL with credentials: only the gateway ORIGIN)
+function applyDetected(c) {
+  c.availableModels = detected.availability; c.tierAlternatives = Object.fromEntries(Object.entries(detected.alternatives || {}).filter(([, l]) => l.length)); c.tierModels = detected.tierModels; c.modelSource = detected.modelSource; delete c.modelMap;
+  if (detected.gateway) { c.gateway = detected.gateway; if (detected.discovered?.length) c.discoveredModels = detected.discovered; } else { delete c.gateway; delete c.discoveredModels; }
 }
-const modelMap = detected ? detected.map : (() => { try { return cleanMap(existingCfg.modelMap); } catch { return {}; } })();
+const tierModels = detected ? detected.tierModels : effectiveTierModels(existingCfg, advisorModel);
+const shippedOrg = JSON.parse(readFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), 'utf8'));
+const agentTiers = Object.fromEntries((shippedOrg.nodes || []).filter((n) => n.kind === 'agent' && TIERS.includes(n.tier)).map((n) => [n.id, n.tier]));
 const baseModels = {};
 const NODE = process.execPath;
 // these paths are embedded into hook commands and shell scripts; characters that could break quoting are refused
@@ -116,7 +128,7 @@ function addFile(abs, content, kind, { collisionAlt } = {}) {
 
 // agents
 for (const f of walk(join(REPO, 'agents')).filter((x) => x.endsWith('.md'))) {
-  const id = f.slice(0, -3); const rendered = (HOOK_EXEC ? toExecFrontmatter : (x) => x)(render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars)); baseModels[id] = frontmatterModel(rendered) || 'inherit'; const content = renderAgentModel(rendered, modelMap);
+  const id = f.slice(0, -3); const rendered = (HOOK_EXEC ? toExecFrontmatter : (x) => x)(render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars)); baseModels[id] = frontmatterModel(rendered) || 'inherit'; const content = renderAgentModel(rendered, tierModels[agentTiers[id]]);
   addFile(join(CLAUDE, 'agents', f), content, 'agent', { collisionAlt: () => ({ id, newId: prefix + id, abs: join(CLAUDE, 'agents', prefix + f), content: content.replace(/^name:\s*.+$/m, 'name: ' + prefix + id) }) });
 }
 // skills
@@ -134,10 +146,11 @@ for (const f of ['MANUAL.md', 'METRICS.md', 'PROTOCOL.md']) addFile(join(AIH, 'd
 if (NODE_SL) addFile(join(AIH, 'statusline.mjs'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.mjs'), 'utf8'), vars), 'aih');
 else addFile(join(AIH, 'statusline.sh'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.sh'), 'utf8'), vars), 'aih');
 addFile(join(AIH, 'models-base.json'), JSON.stringify(baseModels, null, 2) + '\n', 'aih'); // the models the agents ask for before the map is applied
+addFile(join(AIH, 'agent-tiers.json'), JSON.stringify(agentTiers, null, 2) + '\n', 'aih'); // the role tier of each shipped agent (custom agents declare theirs in org.custom.json)
 // defaults (only if missing)
 const cfgDefault = JSON.parse(readFileSync(join(REPO, 'ai-house', 'defaults', 'config.json'), 'utf8'));
 cfgDefault.language = language; cfgDefault.advisorModel = advisorModel; cfgDefault.nodePath = NODEF;
-if (detected) { cfgDefault.availableModels = detected.availability; cfgDefault.modelMap = detected.map; }
+if (detected) applyDetected(cfgDefault);
 addFile(join(AIH, 'config.json'), JSON.stringify(cfgDefault, null, 2) + '\n', 'default');
 let orgText = readFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), 'utf8');
 if (Object.keys(renamed).length) { const o = JSON.parse(orgText); for (const n of o.nodes) { if (renamed[n.id]) n.id = renamed[n.id]; if (renamed[n.reportsTo]) n.reportsTo = renamed[n.reportsTo]; } orgText = JSON.stringify(o, null, 2) + '\n'; }
@@ -206,7 +219,7 @@ if (stale.length) log(`  obsolete files to remove: ${stale.length}`);
 log(`  settings.json: ${settingsCur === settingsNext ? 'unchanged' : 'hooks merged (foreign hooks and permissions untouched)'}`);
 log(`  CLAUDE.md: ${mdCur === mdNext ? 'unchanged' : mdCur === null ? 'created with the AI House block' : 'AI House block added/updated between markers'}`);
 log(`  status line: ${statusNote}`);
-log(`  models: ${detected ? 'detected (table below)' : wantDetect ? 'would be detected with up to 4 tiny requests' : Object.keys(modelMap).length ? 'kept your model map ' + JSON.stringify(modelMap) : 'not checked (use --detect-models)'}`);
+log(`  models: ${detected ? 'detected (table below)' : wantDetect ? 'would be detected with a few tiny requests' : Object.keys(tierModels).length ? 'kept your tier models ' + JSON.stringify(tierModels) : 'not checked (use --detect-models)'}`);
 log(`  dashboard autostart (${AUTOSTART_NAME}): ${laNote}`);
 if (DRY) { log('\nDry run finished. No file was written.'); process.exit(0); }
 
@@ -236,7 +249,7 @@ const cfgPatched = !!(chainCmd || detected);
 const cfgRel = rel(cfgPath); const cfgTextBefore = readText(cfgPath);
 const cfgOurs = cfgPatched && cfgTextBefore !== null && (createdFiles.includes(cfgRel) || (oldFiles.has(cfgRel) && oldFiles.get(cfgRel).sha256 === sha(cfgTextBefore)));
 if (cfgPatched && cfgTextBefore !== null && !createdFiles.includes(cfgRel)) backup(cfgPath);
-if (cfgPatched) { const c = JSON.parse(readFileSync(cfgPath, 'utf8')); if (chainCmd) c.statuslineChain = chainCmd; if (detected) { c.availableModels = detected.availability; c.modelMap = detected.map; } writeFileSync(cfgPath, JSON.stringify(c, null, 2) + '\n'); }
+if (cfgPatched) { const c = JSON.parse(readFileSync(cfgPath, 'utf8')); if (chainCmd) c.statuslineChain = chainCmd; if (detected) applyDetected(c); writeFileSync(cfgPath, JSON.stringify(c, null, 2) + '\n'); }
 
 // settings.json
 const firstOriginal = oldManifest?.settings?.original;
@@ -315,10 +328,12 @@ if (IS_WIN && (backedUp.length || createdFiles.length || createdExternal.length)
   log(`\nBackup: ${backupDir}  (restore.sh inside)`);
 }
 if (detected) {
-  log('\nModel availability on your plan:');
-  for (const t of TIERS) log(`  ${t.padEnd(7)} ${detected.availability[t].padEnd(12)} ${detected.map[t] ? 'agents that ask for ' + t + ' use ' + detected.map[t] : ''}`);
+  const byTier = Object.fromEntries(TIERS.map((t) => [t, Object.keys(agentTiers).filter((n) => agentTiers[n] === t).map((n) => renamed[n] || n)]));
+  log(`\nModel availability on your plan - role -> model (source: ${detected.modelSource}${detected.gateway ? ', gateway ' + detected.gateway : ''}):`);
+  log(formatTierTable(detected.tierModels, detected.availability, byTier));
+  if (detected.modelSource === 'gateway') log('  The assignment is a SUGGESTION from model names and the availability checks - non-Anthropic models may not work well with every Claude Code tool.');
   log('  This applies to NEW Claude Code sessions (agents already running keep their model).');
-  log('  (unknown = the probe failed for another reason; the model is kept. Change it later: aih models set opus=sonnet | aih models reset)');
+  log('  (unknown = the check failed for another reason; the model is kept. Change it later: aih models set <tier>=<model-id> | aih models detect | aih models reset)');
 }
 log('\nDone. Open a NEW Claude Code session to activate AI House.');
 if (IS_WIN) {

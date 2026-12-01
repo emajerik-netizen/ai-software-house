@@ -30,7 +30,7 @@ to `settings.json`, `CLAUDE.md` and the status line.
 ./install.sh --language sk        # Slovak hook messages and CEO answers
 ./install.sh --statusline         # also record subscription usage (see below)
 ./install.sh --prefix aih-        # install a colliding agent/skill under another name
-./install.sh --detect-models      # check which models your plan can use (4 short requests, each with a full system prompt), map agents accordingly
+./install.sh --detect-models      # check which models your plan (or gateway) can use and assign them to the agent roles (a few short requests)
 ./install.sh --dashboard-autostart   # macOS: start the Control Center at login (user LaunchAgent, default off)
 ```
 Interactive installs (a terminal, no `--yes`) also ask "Detect which models your plan can use?" - answer `y` to run the check, anything else skips it. `--yes` and non-interactive runs never ask and never probe. The result applies to new Claude Code sessions.
@@ -102,10 +102,10 @@ node scripts\install.mjs --yes   # the same thing without the wrapper
 
 ## Plans & model availability
 Fable is optional; agents default to `opus` / `sonnet` / `haiku`. Without access to a model Claude Code fails the agent with `model_not_found` / `unrecognized_model` and does not fall back by itself.
-`./install.sh --detect-models` probes your plan (4 short `claude -p` requests, each includes a full system prompt so it uses some of your plan; run in an empty temp folder with the activity log off; never done by `--yes` alone) and remaps unavailable models to the next cheaper one (fable -> opus -> sonnet -> haiku, never upwards). Later: `aih models`, `aih models set opus=sonnet`, `aih models reset`, `aih models detect` (applies to new sessions). Details: README, "Plans & model availability".
+`./install.sh --detect-models` probes your plan (4 short `claude -p` requests, each includes a full system prompt so it uses some of your plan; run in an empty temp folder with the activity log off; never done by `--yes` alone) and assigns every agent role (tier) the first available model of its list, else the nearest lower tier's model - never a more expensive one without your consent (`--allow-upgrade` for non-interactive runs). With a gateway (`ANTHROPIC_BASE_URL`) it discovers the gateway's models and assigns them automatically (`--yes --detect-models`; `--models-from-gateway` skips the checks; `--choose-models` picks by hand). Later: `aih models`, `aih models set <tier>=<model-id>`, `aih models detect [--gateway]`, `aih models reset` (applies to new sessions). Details: README, "Models: roles, plans and gateways".
 
 ## 7. Update
-`git pull && ./install.sh`. Re-run `./install.sh` also after switching or removing your Node version (the absolute Node path is baked into the hooks and rendered agents). Your modified files are kept (and reported), defaults (`config.json`, `org.json`, `pricing.json`) are never overwritten.
+`git pull && ./install.sh` (if `git clone` says the folder already exists, you already have a clone: `cd ai-software-house` and run `git pull` instead of cloning again). Re-run `./install.sh` also after switching or removing your Node version (the absolute Node path is baked into the hooks and rendered agents). Your modified files are kept (and reported), defaults (`config.json`, `org.json`, `pricing.json`) are never overwritten.
 
 ## 8. Uninstall
 ```bash
@@ -123,6 +123,9 @@ If something looks wrong, run `bash ~/.claude/backups/ai-house-<timestamp>/resto
 |---|---|
 | `ERROR: ... is not valid JSON` | Your `~/.claude/settings.json` is broken. Fix it by hand; the installer refuses to touch it. |
 | `WARNING: Claude Code CLI x is older than the version AI House was tested with` | Only a warning – install continues. Run `claude update` (the `claude` CLI on PATH is separate from the VS Code extension's bundled version). |
+| `Only stronger/more expensive models are available (fable)` | Your plan (or gateway) has none of the models the lower roles ask for, only a more expensive one. Nothing was changed: those agents keep their shipped model. Accept the stronger model with `./install.sh --detect-models --allow-upgrade` (or answer `y`), pick a cheaper one yourself with `aih models set <tier>=<model-id>`, or add the missing models to your gateway. |
+| `fatal: destination path 'ai-software-house' already exists` | You already cloned it. Run `cd ai-software-house && git pull` and then `./install.sh` again (do not clone a second time). |
+| `DEP0190 DeprecationWarning` during `--detect-models` on Windows | Fixed in 0.4.0 (the probe no longer passes arguments to a shell). Update with `git pull`. |
 | `claude was not found on PATH` | Only a warning. The hooks run inside Claude Code anyway. |
 | Nothing happens in a session | Open a **new** session. Plain Chat in Claude Desktop and claude.ai do not load `~/.claude`. |
 | Hooks fail after a Node upgrade/removal | The absolute Node path is baked in at install time: re-run `./install.sh` (Node must be on PATH of that shell). |

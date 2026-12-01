@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync, exi
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
-import { cleanMap, applyMap, frontmatterModel } from './models.mjs';
+import { TIERS, cleanTierModels, effectiveTierModels, isLegacyConfig, isModelId, frontmatterModel } from './models.mjs';
 
 const HOME = homedir();
 export const ROOT = process.env.AI_HOUSE_ROOT || join(HOME, '.claude', 'ai-house');
@@ -18,6 +18,7 @@ const BACKUPS = join(ROOT, 'backups');
 
 export const MODES = ['ECO', 'BALANCED', 'MAX'];
 export const MODELS = ['haiku', 'sonnet', 'opus', 'fable', 'inherit'];
+const isAgentModel = (m) => MODELS.includes(m) || isModelId(m); // a full model id (e.g. a gateway model) is allowed in the frontmatter
 export const LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'];
 export const APPROVAL_KINDS = ['fable', 'max-mode', 'permissions', 'mcp', 'architecture', 'destructive', 'migration', 'production', 'extra-usage', 'other'];
 const NAME_RE = /^(?!.*-config$)[a-z0-9][a-z0-9-]{1,60}$/; // "-config" is reserved
@@ -44,7 +45,7 @@ function backup(file, type, name) {
   return dst;
 }
 
-export const manual = () => ({ baselines: {}, outcomes: {}, ratings: {}, approvals: [], items: [], benchmarks: [], ...readJson(MANUAL, {}) });
+export const manual = () => ({ baselines: {}, outcomes: {}, ratings: {}, approvals: [], items: [], benchmarks: [], acks: {}, ...readJson(MANUAL, {}) });
 const saveManual = (m) => writeAtomic(MANUAL, m);
 
 // ---- Work items (a task from the owner's point of view; the CEO opens them for L2+) ----
@@ -81,6 +82,18 @@ export function setRating(agentRunId, score, note, by = 'owner') {
   const s = Number(score); if (!(s >= 1 && s <= 5)) fail('rating 1-5');
   const m = manual(); m.ratings[str(agentRunId, 80) || fail('run is missing')] = { score: s, note: str(note, 300), at: new Date().toISOString(), quality: 'MANUAL' };
   saveManual(m); audit('rating.set', { run: agentRunId, score: s }, by);
+}
+
+// ---- Acknowledge failed tasks ("Waiting for you" no longer lists them) ----
+export function ackTasks(ids, by = 'owner') {
+  const list = (Array.isArray(ids) ? ids : [ids]).map((x) => str(x, 120)).filter(Boolean).slice(0, 50);
+  if (!list.length) fail('no task selected');
+  const m = manual(); m.acks = m.acks && typeof m.acks === 'object' && !Array.isArray(m.acks) ? m.acks : {};
+  const at = new Date().toISOString();
+  for (const t of list) m.acks[t] = { at, by: str(by, 20) };
+  const keys = Object.keys(m.acks); if (keys.length > 1000) for (const k of keys.sort((a, b) => (m.acks[a].at < m.acks[b].at ? -1 : 1)).slice(0, keys.length - 1000)) delete m.acks[k];
+  audit('task.ack', { tasks: list }, by); saveManual(m);
+  return { acknowledged: list.length };
 }
 
 // ---- Approval Center (record of consent; native Claude Code confirmations still apply) ----
@@ -121,7 +134,7 @@ export function agentPrompt(name) {
   fail('agent does not exist');
 }
 export function setAgentModel(name, model, by = 'owner') {
-  if (!NAME_RE.test(name)) fail('invalid agent name'); if (!MODELS.includes(model)) fail('model haiku|sonnet|opus|fable|inherit');
+  if (!NAME_RE.test(name)) fail('invalid agent name'); if (!isAgentModel(model)) fail('model haiku|sonnet|opus|fable|inherit or a model id (letters, digits, . _ : / @ -)');
   const f = agentFile(name); if (!existsSync(f)) fail('agent does not exist or is disabled');
   const s = readFileSync(f, 'utf8'); const m = /^---\n([\s\S]*?)\n---\n/.exec(s) || fail('the agent file has no frontmatter');
   let fm = m[1]; const prev = (/^model:\s*(.+)$/m.exec(fm) || [])[1]?.trim() || 'inherit';
@@ -134,38 +147,61 @@ export function setAgentModel(name, model, by = 'owner') {
   const bk = backup(f, 'agent', name); writeAtomic(f, next);
   return { name, from: prev, to: model, backup: bk, restartNeeded: 'a new Claude Code session' };
 }
-// Model map (config.modelMap): re-renders the installed agents' `model:` from the base models recorded by the installer
-// (models-base.json) through the map. Agents the owner changed by hand are left alone. Backup + audit per agent.
-export function setModelMap(mapIn, by = 'owner', { availability } = {}) {
-  let map; try { map = cleanMap(mapIn); } catch (e) { fail(e.message); }
-  const cfg = readJson(CONFIG, {}); const prev = (() => { try { return cleanMap(cfg.modelMap); } catch { return {}; } })();
-  const base = readJson(join(ROOT, 'models-base.json'), {}); const manifestFile = join(ROOT, 'install-manifest.json'); const man = readJson(manifestFile, null);
+// v0.4: tiers. Re-renders the installed agents' `model:` from config.tierModels[tier] (falling back to the shipped model recorded in
+// models-base.json). Agents the owner changed by hand are left alone. Backup + audit per agent. A legacy modelMap is migrated (and removed) on the first write.
+const orgTier = (name) => { const n = (readJson(join(ROOT, 'org.custom.json'), {}).nodes || []).find((x) => x.id === name); return TIERS.includes(n?.tier) ? n.tier : null; };
+// [{ base, name, tier, baseModel }] for the agents the installer shipped (installed name = prefixed name for prefixed installs)
+function shippedAgents() {
+  const base = readJson(join(ROOT, 'models-base.json'), {}); const tiers = readJson(join(ROOT, 'agent-tiers.json'), {}); const man = readJson(join(ROOT, 'install-manifest.json'), null);
+  return Object.entries(base).map(([b, baseModel]) => {
+    const name = man?.renamed && Object.hasOwn(man.renamed, b) ? man.renamed[b] : b;
+    // installs from before v0.4 have no agent-tiers.json: derive the tier from the shipped model
+    const legacy = b === 'cto-advisor' ? 'top' : ({ opus: 'senior', sonnet: 'standard', haiku: 'light' })[baseModel] || null;
+    return { base: b, name, baseModel, tier: orgTier(name) || (TIERS.includes(tiers[b]) ? tiers[b] : legacy) };
+  }).filter((x) => NAME_RE.test(x.name));
+}
+export const readConfigAdvisor = () => { const a = readJson(CONFIG, {}).advisorModel; return typeof a === 'string' ? a : 'opus'; };
+export function tierOverview() {
+  const cfg = readJson(CONFIG, {}); const tm = effectiveTierModels(cfg); const av = cfg.availableModels || {};
+  const agents = Object.fromEntries(TIERS.map((t) => [t, []]));
+  for (const a of shippedAgents()) if (a.tier) agents[a.tier].push(a.name);
+  const custom = (readJson(join(ROOT, 'org.custom.json'), {}).nodes || []).filter((n) => n.kind === 'agent' && TIERS.includes(n.tier) && !Object.values(agents).some((l) => l.includes(n.id))).map((n) => ({ name: n.id, tier: n.tier }));
+  return { alternatives: cfg.tierAlternatives || {}, source: cfg.modelSource || 'anthropic', gateway: cfg.gateway || null, tierModels: tm, availability: av, agents, custom, legacy: isLegacyConfig(cfg), checked: !!cfg.availableModels, discovered: Array.isArray(cfg.discoveredModels) ? cfg.discoveredModels : [] };
+}
+export function setTierModels(mapIn, by = 'owner', { availability, modelSource, gateway, discovered, alternatives } = {}) {
+  let tm; try { tm = cleanTierModels(mapIn); } catch (e) { fail(e.message); }
+  const cfg = readJson(CONFIG, {}); const prev = effectiveTierModels(cfg); const migrated = isLegacyConfig(cfg);
+  const manifestFile = join(ROOT, 'install-manifest.json'); const man = readJson(manifestFile, null);
   const full = (t) => createHash('sha256').update(t).digest('hex');
   const changed = [], skipped = [];
   // Only files the install manifest lists as ours are touched. The installed file name comes from manifest.renamed (a prefixed
   // install, e.g. code-reviewer -> aih-code-reviewer); a user's own same-name agent is never in the manifest and is never changed.
-  for (const [baseName, baseModel] of Object.entries(base)) {
-    const name = man?.renamed && Object.hasOwn(man.renamed, baseName) ? man.renamed[baseName] : baseName;
-    if (!NAME_RE.test(name)) continue;
+  for (const { name, baseModel, tier } of shippedAgents()) {
     if (!man?.files?.some((x) => x.path === 'agents/' + name + '.md')) { if (existsSync(agentFile(name))) skipped.push({ name, model: frontmatterModel(readFileSync(agentFile(name), 'utf8')) || 'inherit', reason: 'not installed by AI House' }); continue; }
     const f = agentFile(name); if (!existsSync(f)) continue;
     const before = readFileSync(f, 'utf8'); const cur = frontmatterModel(before) || 'inherit';
-    const want = applyMap(baseModel, map), wasWant = applyMap(baseModel, prev);
+    const want = (tier && tm[tier]) || baseModel, wasWant = (tier && prev[tier]) || baseModel;
     if (cur === want) continue;
     if (cur !== wasWant) { skipped.push({ name, model: cur, reason: 'changed by hand' }); continue; }
-    if (!MODELS.includes(want)) continue;
+    if (!isAgentModel(want)) continue;
     setAgentModel(name, want, by);
     const after = readFileSync(f, 'utf8'); changed.push({ name, from: cur, to: want });
     const entry = man?.files?.find((x) => x.path === 'agents/' + name + '.md'); if (entry && entry.sha256 === full(before)) entry.sha256 = full(after);
   }
   if (man && changed.length) writeAtomic(manifestFile, man);
-  const next = { ...cfg, modelMap: map }; if (availability) next.availableModels = availability;
-  audit('config.modelMap', { before: prev, after: map }, by);
+  const next = { ...cfg }; delete next.modelMap; // a legacy modelMap is migrated into tierModels
+  if (Object.keys(tm).length) { next.tierModels = tm; if (modelSource) next.modelSource = modelSource; } else { delete next.tierModels; delete next.modelSource; delete next.gateway; delete next.discoveredModels; delete next.tierAlternatives; }
+  if (alternatives && typeof alternatives === 'object') next.tierAlternatives = Object.fromEntries(TIERS.map((t) => [t, (Array.isArray(alternatives[t]) ? alternatives[t] : []).filter(isModelId).slice(0, 3)]).filter(([, l]) => l.length));
+  if (Object.keys(tm).length && modelSource === 'anthropic') { delete next.gateway; delete next.discoveredModels; }
+  if (availability) next.availableModels = availability;
+  if (gateway && typeof gateway === 'string' && !/[@?#]/.test(gateway)) next.gateway = gateway; // origin only, never credentials
+  if (Array.isArray(discovered) && discovered.length) next.discoveredModels = discovered.filter(isModelId).slice(0, 200);
+  audit('config.tierModels', { before: prev, after: tm, source: next.modelSource || null, migratedFromModelMap: migrated || undefined }, by);
   const cfgBefore = existsSync(CONFIG) ? readFileSync(CONFIG, 'utf8') : null;
   backup(CONFIG, 'config'); writeAtomic(CONFIG, next);
   // the tool's own write is not a "user modification": keep the manifest hash in step (only if the file was untouched before), so uninstall stays clean
   if (man && cfgBefore !== null) { const e = man.files?.find((x) => x.path === 'ai-house/config.json'); if (e && e.sha256 === full(cfgBefore)) { e.sha256 = full(readFileSync(CONFIG, 'utf8')); writeAtomic(manifestFile, man); } }
-  return { map, changed, skipped, availability: next.availableModels, restartNeeded: 'a new Claude Code session' };
+  return { tierModels: tm, changed, skipped, availability: next.availableModels, restartNeeded: 'a new Claude Code session' };
 }
 export function setAgentActive(name, active, by = 'owner') {
   if (!NAME_RE.test(name)) fail('invalid agent name');
@@ -205,16 +241,17 @@ export function exportConfig() {
   return { exported: new Date().toISOString(), config: readJson(CONFIG, {}), org: readJson(join(ROOT, 'org.json'), {}), pricing: readJson(join(ROOT, 'pricing.json'), {}), agents };
 }
 // Register a user agent in the org chart: writes org.custom.json (never org.json, which upgrades may replace).
-export function registerAgent(name, { dept, level = 3, reportsTo = 'solution-architect', roles = [] } = {}, by = 'owner') {
+export function registerAgent(name, { dept, level = 3, reportsTo = 'solution-architect', roles = [], tier } = {}, by = 'owner') {
   if (!NAME_RE.test(name)) fail('invalid agent name');
+  if (tier != null && !TIERS.includes(tier)) fail('--tier ' + TIERS.join('|'));
   if (!/^[a-z][a-z0-9-]{1,40}$/.test(dept || '')) fail('--dept must be a department id such as engineering');
   const lv = Number(level); if (!(lv >= 1 && lv <= 5)) fail('--level 1-5');
   if (!existsSync(agentFile(name)) && !existsSync(agentFile(name, DISABLED_DIR))) fail('agent file ~/.claude/agents/' + name + '.md does not exist');
   const f = join(ROOT, 'org.custom.json'); const c = readJson(f, { version: 1, departments: [], nodes: [] });
   if (!Array.isArray(c.nodes)) c.nodes = [];
   c.nodes = c.nodes.filter((n) => n.id !== name);
-  c.nodes.push({ id: name, name, kind: 'agent', department: dept, level: lv, reportsTo: str(reportsTo, 60) || 'solution-architect', roles: (Array.isArray(roles) ? roles : []).map((r) => str(r, 60)).filter(Boolean) });
-  audit('agent.register', { agent: name, dept, level: lv }, by); writeAtomic(f, c);
+  c.nodes.push({ id: name, name, kind: 'agent', department: dept, level: lv, ...(tier ? { tier } : {}), reportsTo: str(reportsTo, 60) || 'solution-architect', roles: (Array.isArray(roles) ? roles : []).map((r) => str(r, 60)).filter(Boolean) });
+  audit('agent.register', { agent: name, dept, level: lv, tier: tier || undefined }, by); writeAtomic(f, c);
   return { name, dept, level: lv, file: f };
 }
 export const disabledAgents = () => { try { return readdirSync(DISABLED_DIR).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)); } catch { return []; } };

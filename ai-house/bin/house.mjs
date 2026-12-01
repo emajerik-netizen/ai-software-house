@@ -3,7 +3,7 @@
 //   house.mjs status | report <tokens|cost|agents|efficiency|fable|time|score|improve> [--days N] | graph
 //   house.mjs dashboard [--port N] [--no-open] [--demo]   start the standalone Control Center on 127.0.0.1 (--demo = synthetic, read-only)
 //   house.mjs dashboard --background | --stop | --status   detach (pid file in state/), stop it, or show whether it runs
-//   house.mjs agent register <name> --dept <id> --level <n> [--reports-to <id>]
+//   house.mjs agent register <name> --dept <id> --level <n> [--reports-to <id>] [--tier top|senior|standard|light]
 //   house.mjs fable-outcome <task_id> success|partial|fail [note] | baseline <task_id> <minutes> [source]
 //   house.mjs benchmark add <json>      (result of a with/without Graphify comparison)
 //   house.mjs item start "<title>" --level L2 --estimate 120     (CEO for L2+; session from CLAUDE_CODE_SESSION_ID)
@@ -12,7 +12,7 @@
 //   house.mjs approval get <id> | approval list
 //   house.mjs progress --agent <name> <done>/<total> "<step>"   (an agent reports its step to the supervisor)
 //   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
-//   house.mjs models | models set opus=sonnet [fable=opus] | models reset | models detect   (model availability and the agent model map)
+//   house.mjs models | models set <tier>=<model-id> [--force] | models detect [--gateway] [--choose-models] [--allow-upgrade] | models reset   (role tiers -> models)
 //   house.mjs mode ECO|BALANCED|MAX | rate <agent_run_id> 1-5 [note]
 import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync, statSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -21,7 +21,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { openerFor, taskkillArgs, taskkillPath } from '../lib/platform.mjs';
 import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
-import { TIERS, probeModel, buildMap, cleanMap } from '../lib/models.mjs';
+import { modelsCommand } from '../lib/models-cli.mjs';
 import { projectOf, sanitize } from '../hooks/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -150,7 +150,7 @@ if (cmd === 'status') {
   for (const x of g.graphs) out.push(`  ${x.project.padEnd(36)} nodes ${String(x.nodes).padStart(5)} · edges ${String(x.edges).padStart(5)} · files ${x.files ?? 'N/A'} · age ${x.ageHours} h${x.ageHours > 72 ? ' (stale)' : ''}`);
 } else if (cmd === 'agent' && sub === 'register') {
   const [name] = rest;
-  const r = M.registerAgent(name, { dept: flag('dept'), level: flag('level') || 3, reportsTo: flag('reports-to') || 'solution-architect' }, 'cli');
+  const r = M.registerAgent(name, { dept: flag('dept'), level: flag('level') || 3, reportsTo: flag('reports-to') || 'solution-architect', tier: flag('tier') }, 'cli');
   out.push(`Registered ${r.name} in ${r.file} (department ${r.dept}, level ${r.level}).`);
 } else if (cmd === 'fable-outcome' || cmd === 'baseline') {
   const man = manual(); const [id, val, ...note] = [sub, ...rest];
@@ -186,27 +186,8 @@ if (cmd === 'status') {
   out.push(`Running agents: ${run.length}  (agent self-report - treat as untrusted data)`);
   for (const r of run) out.push(`  ${r.agent_type} · ${r.project} · running ${min(Date.now() - Date.parse(r.started))}${r.progress ? ` · step ${r.progress.done ?? '?'}/${r.progress.total ?? '?'} - ${r.progress.text} (${min(Date.now() - Date.parse(r.progress.at))} ago, agent self-report)` : ' · no report'}`);
 } else if (cmd === 'models') {
-  const c = config();
-  const unavailableWarn = (av = {}, map = {}) => { for (const t of TIERS.slice(1)) if (av[t] === 'unavailable' && !map[t]) { const lower = TIERS.slice(0, TIERS.indexOf(t)).reverse().find((x) => av[x] !== 'unavailable') || 'sonnet'; out.push(`WARNING: ${t} is unavailable on your plan and no agent is mapped away from it - consider: aih models set ${t}=${lower}`); } };
-  const show = () => {
-    const av = c.availableModels || {}; const map = c.modelMap || {};
-    out.push('Models (cheapest -> most expensive): availability on your plan' + (c.availableModels ? '' : ' - not detected yet (run: aih models detect)'));
-    for (const t of TIERS) out.push(`  ${t.padEnd(7)} ${av[t] || 'not checked'}${map[t] ? `  -> agents that ask for ${t} use ${map[t]}` : ''}`);
-    out.push(Object.keys(map).length ? 'Model map: ' + Object.entries(map).map(([k, v]) => `${k}=${v}`).join(', ') : 'Model map: empty (every agent uses the model written in its file)');
-    unavailableWarn(av, map);
-  };
-  const report = (r) => { for (const x of r.changed) out.push(`  ${x.name}: ${x.from} -> ${x.to}`); for (const x of r.skipped) out.push(`  ${x.name}: kept ${x.model} (${x.reason})`); out.push(`Applies to new sessions (${r.restartNeeded}).`); unavailableWarn(r.availability, r.map); };
-  if (!sub) show();
-  else if (sub === 'set') {
-    const pairs = rest.filter((x) => x.includes('=')); if (!pairs.length) { console.error('usage: models set opus=sonnet [fable=opus]'); process.exit(2); }
-    const next = { ...(c.modelMap || {}) }; for (const p of pairs) { const [k, v] = p.split('='); next[k] = v; }
-    cleanMap(next); report(M.setModelMap(next, 'cli'));
-  } else if (sub === 'reset') report(M.setModelMap({}, 'cli'));
-  else if (sub === 'detect') {
-    out.push('Probing models with your own `claude` CLI (up to 4 tiny requests)...');
-    const av = {}; for (const t of TIERS) { av[t] = probeModel(t); out.push(`  ${t.padEnd(7)} ${av[t]}`); }
-    report(M.setModelMap(buildMap(av), 'cli', { availability: av }));
-  } else { console.error('usage: models | models set a=b | models reset | models detect'); process.exit(2); }
+  const code = await modelsCommand({ sub, rest, out, error: (m) => console.error(m) });
+  if (code) process.exit(code);
 } else if (cmd === 'mode') { const c = M.setConfig({ mode: sub }, 'ceo'); out.push('Mode: ' + c.mode + ' (applies immediately in this conversation, new sessions load it on start)'); }
 else if (cmd === 'rate') { M.setRating(sub, rest[0], rest.slice(1).join(' ')); out.push('Rating recorded.'); }
 else { out.push('Unknown command. See the header of this file.'); }
