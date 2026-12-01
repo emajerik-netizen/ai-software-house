@@ -142,8 +142,13 @@ export function setModelMap(mapIn, by = 'owner', { availability } = {}) {
   const base = readJson(join(ROOT, 'models-base.json'), {}); const manifestFile = join(ROOT, 'install-manifest.json'); const man = readJson(manifestFile, null);
   const full = (t) => createHash('sha256').update(t).digest('hex');
   const changed = [], skipped = [];
-  for (const [name, baseModel] of Object.entries(base)) {
-    if (!NAME_RE.test(name)) continue; const f = agentFile(name); if (!existsSync(f)) continue;
+  // Only files the install manifest lists as ours are touched. The installed file name comes from manifest.renamed (a prefixed
+  // install, e.g. code-reviewer -> aih-code-reviewer); a user's own same-name agent is never in the manifest and is never changed.
+  for (const [baseName, baseModel] of Object.entries(base)) {
+    const name = man?.renamed && Object.hasOwn(man.renamed, baseName) ? man.renamed[baseName] : baseName;
+    if (!NAME_RE.test(name)) continue;
+    if (!man?.files?.some((x) => x.path === 'agents/' + name + '.md')) { if (existsSync(agentFile(name))) skipped.push({ name, model: frontmatterModel(readFileSync(agentFile(name), 'utf8')) || 'inherit', reason: 'not installed by AI House' }); continue; }
+    const f = agentFile(name); if (!existsSync(f)) continue;
     const before = readFileSync(f, 'utf8'); const cur = frontmatterModel(before) || 'inherit';
     const want = applyMap(baseModel, map), wasWant = applyMap(baseModel, prev);
     if (cur === want) continue;
@@ -155,8 +160,12 @@ export function setModelMap(mapIn, by = 'owner', { availability } = {}) {
   }
   if (man && changed.length) writeAtomic(manifestFile, man);
   const next = { ...cfg, modelMap: map }; if (availability) next.availableModels = availability;
-  audit('config.modelMap', { before: prev, after: map }, by); backup(CONFIG, 'config'); writeAtomic(CONFIG, next);
-  return { map, changed, skipped, restartNeeded: 'a new Claude Code session' };
+  audit('config.modelMap', { before: prev, after: map }, by);
+  const cfgBefore = existsSync(CONFIG) ? readFileSync(CONFIG, 'utf8') : null;
+  backup(CONFIG, 'config'); writeAtomic(CONFIG, next);
+  // the tool's own write is not a "user modification": keep the manifest hash in step (only if the file was untouched before), so uninstall stays clean
+  if (man && cfgBefore !== null) { const e = man.files?.find((x) => x.path === 'ai-house/config.json'); if (e && e.sha256 === full(cfgBefore)) { e.sha256 = full(readFileSync(CONFIG, 'utf8')); writeAtomic(manifestFile, man); } }
+  return { map, changed, skipped, availability: next.availableModels, restartNeeded: 'a new Claude Code session' };
 }
 export function setAgentActive(name, active, by = 'owner') {
   if (!NAME_RE.test(name)) fail('invalid agent name');

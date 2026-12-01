@@ -97,6 +97,8 @@ try {
     // a subagent must not control agents through the local dashboard API or rewrite their configuration through the shell
     if (p.agent_id && new RegExp(`(127\\.0\\.0\\.1|localhost):${port}/api/agents`).test(cmd)) decide('deny', 'guard.deny.dashboard_api');
     if (p.agent_id && /(\.claude\/agents|\.claude\/ai-house\/(config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
+    // a subagent must not change the model map, the mode or stop the Control Center through the CLI (reading / progress / items stay allowed)
+    if (p.agent_id && /(house\.mjs|(^|[\s\/;&|(`])aih)["']?\s+(models\s+(set|reset|detect)\b|mode\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
     if (rmv === 'ask') decide('ask', 'guard.ask.rm_outside');
     for (const [re, why] of ASK) {
       if (!re.test(cmd)) continue;

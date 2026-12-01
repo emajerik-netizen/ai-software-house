@@ -2,6 +2,9 @@
 // An agent whose frontmatter model is not available on the user's plan fails with model_not_found / unrecognized_model and
 // Claude Code does not fall back by itself, so the installer can detect availability and render each agent's `model:` through a map.
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const TIERS = ['haiku', 'sonnet', 'opus', 'fable']; // cheapest -> most expensive
 export const rank = (m) => TIERS.indexOf(m);
@@ -17,8 +20,12 @@ export function classifyProbe({ status, stdout = '', stderr = '', error = null }
 }
 
 export function probeModel(alias, { bin = 'claude', timeoutMs = 60000 } = {}) {
-  const r = spawnSync(bin, ['-p', 'Reply OK', '--model', alias], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
-  return classifyProbe({ status: r.status, stdout: r.stdout, stderr: r.stderr, error: r.error });
+  // run in a fresh EMPTY directory (no project CLAUDE.md / settings / hooks are picked up) and with the activity log off for this call
+  const dir = mkdtempSync(join(tmpdir(), 'aih-probe-'));
+  try {
+    const r = spawnSync(bin, ['-p', 'Reply OK', '--model', alias], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], cwd: dir, env: { ...process.env, AI_HOUSE_TELEMETRY: '0' } });
+    return classifyProbe({ status: r.status, stdout: r.stdout, stderr: r.stderr, error: r.error });
+  } finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } }
 }
 
 // Unavailable tier -> the best tier below it that is not known to be unavailable. Never maps upwards (never more expensive).

@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 // Demo mode: synthetic data in a throw-away folder, the real ~/.claude/ai-house data is never read, everything is read-only.
+if (argv.includes('--help') || argv.includes('-h')) { console.log('Control Center server: node server.mjs [--port N] [--no-open] [--demo] [--pid-file <file>]  (normally started with: aih dashboard)'); process.exit(0); }
 const DEMO = argv.includes('--demo') || process.env.AIH_DEMO === '1';
 if (DEMO) {
   const dir = mkdtempSync(join(tmpdir(), 'aih-demo-'));
@@ -68,7 +69,7 @@ function readBody(req) {
 
 const server = http.createServer(async (req, res) => {
   const send = (code, obj, type) => {
-    res.writeHead(code, { ...SEC, 'Content-Type': type || 'application/json; charset=utf-8' });
+    res.writeHead(code, { ...SEC, 'X-AIH-Pid': String(process.pid), 'Content-Type': type || 'application/json; charset=utf-8' });
     res.end(type ? obj : JSON.stringify(obj));
   };
   try {

@@ -3,6 +3,7 @@
   "guard.deny.rm_home": "Deleting the home or root directory is forbidden.",
   "guard.deny.pipe_shell": "Running scripts downloaded from the internet is forbidden.",
   "guard.deny.dashboard_api": "A subagent must not call the agent control API of the dashboard.",
+  "guard.deny.house_cli": "A subagent must not change the model map or mode, or stop the Control Center (house.mjs / aih models set|reset|detect, mode, dashboard --stop).",
   "guard.deny.agent_config_shell": "A subagent must not change agent / AI House configuration through the shell.",
   "guard.ask.deploy": "Deployment / publishing to production - requires owner approval.",
   "guard.ask.permissions": "Granting permissions - requires owner approval.",

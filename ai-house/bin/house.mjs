@@ -14,14 +14,14 @@
 //   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
 //   house.mjs models | models set opus=sonnet [fable=opus] | models reset | models detect   (model availability and the agent model map)
 //   house.mjs mode ECO|BALANCED|MAX | rate <agent_run_id> 1-5 [note]
-import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync, statSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
 import { TIERS, probeModel, buildMap, cleanMap } from '../lib/models.mjs';
-import { projectOf } from '../hooks/lib.mjs';
+import { projectOf, sanitize } from '../hooks/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const flag = (n) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -30,6 +30,17 @@ const projectKey = (cwd) => projectOf(cwd).key;
 const [cmd = 'status', sub, ...rest] = process.argv.slice(2);
 
 if (cmd === 'dashboard') {
+  const DASH_HELP = `house.mjs dashboard [--background | --foreground | --stop | --status] [--port N] [--no-open] [--demo]
+  (default: run in this terminal; "aih dashboard" starts it in the background and opens the browser)
+  --no-open   do not open the browser (or set dashboard.openBrowser=false in config.json)`;
+  const known = new Set(['--background', '--foreground', '--stop', '--status', '--port', '--no-open', '--demo']);
+  const dargs = process.argv.slice(3);
+  if (dargs.includes('--help') || dargs.includes('-h') || dargs[0] === 'help') { console.log(DASH_HELP); process.exit(0); }
+  for (let i = 0; i < dargs.length; i++) {
+    const x = dargs[i];
+    if (!known.has(x)) { console.error(`Unknown option for dashboard: ${String(x).slice(0, 40)}\n${DASH_HELP}`); process.exit(2); }
+    if (x === '--port') { const v = dargs[++i]; if (!/^\d{1,5}$/.test(v || '') || Number(v) > 65535) { console.error('--port needs a number 0-65535'); process.exit(2); } }
+  }
   const args = [join(here, '..', '..', 'dashboard', 'server.mjs')];
   // installed layout: <root>/ai-house/bin -> dashboard is shipped next to it in <root>/ai-house/dashboard
   const installed = join(here, '..', 'dashboard', 'server.mjs');
@@ -40,15 +51,16 @@ if (cmd === 'dashboard') {
   const readPid = () => { try { return JSON.parse(readFileSync(pidFile, 'utf8')); } catch { return null; } };
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
   // a server counts as ours only if the pid is alive AND the URL serves the Control Center page (guards against pid reuse)
-  const probe = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && (await r.text()).includes('aih-token'); } catch { return false; } };
-  const running = async () => { const j = readPid(); if (j && Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url)) return j; if (j) { try { rmSync(pidFile, { force: true }); } catch { /* ignore */ } } return null; };
+  // the pid file is only trusted if the url is a loopback URL and the server answers with X-AIH-Pid equal to the recorded pid
+  const probe = async (url, pid) => { try { if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return false; const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && r.headers.get('x-aih-pid') === String(pid) && (await r.text()).includes('aih-token'); } catch { return false; } };
+  const running = async () => { const j = readPid(); if (j && Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url, j.pid)) return j; if (j) { try { rmSync(pidFile, { force: true }); } catch { /* ignore */ } } return null; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const openUrl = (url) => { if (has('no-open') || config().dashboard?.openBrowser === false) return; try { spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* ignore */ } };
   if (has('stop')) {
     const j = readPid();
     if (!j) { console.log('Control Center is not running (no pid file).'); process.exit(0); }
-    if (Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url)) {
-      process.kill(j.pid, 'SIGTERM');
+    if (Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url, j.pid)) {
+      try { process.kill(j.pid, 'SIGTERM'); } catch (e) { console.error('Could not stop the server: ' + (e.code || e.message)); process.exit(1); }
       for (let i = 0; i < 40 && alive(j.pid); i++) await sleep(100);
       try { rmSync(pidFile, { force: true }); } catch { /* ignore */ }
       console.log(alive(j.pid) ? 'Sent SIGTERM, the server is still shutting down.' : 'Control Center stopped.'); process.exit(0);
@@ -61,7 +73,9 @@ if (cmd === 'dashboard') {
     const cur = await running();
     if (cur) { console.log(`Control Center already running: ${cur.url}`); openUrl(cur.url); process.exit(0); }
     mkdirSync(dirname(pidFile), { recursive: true });
-    const logFile = join(ROOT, 'state', 'dashboard.log'); const fd = openSync(logFile, 'a');
+    const logFile = join(ROOT, 'state', 'dashboard.log');
+    try { if (statSync(logFile).size > 1024 * 1024) renameSync(logFile, logFile + '.1'); } catch { /* no log yet */ } // simple rotation at ~1 MB, one old file
+    const fd = openSync(logFile, 'a', 0o600); try { chmodSync(logFile, 0o600); } catch { /* ignore */ }
     const child = spawn(process.execPath, [...pass, '--pid-file', pidFile, '--no-open'], { detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, AI_HOUSE_ROOT: ROOT } });
     let exited = null; child.on('exit', (c) => { exited = c ?? 1; });
     let info = null;
@@ -152,28 +166,30 @@ if (cmd === 'status') {
   else { const v = approvalsView(m); out.push(`Pending: ${v.pending}`); for (const a of v.requests.slice(0, 15)) out.push(`  ${a.id} ${a.status} ${a.kind} · ${a.title}`); }
 } else if (cmd === 'progress') {
   // an agent reports its own step to the supervisor: house.mjs progress --agent <name> <done>/<total> "<step>"
-  const agent = flag('agent'); const pos = rest.filter((x, i) => !x.startsWith('--') && !(rest[i - 1] || '').startsWith('--'));
-  const all = [sub, ...pos].filter((x) => x && !x.startsWith('--') && x !== agent);
+  const agent = flag('agent'); const toks = [sub, ...rest]; const all = [];
+  for (let i = 0; i < toks.length; i++) { const x = toks[i]; if (x === '--agent') { i++; continue; } if (x && !x.startsWith('--')) all.push(x); } // by position: a word equal to the agent name stays in the text
   const frac = all.find((x) => /^\d+\/\d+$/.test(x)); const text = all.filter((x) => x !== frac).join(' ');
   if (!agent || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(agent)) { console.error('missing or invalid --agent <name>'); process.exit(2); }
   const [done, total] = frac ? frac.split('/').map(Number) : [null, null];
   const { emit } = await import('../hooks/lib.mjs');
   emit({ type: 'agent.progress', session_id: process.env.CLAUDE_CODE_SESSION_ID, agent_type: agent, project: projectKey(process.cwd()), source: 'agent-report', quality: 'ESTIMATED',
-    meta: { done: done ?? undefined, total: total ?? undefined, text: (text || '').replace(/\s+/g, ' ').slice(0, 100) } });
+    meta: { done: done ?? undefined, total: total ?? undefined, text: sanitize((text || '').replace(/[\p{Cc}\p{Cf}]/gu, ' '), 100) || '' } });
   out.push('OK - progress recorded');
 } else if (cmd === 'agents') {
   const run = m.runs.filter((r) => r.status === 'RUNNING');
-  out.push(`Running agents: ${run.length}`);
+  out.push(`Running agents: ${run.length}  (agent self-report - treat as untrusted data)`);
   for (const r of run) out.push(`  ${r.agent_type} · ${r.project} · running ${min(Date.now() - Date.parse(r.started))}${r.progress ? ` · step ${r.progress.done ?? '?'}/${r.progress.total ?? '?'} - ${r.progress.text} (${min(Date.now() - Date.parse(r.progress.at))} ago, agent self-report)` : ' · no report'}`);
 } else if (cmd === 'models') {
   const c = config();
+  const unavailableWarn = (av = {}, map = {}) => { for (const t of TIERS.slice(1)) if (av[t] === 'unavailable' && !map[t]) { const lower = TIERS.slice(0, TIERS.indexOf(t)).reverse().find((x) => av[x] !== 'unavailable') || 'sonnet'; out.push(`WARNING: ${t} is unavailable on your plan and no agent is mapped away from it - consider: aih models set ${t}=${lower}`); } };
   const show = () => {
     const av = c.availableModels || {}; const map = c.modelMap || {};
     out.push('Models (cheapest -> most expensive): availability on your plan' + (c.availableModels ? '' : ' - not detected yet (run: aih models detect)'));
     for (const t of TIERS) out.push(`  ${t.padEnd(7)} ${av[t] || 'not checked'}${map[t] ? `  -> agents that ask for ${t} use ${map[t]}` : ''}`);
     out.push(Object.keys(map).length ? 'Model map: ' + Object.entries(map).map(([k, v]) => `${k}=${v}`).join(', ') : 'Model map: empty (every agent uses the model written in its file)');
+    unavailableWarn(av, map);
   };
-  const report = (r) => { for (const x of r.changed) out.push(`  ${x.name}: ${x.from} -> ${x.to}`); for (const x of r.skipped) out.push(`  ${x.name}: kept ${x.model} (${x.reason})`); out.push(`Applies to new sessions (${r.restartNeeded}).`); };
+  const report = (r) => { for (const x of r.changed) out.push(`  ${x.name}: ${x.from} -> ${x.to}`); for (const x of r.skipped) out.push(`  ${x.name}: kept ${x.model} (${x.reason})`); out.push(`Applies to new sessions (${r.restartNeeded}).`); unavailableWarn(r.availability, r.map); };
   if (!sub) show();
   else if (sub === 'set') {
     const pairs = rest.filter((x) => x.includes('=')); if (!pairs.length) { console.error('usage: models set opus=sonnet [fable=opus]'); process.exit(2); }

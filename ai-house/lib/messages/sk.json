@@ -3,6 +3,7 @@
   "guard.deny.rm_home": "Mazanie domovského alebo koreňového priečinka je zakázané.",
   "guard.deny.pipe_shell": "Spúšťanie skriptov stiahnutých z internetu je zakázané.",
   "guard.deny.dashboard_api": "Subagent nesmie volať ovládanie agentov (API dashboardu).",
+  "guard.deny.house_cli": "Subagent nesmie meniť mapu modelov ani režim, ani zastaviť Control Center (house.mjs / aih models set|reset|detect, mode, dashboard --stop).",
   "guard.deny.agent_config_shell": "Subagent nesmie meniť konfiguráciu agentov / AI House cez shell.",
   "guard.ask.deploy": "Nasadenie / publikovanie do produkcie – vyžaduje schválenie vlastníka.",
   "guard.ask.permissions": "Udeľovanie oprávnení – vyžaduje schválenie vlastníka.",

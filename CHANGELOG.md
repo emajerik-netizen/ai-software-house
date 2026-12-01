@@ -7,6 +7,7 @@
 - Easy launch: `aih` launcher (`aih dashboard|status|agents|report|models`), `house.mjs dashboard --background | --stop | --status` (pid file, stale-pid safe), `/sh-dashboard` starts the server if needed, optional macOS LaunchAgent via `install.sh --dashboard-autostart` (default off, removed by uninstall), systemd user unit documented.
 - Model availability: `install.sh --detect-models`, `config.availableModels` / `modelMap`, agents rendered through the map (never to a more expensive model), `aih models [set|reset|detect]`, CEO retry-once rule.
 - Demo data extended (running agents with reports, `git-manager`); screenshots refreshed.
+- Review hardening: the model map only touches agent files the install manifest lists (prefixed installs are remapped, your same-name agents never); the guard denies subagents `models set|reset|detect`, `mode` and `dashboard --stop`; the model probe runs in an empty temp folder with the activity log off; progress text is stripped of control characters and attached only within the same session; the dashboard pid file is verified (loopback URL + X-AIH-Pid); an existing `config.json` is backed up and never claimed; uninstall after `--detect-models` / `models set` is clean; `aih dashboard --help`; unavailable-model warnings; log rotation (1 MB, mode 600); guarded `launchctl bootout` on `--dashboard-autostart=off`.
 - Tests for progress, launcher, background/stop, LaunchAgent generation and model mapping with a fake `claude`.
 
 ## 0.1.0 - 2026-12-01

@@ -1,5 +1,7 @@
 # AI Software House for Claude Code
 
+**macOS & Linux (Windows: planned for v0.3)**
+
 [![test](https://github.com/emajerik-netizen/ai-software-house/actions/workflows/test.yml/badge.svg)](https://github.com/emajerik-netizen/ai-software-house/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -63,9 +65,17 @@ All screenshots show **synthetic demo data** (`house.mjs dashboard --demo`), nev
 
 ## Requirements
 - Requires Claude Code (CLI, VS Code extension, or the Code tab of Claude Desktop) - plain Claude Desktop Chat and claude.ai are not supported. Install Claude Code: https://docs.claude.com/en/docs/claude-code/overview
-- macOS or Linux (Windows is not supported in v1), Node.js >= 18. Node must be on the PATH of the shell that runs `install.sh`; its absolute path is written into the hooks, so **re-run `./install.sh` after switching or removing your Node version**.
+- macOS or Linux (Windows: planned for v0.3), Node.js >= 18. Node must be on the PATH of the shell that runs `install.sh`; its absolute path is written into the hooks, so **re-run `./install.sh` after switching or removing your Node version**.
 - Claude Code >= 2.1.333 (the version this was tested with; the installer checks it, `--force` skips the check).
 - Optional: the third-party `graphify` tool for code-graph queries. Everything works without it.
+
+## Quick start (3 commands)
+```bash
+git clone https://github.com/emajerik-netizen/ai-software-house.git && cd ai-software-house
+./install.sh                                   # installs into ~/.claude (everything is backed up first)
+echo 'alias aih="$HOME/.claude/ai-house/bin/aih"' >> ~/.zshrc   # the installer prints this line; open a new terminal, then: aih dashboard
+```
+Without the alias use the full path: `~/.claude/ai-house/bin/aih dashboard`. Then open a **new** Claude Code session.
 
 ## Quick install
 ```bash
@@ -93,6 +103,8 @@ merges its hooks into `settings.json` without touching your other hooks or permi
 ~/.claude/ai-house/bin/aih dashboard --foreground   # run in this terminal, Ctrl+C stops it
 ~/.claude/ai-house/bin/aih dashboard --demo     # synthetic, read-only demo data (a banner says so)
 ```
+- **No browser auto-open:** `aih dashboard --no-open`, or set `"dashboard": { "openBrowser": false }` in `config.json` (in `~/.claude/ai-house/`).
+- **Demo:** `aih dashboard --demo` runs in the foreground (Ctrl+C stops it; the demo data is a throw-away folder).
 - **In Claude Code:** `/sh-dashboard` (starts it in the background if it is not running, then gives you the URL).
 - **Short command:** the installer prints an alias suggestion, e.g. `echo 'alias aih="$HOME/.claude/ai-house/bin/aih"' >> ~/.zshrc`, or put `~/.claude/ai-house/bin` on your `PATH`. Then: `aih dashboard`, `aih status`, `aih agents`, `aih report tokens`, `aih models`.
 - **How the background mode works:** `house.mjs dashboard --background` starts the server detached, writes `~/.claude/ai-house/state/dashboard.pid.json` and a log next to it, and is idempotent (a second call only prints the URL). `--stop` verifies that the pid really serves the Control Center before it stops it, so a reused pid is never killed. Uninstall stops it too.
@@ -116,7 +128,7 @@ reachable only from `127.0.0.1` with an allow-listed Host header.
 ## Plans & model availability
 Fable is optional: the shipped agents ask for `opus`, `sonnet` or `haiku` only (the `cto-advisor` uses `advisorModel`, default `opus`; Fable is an opt-in that always needs your approval).
 Which models you can use depends on your Claude plan. If an agent asks for a model your plan cannot use, Claude Code fails that agent call with `model_not_found` / `unrecognized_model` (HTTP 404) - it does **not** fall back by itself.
-- `./install.sh --detect-models` (or answer "y" to the interactive question; non-interactive installs and `--yes` never probe) runs `claude -p "Reply OK" --model <alias>` for haiku, sonnet, opus and fable (up to 4 tiny requests, 60 s timeout each), stores `availableModels` and a `modelMap` such as `{"opus": "sonnet"}` in `config.json` and renders each agent's `model:` through it. The map only goes to cheaper tiers (fable -> opus -> sonnet -> haiku). A probe that fails for another reason is "unknown" and keeps the model.
+- `./install.sh --detect-models` (or answer "y" to the interactive question; non-interactive installs and `--yes` never probe) runs `claude -p "Reply OK" --model <alias>` for haiku, sonnet, opus and fable in an empty temporary folder with the activity log off (4 short requests, each includes a full system prompt, so it uses some of your plan; 60 s timeout each), stores `availableModels` and a `modelMap` such as `{"opus": "sonnet"}` in `config.json` and renders each agent's `model:` through it. The map only goes to cheaper tiers (fable -> opus -> sonnet -> haiku). A probe that fails for another reason is "unknown" and keeps the model.
 - `aih models` shows availability and the map; `aih models set opus=sonnet` / `aih models reset` / `aih models detect` re-render the installed agents (backup + audit; agents you edited by hand are left alone; applies to new sessions).
 - The CEO rule: if an agent call still fails with a model error, retry once one tier lower, tell you in one line, and never switch to a more expensive model by itself.
 
@@ -163,7 +175,7 @@ Turn it off: `"activityLog": false` in `~/.claude/ai-house/config.json`, per pro
 ./uninstall.sh --purge-data  # delete it
 ```
 Removes only what the install manifest lists; files you modified are kept and listed; `settings.json` and `CLAUDE.md`
-are restored byte-for-byte from the install backup (when unchanged since). Alternative: run `restore.sh` inside
+are restored byte-for-byte from the install backup (when unchanged since). `config.json` is removed too unless you edited it by hand; keys the tool itself wrote (`availableModels`, `modelMap`) do not count as your edit. A `config.json` that already existed before the install is never claimed: it stays, and the pre-patch copy is in the install backup. Alternative: run `restore.sh` inside
 `~/.claude/backups/ai-house-<timestamp>/`.
 
 ## Extending

@@ -165,9 +165,12 @@ export function build({ days = 30, now = Date.now() } = {}) {
       case 'subscription.snapshot': snaps.push(e); break;
       case 'agent.progress': {
         // self-report of an agent -> the latest running run of the same type (same session first)
+        // Self-reported and unauthenticated (any local process can write an event): text is stripped of control/format characters
+        // and capped on read as well. With a session id the report attaches only to a run of the SAME session, otherwise it is dropped.
         const cand = [...runs.values()].filter((r) => r.agent_type === e.agent_type && r.status === 'RUNNING');
-        const r = cand.filter((x) => x.session_id === e.session_id).pop() || cand.sort((a, b) => (a.started < b.started ? -1 : 1)).pop();
-        if (r) { r.progress = { done: e.meta?.done ?? null, total: e.meta?.total ?? null, text: e.meta?.text || '', at: e.ts, quality: 'ESTIMATED', source: 'agent self-report' }; (r.reports ||= []).push({ at: e.ts, done: e.meta?.done ?? null, total: e.meta?.total ?? null, text: e.meta?.text || '' }); if (r.reports.length > 20) r.reports.shift(); }
+        const r = e.session_id ? cand.filter((x) => x.session_id === e.session_id).pop() : cand.sort((a, b) => (a.started < b.started ? -1 : 1)).pop();
+        const text = String(e.meta?.text || '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+        if (r) { r.progress = { done: e.meta?.done ?? null, total: e.meta?.total ?? null, text, at: e.ts, quality: 'ESTIMATED', source: 'agent self-report' }; (r.reports ||= []).push({ at: e.ts, done: e.meta?.done ?? null, total: e.meta?.total ?? null, text }); if (r.reports.length > 20) r.reports.shift(); }
         break;
       }
     }

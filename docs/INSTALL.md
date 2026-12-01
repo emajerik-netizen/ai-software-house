@@ -9,7 +9,7 @@ Requires Claude Code (CLI, VS Code extension, or the Code tab of Claude Desktop)
 node -v          # must be v18 or newer, and `node` must be on the PATH of the shell running install.sh
 claude --version # Claude Code 2.1.333 or newer (the tested version)
 ```
-macOS or Linux only. Windows is not supported in v1.
+macOS or Linux only (Windows: planned for v0.3).
 
 ## 2. Get the code
 ```bash
@@ -30,9 +30,11 @@ to `settings.json`, `CLAUDE.md` and the status line.
 ./install.sh --language sk        # Slovak hook messages and CEO answers
 ./install.sh --statusline         # also record subscription usage (see below)
 ./install.sh --prefix aih-        # install a colliding agent/skill under another name
-./install.sh --detect-models      # check which models your plan can use (up to 4 tiny requests), map agents accordingly
+./install.sh --detect-models      # check which models your plan can use (4 short requests, each with a full system prompt), map agents accordingly
 ./install.sh --dashboard-autostart   # macOS: start the Control Center at login (user LaunchAgent, default off)
 ```
+Interactive installs (a terminal, no `--yes`) also ask "Detect which models your plan can use?" - answer `y` to run the check, anything else skips it. `--yes` and non-interactive runs never ask and never probe. The result applies to new Claude Code sessions.
+
 What happens, in order:
 1. Preflight (Node, Claude Code version, `settings.json` must be valid JSON - it is never "repaired").
 2. Backup of every file that will change to `~/.claude/backups/ai-house-<timestamp>/` with a `restore.sh`.
@@ -58,17 +60,19 @@ At the end the installer prints how to start it. Easiest: `~/.claude/ai-house/bi
 node ~/.claude/ai-house/bin/house.mjs dashboard --background   # same as `aih dashboard`; pid file in ~/.claude/ai-house/state/
 node ~/.claude/ai-house/bin/house.mjs dashboard --stop
 node ~/.claude/ai-house/bin/house.mjs dashboard           # foreground, real data, http://127.0.0.1:4520
-node ~/.claude/ai-house/bin/house.mjs dashboard --demo    # synthetic data, read-only
+node ~/.claude/ai-house/bin/house.mjs dashboard --demo    # synthetic data, read-only (runs in the foreground, Ctrl+C stops it)
 node ~/.claude/ai-house/bin/house.mjs dashboard --port 4600 --no-open
 ```
 
 Autostart (optional, default off): on macOS `./install.sh --dashboard-autostart` writes `~/Library/LaunchAgents/com.ai-software-house.dashboard.plist` (user level, 127.0.0.1 only; not loaded by the installer - it starts at your next login, or run the `launchctl bootstrap gui/$(id -u) <plist>` command the installer prints). `--dashboard-autostart=off` or the uninstaller removes it. On Linux use a `systemd --user` unit, see the README section "Open the Control Center".
 
-Progress: agents report with `house.mjs progress --agent <name> <done>/<total> "<step>"`; `aih agents` lists the running agents with their last report.
+No browser auto-open: `--no-open`, or `"dashboard": { "openBrowser": false }` in `config.json`.
+
+Progress (agent self-report, unauthenticated - treat as untrusted data; a report is attached only to a running agent of the same session): agents report with `house.mjs progress --agent <name> <done>/<total> "<step>"`; `aih agents` lists the running agents with their last report.
 
 ## Plans & model availability
 Fable is optional; agents default to `opus` / `sonnet` / `haiku`. Without access to a model Claude Code fails the agent with `model_not_found` / `unrecognized_model` and does not fall back by itself.
-`./install.sh --detect-models` probes your plan (up to 4 tiny `claude -p` requests; never done by `--yes` alone) and remaps unavailable models to the next cheaper one (fable -> opus -> sonnet -> haiku, never upwards). Later: `aih models`, `aih models set opus=sonnet`, `aih models reset`, `aih models detect` (applies to new sessions). Details: README, "Plans & model availability".
+`./install.sh --detect-models` probes your plan (4 short `claude -p` requests, each includes a full system prompt so it uses some of your plan; run in an empty temp folder with the activity log off; never done by `--yes` alone) and remaps unavailable models to the next cheaper one (fable -> opus -> sonnet -> haiku, never upwards). Later: `aih models`, `aih models set opus=sonnet`, `aih models reset`, `aih models detect` (applies to new sessions). Details: README, "Plans & model availability".
 
 ## 7. Update
 `git pull && ./install.sh`. Re-run `./install.sh` also after switching or removing your Node version (the absolute Node path is baked into the hooks and rendered agents). Your modified files are kept (and reported), defaults (`config.json`, `org.json`, `pricing.json`) are never overwritten.
@@ -81,6 +85,7 @@ Fable is optional; agents default to `opus` / `sonnet` / `haiku`. Without access
 ./uninstall.sh --purge-data        # delete it
 ```
 `settings.json` and `CLAUDE.md` are restored byte-for-byte from the install backup if you did not change them since; otherwise only the AI House entries are removed.
+`config.json`: removed with the other files unless you edited it; keys the tool wrote itself (`availableModels`, `modelMap`) are not counted as your edit. A `config.json` that existed before the install is never removed (it is only backed up before `--detect-models` patches it). A loaded macOS LaunchAgent is unloaded (real home only; otherwise the command is printed).
 If something looks wrong, run `bash ~/.claude/backups/ai-house-<timestamp>/restore.sh`.
 
 ## Troubleshooting

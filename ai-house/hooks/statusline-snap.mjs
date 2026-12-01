@@ -7,7 +7,7 @@ import { readStdin, emit, loadConfig, projectOf, STATE_DIR } from './lib.mjs';
 const mark = join(STATE_DIR, 'statusline.last');
 try { if (Date.now() - statSync(mark).mtimeMs < 60000) process.exit(0); } catch { /* first run */ }
 const d = await readStdin();
-if (!loadConfig().activityLog) process.exit(0);
+if (!loadConfig().activityLog || process.env.AI_HOUSE_TELEMETRY === '0') process.exit(0);
 try { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(mark, ''); } catch { process.exit(0); }
 const rl = d.rate_limits || {};
 emit({ type: 'subscription.snapshot', session_id: d.session_id, project: projectOf(d.workspace?.current_dir || d.cwd || '').key,

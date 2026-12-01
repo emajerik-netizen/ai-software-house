@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 export const LAUNCH_AGENT_LABEL = 'com.ai-software-house.dashboard';
 export const launchAgentPath = (home) => join(home, 'Library', 'LaunchAgents', LAUNCH_AGENT_LABEL + '.plist');
+export const bootoutCommand = () => `launchctl bootout gui/$(id -u)/${LAUNCH_AGENT_LABEL}`;
 const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export function launchAgentPlist({ node, aih }) {
