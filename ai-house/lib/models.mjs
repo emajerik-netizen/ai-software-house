@@ -14,10 +14,11 @@ import { tmpdir, homedir } from 'node:os';
 import path, { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { unsafeEmbeddedChars, comSpec } from './platform.mjs';
+import { t as msg, currentLanguage } from './i18n.mjs'; // `msg` (not `t`): `t` is used for tiers in this file
 
 export const ALIASES = ['haiku', 'sonnet', 'opus', 'fable']; // cheapest -> most expensive
 export const TIERS = ['top', 'senior', 'standard', 'light']; // strongest -> lightest
-export const MODEL_ID_RE = /^[\w.:\/@-]{1,120}$/;
+export const MODEL_ID_RE = /^[A-Za-z0-9][\w.:\/@-]{0,119}$/; // must start alphanumeric: never an option-looking value such as --dangerously-...
 export const isModelId = (v) => typeof v === 'string' && MODEL_ID_RE.test(v);
 export const rank = (m) => ALIASES.indexOf(m);
 
@@ -114,6 +115,7 @@ export function sanitizeBaseUrl(u) {
   x.username = ''; x.password = ''; x.search = ''; x.hash = '';
   return (x.origin + x.pathname).replace(/\/+$/, '');
 }
+export const isPlainHttpRemote = (u) => { try { const x = new URL(u); return x.protocol === 'http:' && !(x.hostname === 'localhost' || x.hostname === '[::1]' || x.hostname === '::1' || /^127\./.test(x.hostname)); } catch { return false; } };
 export const gatewayOrigin = (u) => { try { return new URL(u).origin; } catch { return null; } };
 
 // A gateway is "configured" when ANTHROPIC_BASE_URL (process env first, then `env` in ~/.claude/settings.json) points anywhere but api.anthropic.com.
@@ -121,7 +123,11 @@ export const gatewayOrigin = (u) => { try { return new URL(u).origin; } catch { 
 export function gatewayConfig({ env = process.env, settingsFile = join(homedir(), '.claude', 'settings.json') } = {}) {
   const fromSettings = (readJson(settingsFile) || {}).env;
   const se = fromSettings && typeof fromSettings === 'object' && !Array.isArray(fromSettings) ? fromSettings : {};
-  const pick = (k) => { const v = env[k] ?? se[k]; return typeof v === 'string' && v.trim() ? v.trim() : null; };
+  // URL and credentials come from the SAME source: the process environment when it sets ANTHROPIC_BASE_URL, else settings.json `env`
+  // (a credential for one endpoint is never sent to the URL of another)
+  const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const src = clean(env.ANTHROPIC_BASE_URL) ? env : se;
+  const pick = (k) => clean(src[k]);
   const baseUrl = sanitizeBaseUrl(pick('ANTHROPIC_BASE_URL') || '');
   if (!baseUrl) return null;
   let host = ''; try { host = new URL(baseUrl).hostname; } catch { /* ignore */ }
@@ -144,18 +150,31 @@ export function parseModelList(json) {
   return out;
 }
 
+const MAX_BODY = 2 * 1024 * 1024; // the model list is small; anything above 2 MB is refused
 // -> { ok: true, models: [{id,name?}] } | { ok: false, error: 'timeout' | 'HTTP 401' | 'network error' | 'invalid response' | ... } (the error never contains the URL or a token)
 export async function fetchGatewayModels(gw, { fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
   if (!gw?.baseUrl || typeof fetchImpl !== 'function') return { ok: false, error: 'no gateway' };
   const url = /\/v1$/.test(gw.baseUrl) ? gw.baseUrl + '/models' : gw.baseUrl + '/v1/models';
   const headers = { accept: 'application/json', 'anthropic-version': '2023-06-01' };
-  if (gw.apiKey) { headers['x-api-key'] = gw.apiKey; headers.authorization = 'Bearer ' + gw.apiKey; }
+  // an auth token wins: only `Authorization: Bearer`; an API key alone goes as x-api-key (and Bearer, which OpenAI-style gateways expect)
   if (gw.authToken) headers.authorization = 'Bearer ' + gw.authToken;
+  else if (gw.apiKey) { headers['x-api-key'] = gw.apiKey; headers.authorization = 'Bearer ' + gw.apiKey; }
   const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, { method: 'GET', headers, redirect: 'manual', signal: ac.signal });
     if (res.status >= 300) return { ok: false, error: 'HTTP ' + res.status };
-    let json; try { json = await res.json(); } catch { return { ok: false, error: 'invalid response' }; }
+    const declared = Number(res.headers?.get?.('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_BODY) { try { ac.abort(); } catch { /* ignore */ } return { ok: false, error: 'response too large' }; }
+    let json;
+    try {
+      let text;
+      if (res.body && typeof res.body.getReader === 'function') { // stream with a hard cap, never buffer an unbounded body
+        const reader = res.body.getReader(); const parts = []; let size = 0;
+        for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.byteLength; if (size > MAX_BODY) { try { await reader.cancel(); } catch { /* ignore */ } return { ok: false, error: 'response too large' }; } parts.push(value); }
+        text = Buffer.concat(parts).toString('utf8');
+      } else { text = await res.text(); if (text.length > MAX_BODY) return { ok: false, error: 'response too large' }; }
+      json = JSON.parse(text);
+    } catch { return { ok: false, error: 'invalid response' }; }
     const models = parseModelList(json);
     return models.length ? { ok: true, models } : { ok: false, error: 'no models in the response' };
   } catch (e) {
@@ -224,51 +243,53 @@ export function makeAsk() {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   return { ask: (q) => new Promise((res) => rl.question(q, res)), close: () => rl.close() };
 }
-const yn = async (ask, q, def) => { const a = String(await ask(q + (def ? ' [Y/n] ' : ' [y/N] '))).trim(); return a === '' ? def : /^y/i.test(a); };
+const yn = async (ask, q, def, lang = 'en') => { const sk = lang === 'sk'; const a = String(await ask(q + (sk ? (def ? ' [Á/n] ' : ' [á/N] ') : (def ? ' [Y/n] ' : ' [y/N] ')))).trim(); return a === '' ? def : sk ? /^(a|á|y)/i.test(a) : /^y/i.test(a); };
 
 // Detect models and assign them to roles. Returns null when nothing should change, else
 //   { tierModels, availability, modelSource: 'anthropic'|'gateway', gateway: origin|null, discovered: [ids], blocked: {tier: id} }
 // detect: true (probe without asking) | 'ask' (ask when interactive) | false (never probe)
 // useGateway: true (list the gateway's models; no prompt) | undefined (when a gateway is configured: detect=true uses it, 'ask' asks once)
-export async function chooseModels({ useGateway, choose = false, allowUpgrade = false, detect = 'ask', interactive = false, ask, log = () => {}, env = process.env, settingsFile, advisor = 'opus', probeFn = probeModel, listFn = fetchGatewayModels, probeTimeoutMs = 60000 } = {}) {
+export async function chooseModels({ useGateway, choose = false, allowUpgrade = false, detect = 'ask', interactive = false, ask, log = () => {}, env = process.env, settingsFile, advisor = 'opus', probeFn = probeModel, listFn = fetchGatewayModels, probeTimeoutMs = 60000, lang = currentLanguage() } = {}) {
   const gw = gatewayConfig({ env, settingsFile });
-  if (useGateway && !gw) log('No gateway is configured (ANTHROPIC_BASE_URL) - using the Anthropic models.');
+  const M = (k, v) => msg(k, v, lang);
+  if (useGateway && !gw) log(M('cli.m.nogw'));
   let wantGw = !!(gw && (useGateway === true || detect === true));
   if (gw && !wantGw && detect === 'ask' && interactive && ask) {
-    wantGw = await yn(ask, `A gateway is configured (${gw.origin}). Detect available models and assign them to agent roles automatically? Each check sends one tiny request through your own \`claude\` CLI.`, true);
+    wantGw = await yn(ask, M('cli.m.gwq', { origin: gw.origin }), true, lang);
     if (!wantGw) return null;
     detect = true;
   }
   let source = 'anthropic', list = [];
   if (wantGw) {
-    log(`Listing the models of your gateway (${gw.origin})...`);
+    if (isPlainHttpRemote(gw.baseUrl)) log(M('cli.m.warnhttp', { origin: gw.origin }));
+    log(M('cli.m.listing', { origin: gw.origin }));
     const r = await listFn(gw);
-    if (r.ok) { source = 'gateway'; list = r.models.map((m) => m.id); log(`  ${list.length} models found.`); }
-    else log(`  could not list the gateway models (${r.error}) - using the Anthropic models.`);
+    if (r.ok) { source = 'gateway'; list = r.models.map((m) => m.id); log(M('cli.m.found', { n: list.length })); }
+    else log(M('cli.m.listfail', { err: r.error }));
   }
   let prefs, pool;
   if (source === 'gateway') {
     const ranked = rankTiers(list);
     prefs = Object.fromEntries(TIERS.map((t) => [t, ranked[t].slice(0, 2)]));
     if (choose && interactive && ask) {
-      log('\nSuggested models per role (a SUGGESTION from the model names; Enter accepts, or type another model id):');
+      log(M('cli.m.suggest'));
       for (const t of TIERS) {
         const sug = prefs[t][0] || '';
         for (;;) {
           const a = String(await ask(`  ${t.padEnd(8)} [${sug || 'none'}]: `)).trim();
           if (!a) { prefs[t] = sug ? [sug] : []; break; }
-          if (!isModelId(a)) { log('    not a valid model id'); continue; }
-          if (!list.includes(a)) log('    note: this id is not in the gateway list');
+          if (!isModelId(a)) { log(M('cli.m.badid')); continue; }
+          if (!list.includes(a)) log(M('cli.m.notlisted'));
           prefs[t] = [a]; break;
         }
       }
-    } else if (choose) log('--choose-models needs an interactive terminal - assigning automatically.');
+    } else if (choose) log(M('cli.m.chooseNoTty'));
     // pool: cheapest first (light -> top), deduped; used only for the "stronger model" case
     pool = [...new Set([...TIERS].reverse().flatMap((t) => prefs[t]))];
   } else {
     if (detect === 'ask') {
       if (!interactive || !ask) return null;
-      if (!(await yn(ask, 'Detect which models your plan can use? This sends 4 short requests with your own `claude` CLI; each includes a full system prompt, so it uses a little of your plan.', false))) return null;
+      if (!(await yn(ask, M('cli.m.anthq'), false, lang))) return null;
     } else if (detect !== true) return null;
     prefs = anthropicPrefs(advisor); pool = [...ALIASES];
   }
@@ -276,7 +297,7 @@ export async function chooseModels({ useGateway, choose = false, allowUpgrade = 
   const doProbe = source === 'anthropic' || detect === true;
   if (doProbe) {
     const ids = source === 'anthropic' ? ALIASES : [...new Set(TIERS.flatMap((t) => prefs[t]))];
-    log(`Checking ${ids.length} model${ids.length === 1 ? '' : 's'} with your own \`claude\` CLI (up to ${Math.round(probeTimeoutMs / 1000)} s each)...`);
+    log(M(ids.length === 1 ? 'cli.m.check1' : 'cli.m.checkN', { n: ids.length, s: Math.round(probeTimeoutMs / 1000) }));
     for (const id of ids) { availability[id] = probeFn(id, { timeoutMs: probeTimeoutMs }); log(`  ${id.padEnd(28)} ${availability[id]}`); }
   }
   let r = resolveTiers({ prefs, pool, availability });
@@ -284,9 +305,9 @@ export async function chooseModels({ useGateway, choose = false, allowUpgrade = 
   if (blockedTiers.length) {
     const use = [...new Set(Object.values(r.blocked))].join(', ');
     let yes = allowUpgrade;
-    if (!yes && interactive && ask) yes = await yn(ask, `Only stronger/more expensive models are available (${use}). Use them for lower tiers (${blockedTiers.join(', ')})? This may cost more.`, false);
+    if (!yes && interactive && ask) yes = await yn(ask, M('cli.m.upq', { use, tiers: blockedTiers.join(', ') }), false, lang);
     if (yes) r = resolveTiers({ prefs, pool, availability, upgrade: true });
-    else log(`  Only stronger/more expensive models are available (${use}) for: ${blockedTiers.join(', ')}. Not used without your consent - those agents keep their shipped model. Use --allow-upgrade (or \`aih models set <tier>=<id>\`) to accept a stronger model.`);
+    else log(M('cli.m.upblock', { use, tiers: blockedTiers.join(', ') }));
   }
   // the other usable candidates of each tier's own list (what the CEO may try once after a model_not_found)
   const alternatives = Object.fromEntries(TIERS.map((t) => [t, (prefs[t] || []).filter((id) => id !== r.tierModels[t] && availability[id] !== 'unavailable')]));
@@ -294,8 +315,8 @@ export async function chooseModels({ useGateway, choose = false, allowUpgrade = 
 }
 
 // text table: tier -> model (status) [+ agents]
-export function formatTierTable(tierModels, availability = {}, agentsByTier = {}) {
-  const rows = TIERS.map((t) => { const m = tierModels[t]; return `  ${t.padEnd(9)} ${(m || '(shipped model)').padEnd(30)} ${m ? (availability[m] || 'not checked').padEnd(12) : ''.padEnd(12)} ${(agentsByTier[t] || []).join(', ')}`.trimEnd(); });
+export function formatTierTable(tierModels, availability = {}, agentsByTier = {}, lang = currentLanguage()) {
+  const rows = TIERS.map((t) => { const m = tierModels[t]; return `  ${t.padEnd(9)} ${(m || msg('cli.m.shipped', {}, lang)).padEnd(30)} ${m ? (availability[m] || msg('cli.m.notchecked', {}, lang)).padEnd(12) : ''.padEnd(12)} ${(agentsByTier[t] || []).join(', ')}`.trimEnd(); });
   return rows.join('\n');
 }
 

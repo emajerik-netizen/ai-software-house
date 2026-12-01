@@ -35,3 +35,12 @@ function shot(name, theme, w, h, sub, sel, mode, expert) {
 for (const theme of ['dark', 'light']) for (const [n, sub, sel, mode, expert] of SHOTS) shot(n, theme, 1440, 900, sub, sel, mode, expert);
 shot('09-overview', 'dark', 390, 844, 'prehlad');
 server.kill();
+// one Slovak shot (config.language = sk): a second demo server with AIH_DEMO_LANG=sk
+const skServer = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '--demo', '--port', String(PORT + 1), '--no-open'], { stdio: 'ignore', env: { ...process.env, AIH_DEMO_LANG: 'sk' } });
+await new Promise((r) => setTimeout(r, 2500));
+{
+  const file = join(OUT, '14-overview-sk.png');
+  const r = spawnSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=1440,900', '--virtual-time-budget=9000', `--screenshot=${file}`, `http://127.0.0.1:${PORT + 1}/?sub=prehlad&theme=dark`], { stdio: 'ignore', timeout: 60000 });
+  console.log(r.status === 0 ? 'ok  ' : 'FAIL', file);
+}
+skServer.kill();

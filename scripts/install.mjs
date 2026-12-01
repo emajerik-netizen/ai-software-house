@@ -11,6 +11,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { userInfo } from 'node:os';
 import { TIERS, chooseModels, effectiveTierModels, formatTierTable, makeAsk, renderAgentModel, frontmatterModel } from '../ai-house/lib/models.mjs';
+import { t as msg } from '../ai-house/lib/i18n.mjs';
 import { LAUNCH_AGENT_LABEL, launchAgentPath, launchAgentPlist, bootoutCommand } from './launch-agent.mjs';
 import { startupPath, startupScript, STARTUP_FILE } from './startup-win.mjs';
 import { restoreScriptWin } from './restore-script.mjs';
@@ -70,7 +71,7 @@ if (!DRY && (wantDetect || (interactiveInstall && a['detect-models'] !== 'off'))
   if (!claudeVer) { if (wantDetect) warn('model detection skipped: `claude` was not found on PATH.'); }
   else {
     const rl = interactiveInstall ? makeAsk() : null;
-    try { detected = await chooseModels({ useGateway: fromGateway ? true : undefined, choose: !!a['choose-models'], allowUpgrade: !!a['allow-upgrade'], detect: detectFlag ? true : 'ask', interactive: interactiveInstall, ask: rl?.ask, log: (s) => console.log(s), advisor: advisorModel, settingsFile: SETTINGS }); }
+    try { detected = await chooseModels({ useGateway: fromGateway ? true : undefined, choose: !!a['choose-models'], allowUpgrade: !!a['allow-upgrade'], detect: detectFlag ? true : 'ask', interactive: interactiveInstall, ask: rl?.ask, log: (s) => console.log(s), advisor: advisorModel, settingsFile: SETTINGS, lang: language }); }
     finally { rl?.close(); }
   }
 }
@@ -329,13 +330,13 @@ if (IS_WIN && (backedUp.length || createdFiles.length || createdExternal.length)
 }
 if (detected) {
   const byTier = Object.fromEntries(TIERS.map((t) => [t, Object.keys(agentTiers).filter((n) => agentTiers[n] === t).map((n) => renamed[n] || n)]));
-  log(`\nModel availability on your plan - role -> model (source: ${detected.modelSource}${detected.gateway ? ', gateway ' + detected.gateway : ''}):`);
-  log(formatTierTable(detected.tierModels, detected.availability, byTier));
-  if (detected.modelSource === 'gateway') log('  The assignment is a SUGGESTION from model names and the availability checks - non-Anthropic models may not work well with every Claude Code tool.');
-  log('  This applies to NEW Claude Code sessions (agents already running keep their model).');
-  log('  (unknown = the check failed for another reason; the model is kept. Change it later: aih models set <tier>=<model-id> | aih models detect | aih models reset)');
+  log(msg('cli.i.avail', { source: detected.modelSource, gw: detected.gateway ? ', gateway ' + detected.gateway : '' }, language));
+  log(formatTierTable(detected.tierModels, detected.availability, byTier, language));
+  if (detected.modelSource === 'gateway') log(msg('cli.i.suggestion', {}, language));
+  log(msg('cli.i.newsessions', {}, language));
+  log(msg('cli.i.unknown', {}, language));
 }
-log('\nDone. Open a NEW Claude Code session to activate AI House.');
+log(msg('cli.i.done', {}, language));
 if (IS_WIN) {
   log(`  Control Center:  "${join(AIH, 'bin', 'aih.cmd')}" dashboard      (opens it in your browser; stop: aih dashboard --stop)`);
   log(`  Optional:        add ${join(AIH, 'bin')} to your user PATH (Settings > System > About > Advanced system settings > Environment Variables) to type just: aih dashboard`);

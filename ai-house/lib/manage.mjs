@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync, exi
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
+import { t } from './i18n.mjs';
 import { TIERS, cleanTierModels, effectiveTierModels, isLegacyConfig, isModelId, frontmatterModel } from './models.mjs';
 
 const HOME = homedir();
@@ -29,7 +30,9 @@ const readJson = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')); }
 const writeAtomic = (f, data) => { mkdirSync(join(f, '..'), { recursive: true }); const t = f + '.' + process.pid + '.tmp'; writeFileSync(t, typeof data === 'string' ? data : JSON.stringify(data, null, 2) + '\n'); renameSync(t, f); };
 const id = (p) => p + '-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + randomBytes(3).toString('hex');
 const str = (v, max = 200) => { if (v == null) return undefined; const s = String(v).replace(/[\u0000-\u001f]/g, ' ').trim(); if (!s) return undefined; return s.slice(0, max); };
-const fail = (m) => { const e = new Error(m); e.code = 'INVALID'; throw e; };
+// validation messages are shown to the owner (GUI toasts, CLI): translated through messages/sk.json ("fail:<English text>") when language = sk
+const tr = (m) => { const k = 'fail:' + m; const s = t(k); return s === k ? m : s; };
+const fail = (m) => { const e = new Error(tr(m)); e.code = 'INVALID'; throw e; };
 
 // Audit is mandatory: it is called before the change is written; if it cannot be written, the change is not made.
 export function audit(action, detail, by = 'owner') {
@@ -86,7 +89,9 @@ export function setRating(agentRunId, score, note, by = 'owner') {
 
 // ---- Acknowledge failed tasks ("Waiting for you" no longer lists them) ----
 export function ackTasks(ids, by = 'owner') {
-  const list = (Array.isArray(ids) ? ids : [ids]).map((x) => str(x, 120)).filter(Boolean).slice(0, 50);
+  const raw = (Array.isArray(ids) ? ids : [ids]).slice(0, 50); // limit first, then validate
+  if (raw.some((x) => typeof x !== 'string' || !/^[\w:-]{1,120}$/.test(x) || x === '__proto__')) fail('invalid task id');
+  const list = [...new Set(raw)];
   if (!list.length) fail('no task selected');
   const m = manual(); m.acks = m.acks && typeof m.acks === 'object' && !Array.isArray(m.acks) ? m.acks : {};
   const at = new Date().toISOString();
@@ -234,7 +239,9 @@ export function restoreBackup(backupId, by = 'owner') {
   return { restored: basename(target), restartNeeded: target === CONFIG ? 'a new session (mode)' : 'a new Claude Code session' };
 }
 export function auditLog(limit = 200) {
-  try { return readFileSync(AUDIT, 'utf8').trim().split('\n').slice(-limit).reverse().map((l) => JSON.parse(l)); } catch { return []; }
+  // `label` = readable action name in the current language; `action` stays the machine code
+  const label = (a) => { const k = 'audit.' + a; const s = t(k); return s === k ? a : s; };
+  try { return readFileSync(AUDIT, 'utf8').trim().split('\n').slice(-limit).reverse().map((l) => { const e = JSON.parse(l); return { ...e, label: label(e.action) }; }); } catch { return []; }
 }
 export function exportConfig() {
   const agents = {}; let files = []; try { files = readdirSync(AGENTS_DIR).filter((x) => x.endsWith('.md')); } catch { /* no agents folder */ } for (const f of files) agents[f] = readFileSync(join(AGENTS_DIR, f), 'utf8');

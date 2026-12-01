@@ -13,6 +13,11 @@ const server = http.createServer((req, res) => {
   if (logFile) appendFileSync(logFile, JSON.stringify({ method: req.method, url: req.url.split('?')[0], auth, viaKey: !!key, viaBearer: !!req.headers.authorization }) + '\n');
   if (req.url.split('?')[0] !== '/v1/models') { res.writeHead(404); res.end('{}'); return; }
   if (auth !== 'ok') { res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'unauthorized' } })); return; }
+  if (process.env.FAKE_BIG) { // > 2 MB: with a content-length header, or chunked without one
+    const pad = JSON.stringify({ data: Array.from({ length: 70000 }, (_, i) => ({ id: 'model-' + i + '-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' })) });
+    if (process.env.FAKE_BIG === 'chunked') { res.writeHead(200, { 'content-type': 'application/json' }); for (let i = 0; i < pad.length; i += 65536) res.write(pad.slice(i, i + 65536)); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(pad) }); res.end(pad); return;
+  }
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(format === 'openai' ? { object: 'list', data: models.map((id) => ({ id, object: 'model' })) } : { data: models.map((id) => ({ type: 'model', id, display_name: id.toUpperCase() })), has_more: false }));
 });
