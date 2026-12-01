@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-12-01 (Windows support, beta)
+- Native Windows 10/11 (beta): `node scripts\install.mjs` / `uninstall.mjs` run directly; `install.cmd`, `install.ps1`, `uninstall.cmd`, `uninstall.ps1` are thin wrappers that check Node >= 18. The "Windows is not supported" refusal is replaced by a beta notice. WSL2 is supported through the Linux installer.
+- Hook commands use `"<node>" "<script>"` with forward slashes on Windows (documented in docs/INSTALL.md, marked ASSUMPTION where unverified); profile / Node paths with `" ' ` $ % !` or line breaks are refused. Manifest paths always use `/`; containment checks are case-insensitive on Windows.
+- `aih.cmd` and `aih.ps1` launchers (installed on Windows) around `aih.mjs`; dashboard runs as a hidden detached process, `--stop` uses `process.kill` with a `taskkill` fallback and the existing X-AIH-Pid verification, the browser opens via `start`.
+- Guard: PowerShell / cmd / Git Bash shapes - recursive deletes of drive roots, user profiles and system folders (deny; outside the project ask), `iwr | iex` / `iex (irm ...)` / `-EncodedCommand` (deny), machine-wide `Set-ExecutionPolicy Unrestricted|Bypass`, `reg delete HKLM\SOFTWARE`, `format X:`, `Format-Volume`, `vssadmin delete shadows` (deny), `diskpart`, other `reg delete`, Defender changes, `az` / `func azure functionapp publish` / `dotnet publish -p:PublishProfile` / `msdeploy` / `Publish-AzWebApp` (ask). Case-insensitive, both slashes; Edit/Write rules now compare Windows paths case-insensitively.
+- Node status line `statusline/aih-statusline.mjs` (default on Windows, `--statusline-node` elsewhere); chaining kept.
+- Optional Windows autostart: `--dashboard-autostart` writes a per-user Startup-folder `.cmd` (default off, removed by uninstall); `restore.ps1` replaces `restore.sh` on Windows.
+- Project detection (`projectOf`) understands drive letters, both slash kinds and case-insensitive roots; graphify commands with `.exe`/`.cmd` are recognized.
+- CI: `windows-latest` (Node 18 + 22) in the test matrix plus an install -> dashboard -> uninstall smoke job; tests are OS-aware (POSIX-only tests are skipped on Windows). `.gitattributes` keeps LF for sources and CRLF for `.cmd` / `.ps1`.
+
 ## 0.2.0 - 2026-12-01
 - New agent `git-manager` (Operations): focused commits, branches, PRs, secret check before commit, no push without approval. 15 agents in total.
 - Live progress: `house.mjs progress --agent <name> <done>/<total> "<step>"` and `house.mjs agents`; every shipped agent's protocol block (v2) tells it to report; CEO brief template and CLAUDE.md block mention it.

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, copyFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO, tempHome, run, readEvents } from './helpers.mjs';
+import { toFwd } from '../ai-house/lib/platform.mjs';
+const F = (p) => (process.platform === 'win32' ? toFwd(p) : p); // embedded commands use forward slashes on Windows
 
 const HOUSE = join(REPO, 'ai-house', 'bin', 'house.mjs');
 const INSTALL = join(REPO, 'scripts', 'install.mjs');
@@ -81,7 +83,7 @@ test('every shipped agent carries the progress line with templated, portable pat
   for (const f of files) {
     const t = readFileSync(join(dir, f), 'utf8');
     assert.ok(t.includes('<!-- ai-house:protocol v2 -->'), f);
-    assert.ok(t.includes(`"${process.execPath}" "${aih}/bin/house.mjs" progress --agent <your-name>`), f + ': rendered progress command');
+    assert.ok(t.includes(`"${F(process.execPath)}" "${F(aih)}/bin/house.mjs" progress --agent <your-name>`), f + ': rendered progress command');
     assert.ok(!t.includes('{{'), f + ': no placeholders left');
   }
   const gm = readFileSync(join(dir, 'git-manager.md'), 'utf8');

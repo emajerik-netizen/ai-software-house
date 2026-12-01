@@ -8,8 +8,10 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { readStdin, emit, sanitize, projectOf, loadConfig } from './lib.mjs';
 import { t } from '../lib/i18n.mjs';
+import { winVerdict, fileVerdict } from './guard-win.mjs';
 
 const HOME = homedir();
+const IS_WIN = process.platform === 'win32';
 const p = await readStdin();
 const mode = process.argv[2] || 'default';
 const ti = p.tool_input || {};
@@ -92,25 +94,26 @@ try {
   if (p.tool_name === 'Bash') {
     const cmd = String(ti.command || '');
     for (const [re, why] of DENY) if (re.test(cmd)) decide('deny', why);
-    const rmv = rmVerdict(cmd);
+    // Windows shapes (PowerShell / cmd.exe / Git Bash drive paths, remote exec, registry, disks, deploys); on Windows hosts these also replace the POSIX rm rules
+    const win = winVerdict(cmd, { cwd: p.cwd, home: process.env.USERPROFILE || HOME, isWinHost: IS_WIN });
+    if (win.verdict === 'deny') decide('deny', win.why);
+    const rmv = IS_WIN ? null : rmVerdict(cmd);
     if (rmv === 'deny') decide('deny', 'guard.deny.rm_home');
     // a subagent must not control agents through the local dashboard API or rewrite their configuration through the shell
     if (p.agent_id && new RegExp(`(127\\.0\\.0\\.1|localhost):${port}/api/agents`).test(cmd)) decide('deny', 'guard.deny.dashboard_api');
-    if (p.agent_id && /(\.claude\/agents|\.claude\/ai-house\/(config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
+    if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
     // a subagent must not change the model map, the mode or stop the Control Center through the CLI (reading / progress / items stay allowed)
     // also catches wrapper / quoted forms: bash -c 'aih models reset', aih 'models' set …, "aih" "mode" MAX
-    if (p.agent_id && /(house\.mjs|(^|[\s\/;&|(`'"])aih)["']?\s+["']?(models["']?\s+["']?(set|reset|detect)\b|mode\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
-    if (rmv === 'ask') decide('ask', 'guard.ask.rm_outside');
+    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|reset|detect)\b|mode\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
+    if (rmv === 'ask' || win.verdict === 'ask' && win.why === 'guard.ask.rm_outside') decide('ask', 'guard.ask.rm_outside');
     for (const [re, why] of ASK) {
       if (!re.test(cmd)) continue;
       decide('ask', why);
     }
+    if (win.verdict === 'ask') decide('ask', win.why);
   } else if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(p.tool_name)) {
-    const fp = resolve(String(ti.file_path || ti.notebook_path || '').replace(/^~/, HOME));
-    if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) decide('deny', 'guard.deny.docs_only');
-    if (p.agent_id && (fp === resolve(HOME, '.claude/settings.json') || fp.startsWith(resolve(HOME, '.claude/ai-house/hooks')))) decide('deny', 'guard.deny.settings');
-    if (p.agent_id && (fp.startsWith(resolve(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === resolve(HOME, '.claude/ai-house', f)) || fp.startsWith(resolve(HOME, '.claude/ai-house/backups')))) decide('deny', 'guard.deny.agent_files');
-    if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) decide('ask', 'guard.ask.env_write');
+    const fv = fileVerdict({ filePath: String(ti.file_path || ti.notebook_path || ''), home: HOME, mode, isAgent: !!p.agent_id, platform: process.platform });
+    if (fv.verdict) decide(fv.verdict, fv.why);
   }
 } catch { /* on a guard error the normal permissions apply */ }
 process.exit(0);

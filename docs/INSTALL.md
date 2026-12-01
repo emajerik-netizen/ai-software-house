@@ -9,7 +9,7 @@ Requires Claude Code (CLI, VS Code extension, or the Code tab of Claude Desktop)
 node -v          # must be v18 or newer, and `node` must be on the PATH of the shell running install.sh
 claude --version # Claude Code 2.1.333 or newer (the tested version)
 ```
-macOS or Linux only (Windows: planned for v0.3).
+macOS, Linux and Windows 10/11 (beta). Windows users: see [Windows 10 / 11 (beta)](#windows-10--11-beta) below; WSL2 users follow this guide inside WSL (Linux installer).
 
 ## 2. Get the code
 ```bash
@@ -70,6 +70,35 @@ No browser auto-open: `--no-open`, or `"dashboard": { "openBrowser": false }` in
 
 Progress (agent self-report, unauthenticated - treat as untrusted data; a report is attached only to a running agent of the same session): agents report with `house.mjs progress --agent <name> <done>/<total> "<step>"`; `aih agents` lists the running agents with their last report.
 
+## Windows 10 / 11 (beta)
+Native Windows support is **beta**: it is tested in CI on `windows-latest` (Node 18 and 22, plus an install / dashboard / uninstall smoke test), but it has had little real-world use. Please report problems as GitHub issues. WSL2 is not "beta": inside WSL2 use `./install.sh` (Linux).
+
+**Prerequisites:** Node.js 18+ (`node -v` in the same terminal), Claude Code 2.1.333+. ASSUMPTION (not verified here): Claude Code on native Windows runs hook and status line commands through a POSIX shell (Git for Windows / bash); the commands below are written to work in bash and in `cmd.exe`.
+
+**Install (PowerShell or cmd, from the repository folder):**
+```powershell
+.\install.cmd --dry-run          # plan only
+.\install.cmd                    # install into %USERPROFILE%\.claude
+.\install.cmd --statusline       # optional, as on macOS/Linux (the Node status line is used on Windows)
+node scripts\install.mjs --yes   # the same thing without the wrapper
+```
+`install.cmd` / `install.ps1` only check that Node is 18+ and call `scripts\install.mjs` (same flags as on macOS/Linux). `uninstall.cmd` / `uninstall.ps1` do the same for the uninstaller.
+
+**Execution policy.** `install.cmd` is a batch file and is not affected by PowerShell's execution policy - prefer it. If you want the `.ps1` wrappers and scripts are blocked, run that one script with `powershell -ExecutionPolicy Bypass -File .\install.ps1` (applies to this single run only). Do not change the policy for the machine or user just for this tool. The installer itself never changes the policy.
+
+**Start the Control Center:** `"%USERPROFILE%\.claude\ai-house\bin\aih.cmd" dashboard` (cmd) or `& "$env:USERPROFILE\.claude\ai-house\bin\aih.cmd" dashboard` (PowerShell); `--stop`, `--status`, `--foreground`, `--no-open`, `--port N` work as on macOS. `aih.ps1` does the same for PowerShell. To type just `aih`, add `%USERPROFILE%\.claude\ai-house\bin` to your **user** PATH (System Properties, Environment Variables). The server runs as a hidden background process; `--stop` ends it (falls back to `taskkill`), and the browser is opened with `start`.
+
+**Autostart (optional, default off):** `.\install.cmd --dashboard-autostart` puts `ai-house-dashboard.cmd` into your per-user Startup folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`). It runs `house.mjs dashboard --background --no-open` at login (a console window may flash for a moment). Chosen over a Scheduled Task because it needs no registry or scheduler write, no elevation, and is visible and removable in Explorer; ASSUMPTION: `schtasks /Create /SC ONLOGON` may need an elevated prompt on some systems (not verified). `--dashboard-autostart=off` or uninstall removes it (only if you did not modify the file).
+
+**What is different from macOS/Linux:**
+- Hook commands in `settings.json` look like `"C:/Program Files/nodejs/node.exe" "C:/<your profile folder>/.claude/ai-house/hooks/guard.mjs"`: both paths double-quoted, **forward slashes**. Why: a forward-slash path works in bash and `cmd.exe` without escaping, needs no JSON backslash doubling, and keeps the `/ai-house/hooks/` marker the merge and uninstall logic uses identical on every OS. ASSUMPTION: Claude Code accepts this form on Windows (a bare quoted-executable command is not valid in PowerShell without `&`; if your Claude Code runs hooks through PowerShell, please open an issue).
+- Paths with spaces and diacritics work (they are quoted). The installer **refuses** a profile or Node path containing `"`, `'`, `` ` ``, `$`, `%`, `!` or a line break, because those cannot be embedded safely in a command.
+- The status line is the Node script `~/.claude/ai-house/statusline.mjs` (no bash needed); a status line you already had is chained via bash if Git Bash is on PATH, otherwise via `cmd.exe`.
+- `restore.ps1` (not `restore.sh`) is written into `%USERPROFILE%\.claude\backups\ai-house-<timestamp>\`; run it with `powershell -ExecutionPolicy Bypass -File restore.ps1`.
+- The guard also understands PowerShell / cmd shapes: recursive deletes of a drive root, user profile or system folder are denied (`Remove-Item -Recurse -Force`, `rd /s /q`, `del /s`, also via `powershell -Command` / `cmd /c`), outside the project they ask; `iwr | iex`, `iex (irm ...)`, `-EncodedCommand`, machine-wide `Set-ExecutionPolicy Unrestricted/Bypass`, `reg delete HKLM\SOFTWARE`, `format X:` are denied; `diskpart`, `reg delete`, Defender changes, `az` / `func azure functionapp publish` / `dotnet publish -p:PublishProfile` / `msdeploy` / `Publish-AzWebApp` ask. A safety net, not a sandbox.
+
+**Uninstall:** `.\uninstall.cmd` (`--dry-run`, `--keep-data`, `--purge-data` as elsewhere). It stops a running dashboard first and restores `settings.json` / `CLAUDE.md` byte-for-byte when unchanged.
+
 ## Plans & model availability
 Fable is optional; agents default to `opus` / `sonnet` / `haiku`. Without access to a model Claude Code fails the agent with `model_not_found` / `unrecognized_model` and does not fall back by itself.
 `./install.sh --detect-models` probes your plan (4 short `claude -p` requests, each includes a full system prompt so it uses some of your plan; run in an empty temp folder with the activity log off; never done by `--yes` alone) and remaps unavailable models to the next cheaper one (fable -> opus -> sonnet -> haiku, never upwards). Later: `aih models`, `aih models set opus=sonnet`, `aih models reset`, `aih models detect` (applies to new sessions). Details: README, "Plans & model availability".
@@ -86,7 +115,7 @@ Fable is optional; agents default to `opus` / `sonnet` / `haiku`. Without access
 ```
 `settings.json` and `CLAUDE.md` are restored byte-for-byte from the install backup if you did not change them since; otherwise only the AI House entries are removed.
 `config.json`: removed with the other files unless you edited it; keys the tool wrote itself (`availableModels`, `modelMap`) are not counted as your edit. A `config.json` that existed before the install is never removed (it is only backed up before `--detect-models` patches it). A loaded macOS LaunchAgent is unloaded (real home only; otherwise the command is printed).
-If something looks wrong, run `bash ~/.claude/backups/ai-house-<timestamp>/restore.sh`.
+If something looks wrong, run `bash ~/.claude/backups/ai-house-<timestamp>/restore.sh` (Windows: `powershell -ExecutionPolicy Bypass -File restore.ps1` in that folder).
 
 ## Troubleshooting
 | Problem | Cause / fix |
@@ -97,6 +126,12 @@ If something looks wrong, run `bash ~/.claude/backups/ai-house-<timestamp>/resto
 | Nothing happens in a session | Open a **new** session. Plain Chat in Claude Desktop and claude.ai do not load `~/.claude`. |
 | Hooks fail after a Node upgrade/removal | The absolute Node path is baked in at install time: re-run `./install.sh` (Node must be on PATH of that shell). |
 | `ERROR: Your HOME / Node path contains a quote, $, backtick or backslash` | Such paths cannot be embedded safely in hook commands; use a path without them. |
+| Windows: `running scripts is disabled on this system` | Use `install.cmd` (not affected), or run the one script with `powershell -ExecutionPolicy Bypass -File .\install.ps1`. Do not weaken the policy globally. |
+| Windows: `'node' is not recognized` | Install Node.js 18+ from nodejs.org, open a **new** terminal, check `node -v`, run the installer again. |
+| Windows: hooks do not fire / errors about the hook command | Check `~/.claude/settings.json`: the command must be `"C:/.../node.exe" "C:/.../hooks/<name>.mjs"`. If you use a Node version manager (nvm-windows, fnm) the absolute path changes with the version: re-run `install.cmd` after switching. If your Claude Code runs hooks via PowerShell, please open an issue (the format is an ASSUMPTION, see above). |
+| Windows: `ERROR: Your HOME ... contains the character` | Your profile or Node path has a `"`, `'`, `` ` ``, `$`, `%` or `!`. Use another Node location or run from a profile without those characters. |
+| Windows: the browser does not open | Open the URL printed by `aih dashboard` yourself (it is always `http://127.0.0.1:<port>/`); `aih dashboard --status` shows it. |
+| Windows: Defender / SmartScreen warns about a script | Nothing here is signed. Read the script, run it only from a clone you trust; never disable Defender for this tool. |
 | A command with download-and-run text is blocked in a session | The guard matches the text even in test fixtures; write such files with the editor, not a shell heredoc. |
 | No `[AI House]` line | Check `settings.json` contains hooks with `/ai-house/hooks/`; check Node still exists at the path in `config.json` (`nodePath`); re-run `./install.sh`. |
 | Project shows as `other/<name>` | Add your code folders to `projectRoots` in `config.json`. |

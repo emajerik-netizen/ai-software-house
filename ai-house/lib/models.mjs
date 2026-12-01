@@ -23,7 +23,7 @@ export function probeModel(alias, { bin = 'claude', timeoutMs = 60000 } = {}) {
   // run in a fresh EMPTY directory (no project CLAUDE.md / settings / hooks are picked up) and with the activity log off for this call
   const dir = mkdtempSync(join(tmpdir(), 'aih-probe-'));
   try {
-    const r = spawnSync(bin, ['-p', 'Reply OK', '--model', alias], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], cwd: dir, env: { ...process.env, AI_HOUSE_TELEMETRY: '0' } });
+    const r = spawnSync(bin, ['-p', 'Reply OK', '--model', alias], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], cwd: dir, env: { ...process.env, AI_HOUSE_TELEMETRY: '0' }, windowsHide: true, shell: process.platform === 'win32' && /^[\w.-]+$/.test(bin) && /^[\w.-]+$/.test(alias) }); // Windows: claude is often a .cmd shim, which needs a shell (both values are validated)
     return classifyProbe({ status: r.status, stdout: r.stdout, stderr: r.stderr, error: r.error });
   } finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } }
 }

@@ -5,29 +5,14 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, readFileSync, chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { REPO, tempHome, run, seedClaude, snapshot } from './helpers.mjs';
+import { REPO, tempHome, run, seedClaude, snapshot, IS_WIN, withFakeClaude, aihRunIn } from './helpers.mjs';
 import { classifyProbe, buildMap, cleanMap, applyMap, renderAgentModel, frontmatterModel } from '../ai-house/lib/models.mjs';
 
 const INSTALL = join(REPO, 'scripts', 'install.mjs'); const UNINSTALL = join(REPO, 'scripts', 'uninstall.mjs');
 const J = (f) => JSON.parse(readFileSync(f, 'utf8'));
 const model = (c, name) => frontmatterModel(readFileSync(join(c, 'agents', name + '.md'), 'utf8'));
 
-// fake `claude`: --version works; --model <alias> fails with model_not_found for the aliases listed in FAKE_MISSING
-function fakeClaude(dir, missing, extra = '') {
-  mkdirSync(dir, { recursive: true });
-  const f = join(dir, 'claude');
-  writeFileSync(f, `#!/bin/sh
-case "$1" in --version) echo "2.1.400 (Claude Code)"; exit 0 ;; esac
-model=""; while [ $# -gt 0 ]; do [ "$1" = "--model" ] && model="$2"; shift; done
-${extra}
-for m in ${missing.join(' ')}; do
-  if [ "$m" = "$model" ]; then echo "API Error: 404 model_not_found: There's an issue with the selected model ($model)" >&2; exit 1; fi
-done
-echo OK
-`);
-  chmodSync(f, 0o755); return dir;
-}
-const withFake = (home, missing, extra) => ({ PATH: fakeClaude(join(home, 'fakebin'), missing, extra) + ':' + process.env.PATH, AIH_SKIP_LAUNCHCTL: '1' });
+const withFake = withFakeClaude;
 
 test('classifyProbe: model_not_found / unrecognized_model / no access = unavailable; other failures = unknown (kept); success = available', () => {
   assert.equal(classifyProbe({ status: 0, stdout: 'OK' }), 'available');
@@ -72,14 +57,14 @@ test('install --detect-models with a fake claude (opus missing): agents are rend
   assert.deepEqual(strip(snapshot(c)), original, 'uninstall is byte-exact (config patch and agents were tracked)');
 });
 
-test('install without --detect-models (non-interactive) never calls claude for models and keeps the shipped models', () => {
+test('install without --detect-models (non-interactive) never calls claude for models and keeps the shipped models', { skip: IS_WIN && 'fake claude uses a POSIX shell snippet' }, () => {
   const home = tempHome(); const c = seedClaude(home); const marker = join(home, 'called');
   const r = run(INSTALL, ['--yes'], { home, env: withFake(home, ['opus'], `touch "${marker}"`) }); assert.equal(r.code, 0, r.err);
   assert.ok(!existsSync(marker), 'no probe request'); assert.equal(model(c, 'security-reviewer'), 'opus');
   assert.equal(J(join(c, 'ai-house', 'config.json')).modelMap, undefined);
 });
 
-test('probe failures other than model_not_found are "unknown" and keep the model', () => {
+test('probe failures other than model_not_found are "unknown" and keep the model', { skip: IS_WIN && 'fake claude uses a POSIX shell snippet' }, () => {
   const home = tempHome(); const c = seedClaude(home);
   const env = withFake(home, [], 'if [ "$model" = "opus" ]; then echo "network error" >&2; exit 1; fi');
   const r = run(INSTALL, ['--yes', '--detect-models'], { home, env }); assert.equal(r.code, 0, r.err + r.out);
@@ -91,7 +76,7 @@ test('aih models: show, set (cheaper only), reset, detect; hand-edited agents ar
   const env = { ...withFake(home, []) };
   assert.equal(run(INSTALL, ['--yes'], { home, env }).code, 0);
   const aih = join(c, 'ai-house', 'bin', 'aih');
-  const A = (args, e = env) => { const r = spawnSync(aih, args, { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, ...e } }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+  const A = (args, e = env) => aihRunIn(home, args, e);
   assert.match(A(['models']).out, /not detected yet/);
   const bad = A(['models', 'set', 'sonnet=opus']); assert.notEqual(bad.code, 0); assert.match(bad.err, /cheaper/);
   // hand edit one agent, then set

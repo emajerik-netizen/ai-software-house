@@ -8,6 +8,9 @@ export const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const MARK_BEGIN = '<!-- ai-house:begin v1 -->';
 export const MARK_END = '<!-- ai-house:end -->';
 export const HOOK_MARKER = '/ai-house/hooks/';
+// status line commands installed by us (bash wrapper on macOS/Linux, Node script on Windows or with --statusline-node)
+export const STATUSLINE_RE = /\/ai-house\/statusline\.(sh|mjs)/;
+export { isInside, toFwd, unsafeEmbeddedChars } from '../ai-house/lib/platform.mjs';
 
 export const sha = (data) => createHash('sha256').update(data).digest('hex');
 export const readText = (f) => { try { return readFileSync(f, 'utf8'); } catch { return null; } };

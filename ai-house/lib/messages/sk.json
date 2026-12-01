@@ -15,5 +15,14 @@
   "guard.deny.docs_only": "Tento agent smie zapisovať len dokumentáciu (.md alebo docs/). Implementáciu odovzdaj vývojárovi.",
   "guard.deny.settings": "Subagent nesmie meniť konfiguráciu Claude Code ani bezpečnostné hooky.",
   "guard.deny.agent_files": "Subagent nesmie meniť agentov, režim, schválenia ani audit.",
-  "guard.ask.env_write": "Zápis do .env súboru (tajomstvá) – vyžaduje schválenie."
+  "guard.ask.env_write": "Zápis do .env súboru (tajomstvá) – vyžaduje schválenie.",
+  "guard.deny.encoded_command": "PowerShell -EncodedCommand skrýva, čo sa spúšťa, a je zakázaný.",
+  "guard.deny.exec_policy": "Oslabenie politiky vykonávania PowerShellu pre celý počítač je zakázané.",
+  "guard.deny.disk_ops": "Formátovanie alebo mazanie diskov / tieňových kópií je zakázané.",
+  "guard.deny.reg_delete": "Mazanie kľúčov registra pod HKLM alebo koreňa hive je zakázané.",
+  "guard.ask.reg_delete": "Mazanie kľúčov registra - vyžaduje schválenie.",
+  "guard.ask.exec_policy": "Zmena politiky vykonávania PowerShellu - vyžaduje schválenie.",
+  "guard.ask.diskpart": "diskpart mení disky a oddiely - vyžaduje schválenie.",
+  "guard.ask.defender": "Zmena ochrany Windows Defender - vyžaduje schválenie.",
+  "guard.ask.cloud_delete": "Mazanie cloudových zdrojov - vyžaduje schválenie."
 }

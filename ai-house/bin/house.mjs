@@ -17,7 +17,8 @@
 import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync, statSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { openerFor, taskkillArgs } from '../lib/platform.mjs';
 import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
 import { TIERS, probeModel, buildMap, cleanMap } from '../lib/models.mjs';
@@ -55,12 +56,17 @@ if (cmd === 'dashboard') {
   const probe = async (url, pid) => { try { if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return false; const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && r.headers.get('x-aih-pid') === String(pid) && (await r.text()).includes('aih-token'); } catch { return false; } };
   const running = async () => { const j = readPid(); if (j && Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url, j.pid)) return j; if (j) { try { rmSync(pidFile, { force: true }); } catch { /* ignore */ } } return null; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const openUrl = (url) => { if (has('no-open') || config().dashboard?.openBrowser === false) return; try { spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* ignore */ } };
+  const openUrl = (url) => { if (has('no-open') || config().dashboard?.openBrowser === false) return; try { const o = openerFor(process.platform, url); spawn(o.cmd, o.args, { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: o.windowsVerbatimArguments }).on('error', () => {}).unref(); } catch { /* ignore */ } };
   if (has('stop')) {
     const j = readPid();
     if (!j) { console.log('Control Center is not running (no pid file).'); process.exit(0); }
     if (Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url, j.pid)) {
-      try { process.kill(j.pid, 'SIGTERM'); } catch (e) { console.error('Could not stop the server: ' + (e.code || e.message)); process.exit(1); }
+      // Windows: process.kill ends the process hard (no SIGTERM handler runs; the pid file is removed below). If it is refused, taskkill is the fallback.
+      try { process.kill(j.pid, 'SIGTERM'); } catch (e) {
+        let ok = false;
+        if (process.platform === 'win32') { const r = spawnSync('taskkill', taskkillArgs(j.pid), { stdio: 'ignore', windowsHide: true, timeout: 10000 }); ok = r.status === 0; }
+        if (!ok) { console.error('Could not stop the server: ' + (e.code || e.message)); process.exit(1); }
+      }
       for (let i = 0; i < 40 && alive(j.pid); i++) await sleep(100);
       try { rmSync(pidFile, { force: true }); } catch { /* ignore */ }
       console.log(alive(j.pid) ? 'Sent SIGTERM, the server is still shutting down.' : 'Control Center stopped.'); process.exit(0);
@@ -76,7 +82,7 @@ if (cmd === 'dashboard') {
     const logFile = join(ROOT, 'state', 'dashboard.log');
     try { if (statSync(logFile).size > 1024 * 1024) renameSync(logFile, logFile + '.1'); } catch { /* no log yet */ } // simple rotation at ~1 MB, one old file
     const fd = openSync(logFile, 'a', 0o600); try { chmodSync(logFile, 0o600); } catch { /* ignore */ }
-    const child = spawn(process.execPath, [...pass, '--pid-file', pidFile, '--no-open'], { detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, AI_HOUSE_ROOT: ROOT } });
+    const child = spawn(process.execPath, [...pass, '--pid-file', pidFile, '--no-open'], { detached: true, windowsHide: true, stdio: ['ignore', fd, fd], env: { ...process.env, AI_HOUSE_ROOT: ROOT } });
     let exited = null; child.on('exit', (c) => { exited = c ?? 1; });
     let info = null;
     for (let i = 0; i < 80 && !info && exited === null; i++) { await sleep(100); const j = readPid(); if (j && j.pid === child.pid) info = j; }

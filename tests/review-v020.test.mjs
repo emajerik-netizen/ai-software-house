@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, readFileSync, chmodSync, existsSync, statSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { REPO, tempHome, run, seedClaude, snapshot, readEvents } from './helpers.mjs';
+import { REPO, tempHome, run, seedClaude, snapshot, readEvents, IS_WIN, withFakeClaude, fakeClaude, aihRunIn } from './helpers.mjs';
 import { probeModel } from '../ai-house/lib/models.mjs';
 
 const INSTALL = join(REPO, 'scripts', 'install.mjs'); const UNINSTALL = join(REPO, 'scripts', 'uninstall.mjs');
@@ -14,21 +14,8 @@ const J = (f) => JSON.parse(readFileSync(f, 'utf8'));
 const USER_AGENT = '---\nname: code-reviewer\ndescription: mine\nmodel: opus\n---\nMy own reviewer.\n';
 const stripBackups = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('backups/')));
 
-function fakeClaude(dir, missing, extra = '') {
-  mkdirSync(dir, { recursive: true }); const f = join(dir, 'claude');
-  writeFileSync(f, `#!/bin/sh
-case "$1" in --version) echo "2.1.400 (Claude Code)"; exit 0 ;; esac
-model=""; while [ $# -gt 0 ]; do [ "$1" = "--model" ] && model="$2"; shift; done
-${extra}
-for m in ${missing.join(' ')}; do
-  if [ "$m" = "$model" ]; then echo "API Error: 404 model_not_found" >&2; exit 1; fi
-done
-echo OK
-`);
-  chmodSync(f, 0o755); return dir;
-}
-const envFor = (home, missing = [], extra = '') => ({ PATH: fakeClaude(join(home, 'fakebin'), missing, extra) + ':' + process.env.PATH, AIH_SKIP_LAUNCHCTL: '1' });
-const aihOf = (home, args, env) => { const r = spawnSync(join(home, '.claude', 'ai-house', 'bin', 'aih'), args, { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, ...env } }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+const envFor = withFakeClaude;
+const aihOf = (home, args, env) => aihRunIn(home, args, env);
 
 // ---- 1. model map only touches files that are ours ----
 test('models set/reset: a user agent with the same name is never changed (prefixed install remaps only aih-<id>)', () => {
@@ -66,7 +53,7 @@ test('guard: a subagent cannot run house.mjs / aih models set|reset|detect, mode
 });
 
 // ---- 3. probe isolation ----
-test('probe: runs `claude -p` in an empty temp dir with AI_HOUSE_TELEMETRY=0', () => {
+test('probe: runs `claude -p` in an empty temp dir with AI_HOUSE_TELEMETRY=0', { skip: IS_WIN && 'fake claude uses a POSIX shell snippet' }, () => {
   const home = tempHome(); const out = join(home, 'probe.txt');
   const dir = fakeClaude(join(home, 'fb'), [], `{ pwd; echo "T=$AI_HOUSE_TELEMETRY"; ls -A | wc -l; } > "${out}"`);
   assert.equal(probeModel('opus', { bin: join(dir, 'claude'), timeoutMs: 10000 }), 'available');
@@ -165,6 +152,7 @@ test('background dashboard: log file is private (0600) and rotated above ~1 MB',
   const log = join(state, 'dashboard.log'); writeFileSync(log, 'x'.repeat(1100 * 1024), { mode: 0o644 });
   try {
     const s = aihOf(home, ['dashboard', '--port', '0', '--no-open'], env); assert.equal(s.code, 0, s.err + s.out);
-    assert.ok(existsSync(log + '.1'), 'rotated'); assert.equal(statSync(log).mode & 0o777, 0o600); assert.ok(statSync(log).size < 1024 * 1024);
+    assert.ok(existsSync(log + '.1'), 'rotated'); if (!IS_WIN) assert.equal(statSync(log).mode & 0o777, 0o600); // POSIX file modes do not exist on Windows
+    assert.ok(statSync(log).size < 1024 * 1024);
   } finally { aihOf(home, ['dashboard', '--stop'], env); }
 });

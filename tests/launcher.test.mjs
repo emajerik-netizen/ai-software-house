@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { REPO, tempHome, run, seedClaude, snapshot } from './helpers.mjs';
+import { REPO, tempHome, run, seedClaude, snapshot, IS_WIN, IS_MAC, aihRunIn, baseEnv } from './helpers.mjs';
 import { launchAgentPlist, launchAgentPath, LAUNCH_AGENT_LABEL } from '../scripts/launch-agent.mjs';
 
 const INSTALL = join(REPO, 'scripts', 'install.mjs'); const UNINSTALL = join(REPO, 'scripts', 'uninstall.mjs');
@@ -17,9 +17,9 @@ function installed(extra = []) {
   const r = run(INSTALL, ['--yes', ...extra], { home, env: ENV }); assert.equal(r.code, 0, r.err + r.out);
   return { home, c, original, out: r.out, aih: join(c, 'ai-house', 'bin', 'aih'), house: join(c, 'ai-house', 'bin', 'house.mjs') };
 }
-const aihRun = (ctx, args, env = {}) => { const r = spawnSync(ctx.aih, args, { encoding: 'utf8', timeout: 30000, env: { PATH: process.env.PATH, HOME: ctx.home, ...ENV, ...env } }); return { code: r.status, out: r.stdout || '', err: r.stderr || '' }; };
+const aihRun = (ctx, args, env = {}) => aihRunIn(ctx.home, args, { ...ENV, ...env });
 
-test('install: aih launcher is executable, rendered with the node path, and the end of install.sh output says how to start it', () => {
+test('install: aih launcher is executable, rendered with the node path, and the end of install.sh output says how to start it', { skip: IS_WIN && 'POSIX shell launcher (Windows: see the aih.cmd test)' }, () => {
   const x = installed();
   assert.ok(statSync(x.aih).mode & 0o111, 'executable');
   const t = readFileSync(x.aih, 'utf8');
@@ -31,7 +31,7 @@ test('install: aih launcher is executable, rendered with the node path, and the 
   const a = aihRun(x, ['agents']); assert.equal(a.code, 0, a.err); assert.match(a.out, /Running agents: 0/);
 });
 
-test('aih falls back to node on PATH when the embedded node path vanished', () => {
+test('aih falls back to node on PATH when the embedded node path vanished', { skip: IS_WIN && 'POSIX shell launcher' }, () => {
   const x = installed();
   writeFileSync(x.aih, readFileSync(x.aih, 'utf8').replace(`NODE="${process.execPath}"`, 'NODE="/nonexistent/node"'), { mode: 0o755 });
   const r = aihRun(x, ['status'], { PATH: dirname(process.execPath) + ':' + process.env.PATH }); assert.equal(r.code, 0, r.err + r.out);
@@ -71,7 +71,7 @@ test('uninstall stops a still-running background dashboard and removes its pid/l
 
 test('--stop never kills a process whose pid file is stale (pid reused by something that is not our dashboard)', async () => {
   const x = installed();
-  const victim = spawn('sleep', ['30'], { stdio: 'ignore' });
+  const victim = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   try {
     const pidFile = join(x.c, 'ai-house', 'state', 'dashboard.pid.json'); mkdirSync(dirname(pidFile), { recursive: true });
     writeFileSync(pidFile, JSON.stringify({ pid: victim.pid, port: 1, url: 'http://127.0.0.1:1/', started: new Date().toISOString() }));
@@ -105,7 +105,7 @@ test('install --dashboard-autostart: macOS writes the plist (never loaded) and u
   assert.match(run(INSTALL, ['--dry-run'], { home: none.home, env: ENV }).out, /LaunchAgent\): not installed/);
   const x = installed(['--dashboard-autostart']);
   const plist = launchAgentPath(x.home);
-  if (process.platform === 'darwin') {
+  if (IS_MAC) {
     assert.ok(existsSync(plist)); const t = readFileSync(plist, 'utf8');
     assert.ok(t.includes(`<string>${process.execPath}</string>`) && t.includes(join(x.c, 'ai-house', 'dashboard', 'server.mjs')) && t.includes('dashboard.pid.json'));
     assert.match(x.out, /LaunchAgent com\.ai-software-house\.dashboard written \(not loaded\)/);
@@ -115,8 +115,8 @@ test('install --dashboard-autostart: macOS writes the plist (never loaded) and u
     assert.deepEqual(stripBackups(snapshot(x.c)), x.original);
     const y = installed(['--dashboard-autostart']); run(INSTALL, ['--yes', '--dashboard-autostart=off'], { home: y.home, env: ENV });
     assert.ok(!existsSync(launchAgentPath(y.home)), '=off removes it');
-  } else {
-    assert.ok(!existsSync(plist)); assert.match(x.out, /macOS only/);
+  } else if (!IS_WIN) {
+    assert.ok(!existsSync(plist)); assert.match(x.out, /macOS and Windows/);
   }
 });
 

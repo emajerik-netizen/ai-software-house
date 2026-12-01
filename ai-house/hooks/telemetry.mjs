@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, 
 import { join, dirname, basename } from 'node:path';
 import { readStdin, emit, heartbeat, loadConfig, projectOf, projectSettings, sanitize, readJson, STATE_DIR, eventId } from './lib.mjs';
 
-const GRAPHIFY_RE = /(?:^|[\s;&|(])(?:\S*\/)?graphify\s+(query|path|explain|affected|update|god-nodes|cycles|check-update|section|cluster-only)\b/;
+const GRAPHIFY_RE = /(?:^|[\s;&|(])(?:\S*[\\/])?graphify(?:\.exe|\.cmd)?\s+(query|path|explain|affected|update|god-nodes|cycles|check-update|section|cluster-only)\b/;
 const TEST_RE = /\b(npm (?:run )?test|node --test|npx (?:playwright|vitest|jest)|pytest|gulp test|npx tsc --noEmit|npm run (?:typecheck|lint|test:\S+))/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 
@@ -97,7 +97,7 @@ try {
         const cmd = String(ti.command || '');
         // only really executed commands: no heredocs, the segment must start with a graphify / test command
         const segs = cmd.includes('<<') ? [] : cmd.split(/\n|&&|\|\||;|\|/).map((x) => x.trim().replace(/^(\w+=\S+\s+)+/, ''));
-        const g = segs.map((x) => /^(?:\S*\/)?graphify\s+/.test(x) && GRAPHIFY_RE.exec(' ' + x)).find(Boolean);
+        const g = segs.map((x) => /^(?:\S*[\\/])?graphify(?:\.exe|\.cmd)?\s+/.test(x) && GRAPHIFY_RE.exec(' ' + x)).find(Boolean);
         const t = !g && segs.map((x) => { const r = TEST_RE.exec(x); return r && r.index === 0 ? r : null; }).find(Boolean);
         if (!g && !t) break;
         if (pre) { stSet('tool-' + tid, { t: now }); break; }
