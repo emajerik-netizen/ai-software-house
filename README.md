@@ -19,7 +19,7 @@ You do not learn commands: install it, open a new Claude Code session and descri
   graphify-knowledge-manager, and the `cto-advisor` (a read-only expert for hard cases, always behind your approval).
 - **Live progress** - agents report "step 2/5 - writing the API" (`house.mjs progress`); ask "how far are the agents?" (the CEO runs `house.mjs agents`) or open the Control Center: the *Report* column in Live agents, a node line in the Organization chart and a *Reports from subordinates* section for supervisors. Reports are self-reports, labelled ESTIMATED.
 - **One-command Control Center** - `aih dashboard` (or `/sh-dashboard`) starts it in the background and opens the browser; `aih dashboard --stop` stops it; optional macOS autostart.
-- **Model availability** - `install.sh --detect-models` checks which models your plan can use and maps agents to ones you have (`aih models`).
+- **Role-based models** - agents get their model from a role tier (top / senior / standard / light); `install.sh --detect-models` checks your plan or your gateway (`ANTHROPIC_BASE_URL`) and assigns models automatically (`aih models`). See "Models: roles, plans and gateways".
 - **CEO playbook + 17 optional `/sh-*` shortcuts** (`/sh-new`, `/sh-fix`, `/sh-review`, `/sh-test`, `/sh-report`, ...).
 - **Safety guard hook** - a safety net that asks or denies common risky command shapes (deployments, permission grants, destructive SQL, force pushes, recursive deletes of home/root, download-and-run scripts). Not a sandbox.
 - **Local activity log + Control Center** - agents, tokens, API-equivalent cost estimates, approvals, time savings. Nothing leaves your machine.
@@ -49,16 +49,28 @@ Every agent reports its own steps (`house.mjs progress`) so you and the CEO can 
 ## Screenshots
 All screenshots show **synthetic demo data** (`house.mjs dashboard --demo`), never real telemetry.
 
-| | |
-|---|---|
-| ![Live agents](docs/screenshots/02-live-agents-dark.png) | ![Organization](docs/screenshots/03-organization-dark.png) |
-| ![Tokens and cost](docs/screenshots/04-tokens-cost-dark.png) | ![Time savings](docs/screenshots/05-time-savings-dark.png) |
-| ![Effectiveness](docs/screenshots/06-effectiveness-dark.png) | ![Approvals](docs/screenshots/07-approvals-dark.png) |
+The Control Center opens in **simple mode** with five tabs: Overview, Tasks, Team, Usage, Settings (plus Approvals when something waits). The **Advanced** switch reveals every detailed view.
 
-<details><summary>Light theme, settings, mobile</summary>
+| Simple mode | |
+|---|---|
+| ![Overview: what waits for you, who works now, the period at a glance](docs/screenshots/01-overview-dark.png) | ![Tasks: compact board with expandable cards, filters and a list view](docs/screenshots/10-tasks-dark.png) |
+| ![Team: organization chart with zoom (30-200 %, fit to window)](docs/screenshots/03-organization-dark.png) | ![Teams view: the same agents grouped by who reports to whom](docs/screenshots/13-teams-dark.png) |
+| ![Usage: tokens and API-equivalent cost, who used how much](docs/screenshots/11-usage-dark.png) | ![Settings: mode and agent management in plain language](docs/screenshots/08-settings-dark.png) |
+
+| Advanced | |
+|---|---|
+| ![Live agents with step reports](docs/screenshots/02-live-agents-dark.png) | ![Advanced overview with measurement-quality labels](docs/screenshots/12-overview-advanced-dark.png) |
+| ![Tokens and cost, detailed tables](docs/screenshots/04-tokens-cost-dark.png) | ![Time savings with baselines](docs/screenshots/05-time-savings-dark.png) |
+| ![Effectiveness score](docs/screenshots/06-effectiveness-dark.png) | ![Approvals](docs/screenshots/07-approvals-dark.png) |
+
+**Slovak UI:** set `"language": "sk"` in `~/.claude/ai-house/config.json` (or install with `--language sk`). The Control Center, the CLI (`aih`, `aih models`), the installer's model section and the server messages switch to Slovak without restarting the dashboard; ids and machine-read lines (`W-...`, `OK ...`, `Pending:`) stay English.
+
+![Overview in Slovak](docs/screenshots/14-overview-sk.png)
+
+<details><summary>Light theme, mobile</summary>
 
 ![Overview light](docs/screenshots/01-overview-light.png)
-![Settings](docs/screenshots/08-settings-dark.png)
+![Tasks light](docs/screenshots/10-tasks-light.png)
 ![Mobile](docs/screenshots/09-overview-dark-mobile.png)
 
 </details>
@@ -93,7 +105,7 @@ cd ai-software-house
 ./install.sh --dry-run     # prints the plan, writes nothing
 ./install.sh               # installs into ~/.claude (backs everything up first)
 ```
-Flags: `--language en|sk`, `--statusline`, `--prefix aih-`, `--yes`, `--force`, `--detect-models`, `--dashboard-autostart` (macOS and Windows, default off), `--statusline-node` (Node status line on any OS; the default on Windows). Step by step and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
+Flags: `--language en|sk`, `--statusline`, `--prefix aih-`, `--yes`, `--force`, `--detect-models`, `--models-from-gateway`, `--choose-models`, `--allow-upgrade`, `--dashboard-autostart` (macOS and Windows, default off), `--statusline-node` (Node status line on any OS; the default on Windows). Step by step and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
 
 The installer backs up every file it changes, never overwrites your own files (a name collision is skipped and reported),
 merges its hooks into `settings.json` without touching your other hooks or permissions, and adds one marked block to `CLAUDE.md`.
@@ -135,12 +147,30 @@ exports are token-gated; Host / Origin / content-type checks; CSP `default-src '
 is deliberately tokenless: the page polls it, it holds only aggregated metadata (no prompts, no file contents), and it is
 reachable only from `127.0.0.1` with an allow-listed Host header.
 
-## Plans & model availability
-Fable is optional: the shipped agents ask for `opus`, `sonnet` or `haiku` only (the `cto-advisor` uses `advisorModel`, default `opus`; Fable is an opt-in that always needs your approval).
-Which models you can use depends on your Claude plan. If an agent asks for a model your plan cannot use, Claude Code fails that agent call with `model_not_found` / `unrecognized_model` (HTTP 404) - it does **not** fall back by itself.
-- `./install.sh --detect-models` (or answer "y" to the interactive question; non-interactive installs and `--yes` never probe) runs `claude -p "Reply OK" --model <alias>` for haiku, sonnet, opus and fable in an empty temporary folder with the activity log off (4 short requests, each includes a full system prompt, so it uses some of your plan; 60 s timeout each), stores `availableModels` and a `modelMap` such as `{"opus": "sonnet"}` in `config.json` and renders each agent's `model:` through it. The map only goes to cheaper tiers (fable -> opus -> sonnet -> haiku). A probe that fails for another reason is "unknown" and keeps the model.
-- `aih models` shows availability and the map; `aih models set opus=sonnet` / `aih models reset` / `aih models detect` re-render the installed agents (backup + audit; agents you edited by hand are left alone; applies to new sessions).
-- The CEO rule: if an agent call still fails with a model error, retry once one tier lower, tell you in one line, and never switch to a more expensive model by itself.
+## Models: roles, plans and gateways
+Every agent has a **role tier** and gets its `model:` from that tier (`config.tierModels`). The tier of each shipped agent is in `ai-house/defaults/org.json` (`tier`); your own agents can declare one with `house.mjs agent register <name> --dept <id> --tier <tier>`.
+
+| Tier | Agents | Default model |
+|---|---|---|
+| `top` | cto-advisor | `opus` (`advisorModel`; Fable is an opt-in that always needs your approval) |
+| `senior` | solution-architect, code-reviewer, security-reviewer | `opus` |
+| `standard` | all developers (m365, power-automate, backend, windows, android, ios), business-analyst, qa-tester, git-manager | `sonnet` |
+| `light` | tech-writer, graphify-knowledge-manager | `haiku` |
+
+Without any detection the shipped models above are used. Which models you can actually use depends on your plan (or your gateway). If an agent asks for a model that is not available, Claude Code fails that agent call with `model_not_found` / `unrecognized_model` (HTTP 404) - it does **not** fall back by itself.
+
+**Anthropic plans.** `./install.sh --detect-models` (or answer "y" to the interactive question; non-interactive installs and `--yes` never probe) runs `claude -p "Reply OK" --model <alias>` for haiku, sonnet, opus and fable in an empty temporary folder with the activity log off (4 short requests, each uses a little of your plan; 60 s timeout each). Per tier the first available model of its list is used; if there is none, the nearest **lower** tier's model. If only a more expensive model is available (for example only `fable`), the installer asks "Only stronger/more expensive models are available (fable). Use them for lower tiers? This may cost more. [y/N]"; non-interactive runs need `--allow-upgrade`. Nothing is ever upgraded silently. A probe that fails for another reason is "unknown" and keeps the model.
+
+**Gateways (non-Anthropic models).** Claude Code talks to a gateway through `ANTHROPIC_BASE_URL` (LiteLLM, claude-code-router, a local proxy such as freellmapi, or any other Anthropic-compatible endpoint). If that variable is set in your environment or in `env` of `~/.claude/settings.json`, the installer can discover the gateway's models with `GET <base>/v1/models` (Anthropic format `{data:[{id,display_name}]}` and OpenAI format `{data:[{id}]}`; `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` are sent as `x-api-key` / `Authorization: Bearer`, 10 s timeout) and assign them to the roles **automatically**:
+- interactive: one question, "Detect available models and assign them to agent roles automatically? [Y/n]" (default yes when a gateway is configured); `--yes --detect-models` does the same without a prompt; plain `--yes` never contacts the gateway. `--models-from-gateway` uses the gateway's models without the availability checks. `--choose-models` lets you pick every role by hand.
+- non-chat models (`embed*`, `whisper`, `tts`, `image`, `dall-e`, `moderation`, `rerank`) are excluded. The rest are ranked by transparent **name heuristics** - a *suggestion*, not a guarantee: `opus|fable|ultra|405b|r1|reason*|pro|large` suggest `top`/`senior`, `sonnet|70b|plus|medium` `standard`, `haiku|flash|mini|small|lite|nano|8b` `light`; inside a class the capability word counts first, then parameter size, then the newer version number.
+- the top 2 candidates per tier are checked with one tiny `claude -p` request each and the first that answers is used; the others are remembered as same-tier alternatives. The final role -> model table is printed.
+- the token and any credentials in the URL are never printed, logged or stored; only the gateway origin (`http://host:port`) is kept in `config.json`.
+- **Quality and compatibility of non-Anthropic models with Claude Code's tools (tool calling, long context, ...) is your responsibility** - check the result before relying on it for important work.
+
+**Manage it later:** `aih models` (tiers -> model, availability, source, agents), `aih models set <tier>=<model-id> [--force]` (the id is validated; a model that is not in the discovered list needs `--force`), `aih models detect [--gateway] [--choose-models] [--allow-upgrade]`, `aih models reset`. Changes are backed up and audited, agents you edited by hand are left alone, and they apply to **new** sessions. Installs from v0.3 with a `modelMap` keep working and are migrated on the first write.
+
+**CEO rule:** if an agent call still fails with a model error, retry once with the next model of the **same** tier, then the next lower tier, tell you in one line, and never use a more expensive model without your consent.
 
 ## Modes
 - **ECO** - the CEO does most work itself, cheap models only.
