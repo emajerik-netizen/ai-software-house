@@ -81,7 +81,7 @@ Part of these rules is enforced technically by the `guard.mjs` hook, which trigg
 
 ## 6. AI Agent Control Center
 
-Start it with `node ~/.claude/ai-house/bin/house.mjs dashboard` (or `/sh-dashboard`). It listens on `127.0.0.1:4520` only. It shows:
+Start it with `~/.claude/ai-house/bin/aih dashboard` (background + browser; `--stop` stops it) or `/sh-dashboard`; `node ~/.claude/ai-house/bin/house.mjs dashboard` runs it in the foreground. "How far are the agents?" - ask the CEO or run `aih agents`. It listens on `127.0.0.1:4520` only. It shows:
 - live agents, the organization chart, tasks and sessions,
 - tokens and the API-equivalent price, advisor usage, Graphify,
 - quality and approvals, settings.

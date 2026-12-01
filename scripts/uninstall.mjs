@@ -6,7 +6,9 @@
 // otherwise only the AI House entries (marker rule) are removed.
 import { readFileSync, writeFileSync, copyFileSync, unlinkSync, rmSync, rmdirSync, mkdirSync, renameSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { LAUNCH_AGENT_LABEL, launchAgentPath } from './launch-agent.mjs';
 import { sha, readText, removeBlock, MARK_BEGIN, parseArgs, HOOK_MARKER } from './common.mjs';
 import { readSettings, stripOurs, serialize, writeAtomic } from './merge-settings.mjs';
 
@@ -28,6 +30,11 @@ log(`AI Software House uninstaller${DRY ? ' (dry run - nothing is changed)' : ''
 log(`  target: ${CLAUDE}`);
 if (!man) log('  No install manifest found - only AI House hook entries and the CLAUDE.md block will be removed, if present.');
 
+// ---- Control Center: stop a background server first (house.mjs is still present) ----
+const house = join(AIH, 'bin', 'house.mjs');
+if (existsSync(join(AIH, 'state', 'dashboard.pid.json')) && existsSync(house)) {
+  act('Control Center: stopping the background server', () => { try { execFileSync(process.execPath, [house, 'dashboard', '--stop'], { env: { ...process.env, AI_HOUSE_ROOT: AIH }, timeout: 10000, stdio: 'ignore' }); } catch { /* best effort */ } });
+}
 // ---- settings.json ----
 const sCur = readText(SETTINGS);
 if (sCur !== null) {
@@ -65,6 +72,20 @@ for (const f of man?.files || []) {
 }
 log(`  files: ${removed} removed, ${kept.length} kept because you modified them`);
 for (const k of kept) log('    kept: ' + k);
+
+// ---- Control Center: stop a background server, remove the optional LaunchAgent, delete our pid/log files ----
+const LA = launchAgentPath(HOME);
+if (man?.launchAgent && man.launchAgent.path === LA) {
+  const cur = readText(LA);
+  if (cur === null) log('  LaunchAgent: already gone');
+  else if (sha(cur) !== man.launchAgent.sha256) log('  LaunchAgent: kept because you modified it: ' + LA);
+  else act('LaunchAgent removed: ' + LA, () => {
+    // unload only for the real user's home (never when a test/other HOME is used) and only if requested not to skip
+    if (process.platform === 'darwin' && process.env.AIH_SKIP_LAUNCHCTL !== '1' && HOME === userInfo().homedir) { try { execFileSync('launchctl', ['bootout', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`], { stdio: 'ignore', timeout: 10000 }); } catch { /* not loaded */ } }
+    unlinkSync(LA);
+  });
+}
+if (!DRY) { for (const f of ['dashboard.pid.json', 'dashboard.log']) { try { rmSync(join(AIH, 'state', f), { force: true }); } catch { /* ignore */ } } try { rmdirSync(join(AIH, 'state')); } catch { /* not empty or absent */ } }
 
 // ---- data (activity log etc.) ----
 const DATA = ['events', 'state', 'manual.json', 'audit.jsonl', 'org.custom.json', 'backups'];

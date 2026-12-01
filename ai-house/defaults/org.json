@@ -238,6 +238,18 @@
       ]
     },
     {
+      "id": "git-manager",
+      "kind": "agent",
+      "department": "operations",
+      "level": 3,
+      "reportsTo": "ceo",
+      "roles": [
+        "Git & version control",
+        "Commits/branches/PRs",
+        "Secret check before commit"
+      ]
+    },
+    {
       "id": "graphify-knowledge-manager",
       "kind": "agent",
       "department": "knowledge",

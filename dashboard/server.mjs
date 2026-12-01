@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // AI Software House - standalone Control Center server (no dependencies). Local only.
-//   node server.mjs [--port N] [--no-open]      port: --port > AIH_PORT > config.dashboard.port > 4520 (0 = random free port)
+//   node server.mjs [--port N] [--no-open] [--pid-file <file>]      port: --port > AIH_PORT > config.dashboard.port > 4520 (0 = random free port)
 // Security model: listens on 127.0.0.1 only; Host allowlist (DNS rebinding); POST needs a same-origin Origin (or none),
 // Content-Type application/json, body <= 64 KB and the per-start random X-AIH-Token that only the served page receives.
 // GET /api/agents/<x> (agent prompts, config export) is token-gated as well. GET /api/agents (overview) is deliberately
 // tokenless: the page polls it, it only holds aggregated metadata and is reachable from 127.0.0.1 with an allowed Host only.
 import http from 'node:http';
-import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ let cfg = {}; try { cfg = JSON.parse(readFileSync(join(ROOT, 'config.json'), 'ut
 const pick = [argVal('port'), process.env.AIH_PORT, cfg.dashboard?.port, 4520].find((v) => v !== undefined && v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) < 65536);
 const PORT = Number(pick);
 const LANG = cfg.language === 'sk' ? 'sk' : 'en';
+const PIDFILE = argVal('pid-file');
 const OPEN = !argv.includes('--no-open') && cfg.dashboard?.openBrowser !== false;
 const TOKEN = randomBytes(24).toString('hex');
 const MAX_BODY = 64 * 1024;
@@ -109,6 +110,12 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '127.0.0.1', () => {
   actualPort = server.address().port;
   const url = `http://127.0.0.1:${actualPort}/`;
+  if (PIDFILE) {
+    // written by the --background launcher's child so `dashboard --stop` / re-runs can find the server; removed on exit
+    try { mkdirSync(dirname(PIDFILE), { recursive: true }); writeFileSync(PIDFILE, JSON.stringify({ pid: process.pid, port: actualPort, url, started: new Date().toISOString() }) + '\n'); } catch { /* not fatal */ }
+    const cleanup = () => { try { const j = JSON.parse(readFileSync(PIDFILE, 'utf8')); if (j.pid === process.pid) rmSync(PIDFILE, { force: true }); } catch { /* gone */ } };
+    process.on('exit', cleanup); process.on('SIGTERM', () => process.exit(0)); process.on('SIGINT', () => process.exit(0)); process.on('SIGHUP', () => process.exit(0));
+  }
   console.log(`AI Software House Control Center: ${url}  (${DEMO ? 'DEMO MODE - synthetic data, read-only' : 'data: ' + ROOT}; Ctrl+C to stop)`);
   if (OPEN && process.stdout.isTTY) {
     const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';

@@ -90,7 +90,7 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
     unavailable: [
       { metric: 'Actually billed cost / extra usage', why: 'Claude Code does not provide them (a subscription is a flat fee).' },
       { metric: 'Remaining subscription limit in tokens', why: 'Only the 5 h / 7 day percentages from the status line are available.' },
-      { metric: 'Percentage progress of an agent', why: 'Claude Code does not report agent steps - state and duration are shown.' },
+      { metric: 'Measured percentage progress of an agent', why: 'Claude Code does not report agent steps - state and duration are measured; the Report column only shows the agent\'s own step reports (ESTIMATED), if it sent any.' },
       { metric: 'First-pass success, effectiveness score', why: 'Needs attempt records and ratings (item done --attempts, rate).' },
       { metric: 'Time savings', why: 'Needs a manual effort baseline (MANUAL) or the CEO estimate (ESTIMATED).' },
       { metric: 'Agent Teams events', why: 'Agent Teams are not collected.' },

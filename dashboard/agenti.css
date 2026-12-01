@@ -151,3 +151,21 @@ p.ag-restart { margin: 8px 0 0; font-size: 13px; }
 .ag-running li { font-size: 13px; overflow-wrap: anywhere; }
 .ag-run-m { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 2px; color: var(--muted); font-size: 12.5px; }
 .ag-node .ag-eta { flex-direction: row; align-items: center; } .ag-node .ag-eta > span { display: inline; }
+
+/* agent self-reports: text n/m, no percentages */
+.ag-rep { display: flex; flex-direction: column; gap: 2px; cursor: help; min-width: 150px; }
+.ag-rep-t { overflow-wrap: anywhere; }
+.ag-rep-m { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--muted); font-size: 11.5px; }
+.ag-rep-age { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.ag-rep-stale[hidden] { display: none; }
+.ag-rep-stale { font-size: 10.5px; padding: 1px 7px; }
+.ag-node small.ag-node-prog { color: var(--ink); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; cursor: help; }
+.ag-subbadge { font-style: normal; font-size: 11px; font-weight: 600; color: var(--ink); border: 1px solid color-mix(in srgb, var(--green) 55%, transparent); background: color-mix(in srgb, var(--green) 14%, transparent); border-radius: 999px; padding: 0 7px; margin-top: 3px; align-self: flex-start; }
+.ag-person-btn { font: inherit; color: var(--ink); cursor: pointer; align-items: center; transition: border-color .15s; }
+.ag-person-btn:hover { border-color: var(--violet); } .ag-person-btn.on { box-shadow: 0 0 0 2px var(--violet); }
+.ag-person-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.ag-rephist { margin-top: 4px; font-size: 12.5px; } .ag-rephist summary { cursor: pointer; color: var(--muted); }
+.ag-rephist summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.ag-rephist ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; max-height: 180px; overflow-y: auto; }
+.ag-subs { margin-top: 0; }
+.ag-running + .ag-running { margin-top: 0; }

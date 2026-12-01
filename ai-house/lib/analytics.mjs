@@ -163,6 +163,13 @@ export function build({ days = 30, now = Date.now() } = {}) {
       case 'escalation.requested': escalations.push(e); break;
       case 'skill.invoked': { const k = e.meta?.skill || '?'; skills[k] = (skills[k] || 0) + 1; break; }
       case 'subscription.snapshot': snaps.push(e); break;
+      case 'agent.progress': {
+        // self-report of an agent -> the latest running run of the same type (same session first)
+        const cand = [...runs.values()].filter((r) => r.agent_type === e.agent_type && r.status === 'RUNNING');
+        const r = cand.filter((x) => x.session_id === e.session_id).pop() || cand.sort((a, b) => (a.started < b.started ? -1 : 1)).pop();
+        if (r) { r.progress = { done: e.meta?.done ?? null, total: e.meta?.total ?? null, text: e.meta?.text || '', at: e.ts, quality: 'ESTIMATED', source: 'agent self-report' }; (r.reports ||= []).push({ at: e.ts, done: e.meta?.done ?? null, total: e.meta?.total ?? null, text: e.meta?.text || '' }); if (r.reports.length > 20) r.reports.shift(); }
+        break;
+      }
     }
   }
 

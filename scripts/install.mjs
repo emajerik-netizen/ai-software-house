@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // AI Software House installer. Wrapped by install.sh.
-//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force]
+//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force] [--dashboard-autostart[=off]] [--detect-models]
 // Backup -> copy with manifest -> idempotent settings merge -> CLAUDE.md marker block -> optional status line.
 // Only the user-scope ~/.claude is touched. HOME is respected (tests use a temporary HOME).
 import { mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, existsSync, unlinkSync } from 'node:fs';
@@ -8,6 +8,8 @@ import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { TIERS, probeModel, buildMap, cleanMap, renderAgentModel, frontmatterModel } from '../ai-house/lib/models.mjs';
+import { LAUNCH_AGENT_LABEL, launchAgentPath, launchAgentPlist } from './launch-agent.mjs';
 import { REPO, sha, readText, walk, render, upsertBlock, parseArgs } from './common.mjs';
 import { mergeSettings, readSettings, serialize, writeAtomic } from './merge-settings.mjs';
 
@@ -47,6 +49,21 @@ const language = a.language === 'sk' || a.language === 'en' ? a.language : (a.la
 const advisorModel = MODELS.includes(existingCfg.advisorModel) ? existingCfg.advisorModel : 'opus';
 const prefix = typeof a.prefix === 'string' ? a.prefix : null;
 if (prefix && !/^[a-z][a-z0-9-]{0,20}$/.test(prefix)) die('--prefix must look like aih-');
+// ---- 1b. model availability (optional): which models can this plan use? Agents get a model map instead of failing with model_not_found ----
+let detected = null; // { availability, map }
+let wantDetect = !!a['detect-models'] && a['detect-models'] !== 'off';
+if (!a['detect-models'] && !a.yes && !DRY && process.stdin.isTTY) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  wantDetect = await new Promise((res) => rl.question('Detect which models your plan can use? This sends up to 4 tiny requests with your own `claude` CLI. [y/N] ', (x) => { rl.close(); res(/^y/i.test(x)); }));
+}
+if (wantDetect && !claudeVer) { warn('model detection skipped: `claude` was not found on PATH.'); wantDetect = false; }
+if (wantDetect && !DRY) {
+  console.log('Detecting models (up to 60 s each)...');
+  const availability = {}; for (const t of TIERS) { availability[t] = probeModel(t, { timeoutMs: 60000 }); console.log(`  ${t.padEnd(7)} ${availability[t]}`); }
+  detected = { availability, map: buildMap(availability) };
+}
+const modelMap = detected ? detected.map : (() => { try { return cleanMap(existingCfg.modelMap); } catch { return {}; } })();
+const baseModels = {};
 const NODE = process.execPath;
 // these paths are embedded into hook commands and shell scripts; characters that could break quoting are refused
 for (const [what, v] of [['HOME', HOME], ['Node path', NODE]]) if (/["'$`\\\n\r]/.test(v)) die(`Your ${what} (${v.replace(/[\n\r]/g, '?')}) contains a quote, $, backtick or backslash, which cannot be embedded safely in hook commands. Use a path without those characters.`);
@@ -87,7 +104,7 @@ function addFile(abs, content, kind, { collisionAlt } = {}) {
 
 // agents
 for (const f of walk(join(REPO, 'agents')).filter((x) => x.endsWith('.md'))) {
-  const id = f.slice(0, -3); const content = render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars);
+  const id = f.slice(0, -3); const rendered = render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars); baseModels[id] = frontmatterModel(rendered) || 'inherit'; const content = renderAgentModel(rendered, modelMap);
   addFile(join(CLAUDE, 'agents', f), content, 'agent', { collisionAlt: () => ({ id, newId: prefix + id, abs: join(CLAUDE, 'agents', prefix + f), content: content.replace(/^name:\s*.+$/m, 'name: ' + prefix + id) }) });
 }
 // skills
@@ -103,9 +120,11 @@ for (const sub of ['hooks', 'lib', 'bin', 'templates']) for (const f of walk(joi
 for (const f of walk(join(REPO, 'dashboard'))) addFile(join(AIH, 'dashboard', f), readFileSync(join(REPO, 'dashboard', f), 'utf8'), 'aih');
 for (const f of ['MANUAL.md', 'METRICS.md', 'PROTOCOL.md']) addFile(join(AIH, 'docs', f), readFileSync(join(REPO, 'docs', f), 'utf8'), 'aih');
 addFile(join(AIH, 'statusline.sh'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.sh'), 'utf8'), vars), 'aih');
+addFile(join(AIH, 'models-base.json'), JSON.stringify(baseModels, null, 2) + '\n', 'aih'); // the models the agents ask for before the map is applied
 // defaults (only if missing)
 const cfgDefault = JSON.parse(readFileSync(join(REPO, 'ai-house', 'defaults', 'config.json'), 'utf8'));
 cfgDefault.language = language; cfgDefault.advisorModel = advisorModel; cfgDefault.nodePath = NODE;
+if (detected) { cfgDefault.availableModels = detected.availability; cfgDefault.modelMap = detected.map; }
 addFile(join(AIH, 'config.json'), JSON.stringify(cfgDefault, null, 2) + '\n', 'default');
 let orgText = readFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), 'utf8');
 if (Object.keys(renamed).length) { const o = JSON.parse(orgText); for (const n of o.nodes) { if (renamed[n.id]) n.id = renamed[n.id]; if (renamed[n.reportsTo]) n.reportsTo = renamed[n.reportsTo]; } orgText = JSON.stringify(o, null, 2) + '\n'; }
@@ -115,6 +134,25 @@ addFile(join(AIH, 'pricing.json'), readFileSync(join(REPO, 'ai-house', 'defaults
 // files installed earlier but not shipped any more: remove when unmodified
 const desiredRel = new Set(desired.map((d) => rel(d.abs)));
 const stale = [...oldFiles.values()].filter((f) => !desiredRel.has(f.path) && !report.same.includes(f.path) && !report.kept.includes(f.path) && readText(join(CLAUDE, f.path)) !== null && sha(readText(join(CLAUDE, f.path))) === f.sha256);
+
+// ---- 2b. optional macOS LaunchAgent for the Control Center (default OFF, user level, 127.0.0.1 only) ----
+const LA_PATH = launchAgentPath(HOME);
+const LA_TEXT = launchAgentPlist({ node: NODE, aih: AIH });
+const oldLA = oldManifest?.launchAgent && oldManifest.launchAgent.path === LA_PATH ? oldManifest.launchAgent : null;
+let laAction = 'none'; let laNote = 'not installed (default; enable with --dashboard-autostart on macOS)';
+if (a['dashboard-autostart'] === 'off') {
+  if (oldLA && readText(LA_PATH) !== null && sha(readText(LA_PATH)) === oldLA.sha256) { laAction = 'remove'; laNote = 'will be removed'; }
+  else laNote = oldLA ? 'left in place (you modified it)' : 'not installed';
+} else if (a['dashboard-autostart']) {
+  if (process.platform !== 'darwin') { laNote = 'skipped: --dashboard-autostart is macOS only (a systemd --user unit for Linux is documented in docs/INSTALL.md)'; }
+  else {
+    const cur = readText(LA_PATH);
+    if (cur === null) { laAction = 'write'; laNote = `will be created: ${LA_PATH}`; }
+    else if (cur === LA_TEXT) { laAction = oldLA ? 'keep' : 'adopt'; laNote = 'already installed'; }
+    else if (oldLA && sha(cur) === oldLA.sha256) { laAction = 'write'; laNote = 'will be updated'; }
+    else laNote = `skipped: ${LA_PATH} exists and was not created by this installer`;
+  }
+} else if (oldLA) { laAction = 'keep'; laNote = 'installed earlier (kept; remove it with --dashboard-autostart=off)'; }
 
 // ---- 3. status line decision ----
 let statusLineCmd = null; let statusNote = 'not changed (re-run with --statusline to enable)';
@@ -151,6 +189,8 @@ if (stale.length) log(`  obsolete files to remove: ${stale.length}`);
 log(`  settings.json: ${settingsCur === settingsNext ? 'unchanged' : 'hooks merged (foreign hooks and permissions untouched)'}`);
 log(`  CLAUDE.md: ${mdCur === mdNext ? 'unchanged' : mdCur === null ? 'created with the AI House block' : 'AI House block added/updated between markers'}`);
 log(`  status line: ${statusNote}`);
+log(`  models: ${detected ? 'detected (table below)' : wantDetect ? 'would be detected with up to 4 tiny requests' : Object.keys(modelMap).length ? 'kept your model map ' + JSON.stringify(modelMap) : 'not checked (use --detect-models)'}`);
+log(`  dashboard autostart (LaunchAgent): ${laNote}`);
 if (DRY) { log('\nDry run finished. No file was written.'); process.exit(0); }
 
 // ---- 6. execute ----
@@ -167,13 +207,14 @@ for (const d of changing) {
   const existed = existsSync(d.abs);
   if (existed) backup(d.abs); else { ensureDir(dirname(d.abs)); createdFiles.push(rel(d.abs)); }
   writeFileSync(d.abs, d.content);
-  if (/\.sh$/.test(d.abs) || /\/bin\/.+\.mjs$/.test(d.abs)) chmodSync(d.abs, 0o755);
+  if (/\.sh$/.test(d.abs) || /\/ai-house\/bin\/[^/]+$/.test(d.abs)) chmodSync(d.abs, 0o755);
 }
 for (const s of stale) { backup(join(CLAUDE, s.path)); try { unlinkSync(join(CLAUDE, s.path)); } catch { /* ignore */ } }
 
 // config.json: chain the user's own status line (our own file, so patching is fine)
 const cfgPath = join(AIH, 'config.json');
-if (chainCmd) { const c = JSON.parse(readFileSync(cfgPath, 'utf8')); c.statuslineChain = chainCmd; writeFileSync(cfgPath, JSON.stringify(c, null, 2) + '\n'); }
+const cfgPatched = !!(chainCmd || detected);
+if (cfgPatched) { const c = JSON.parse(readFileSync(cfgPath, 'utf8')); if (chainCmd) c.statuslineChain = chainCmd; if (detected) { c.availableModels = detected.availability; c.modelMap = detected.map; } writeFileSync(cfgPath, JSON.stringify(c, null, 2) + '\n'); }
 
 // settings.json
 const firstOriginal = oldManifest?.settings?.original;
@@ -196,11 +237,22 @@ if (mdCur !== mdNext) {
   writeFileSync(CLAUDE_MD, mdNext);
 }
 
+// LaunchAgent (written, never loaded: it starts at the next login, or load it yourself as printed below)
+const createdExternal = [];
+let launchAgent = oldLA;
+if (laAction === 'write') {
+  const laExisted = existsSync(LA_PATH);
+  mkdirSync(dirname(LA_PATH), { recursive: true }); ensureDir(join(AIH, 'state'));
+  writeFileSync(LA_PATH, LA_TEXT); if (!laExisted) createdExternal.push(LA_PATH);
+  launchAgent = { path: LA_PATH, sha256: sha(LA_TEXT) };
+} else if (laAction === 'adopt') launchAgent = { path: LA_PATH, sha256: sha(LA_TEXT) };
+else if (laAction === 'remove') { try { unlinkSync(LA_PATH); } catch { /* gone */ } launchAgent = null; }
+
 // manifest (no timestamps other than the first install, so a re-run is byte-identical)
 const fileEntries = new Map();
 for (const d of [...desired]) fileEntries.set(rel(d.abs), { path: rel(d.abs), sha256: sha(d.content), kind: d.kind });
 for (const [p, f] of oldFiles) if (!fileEntries.has(p) && !stale.some((s) => s.path === p) && readText(join(CLAUDE, p)) !== null) fileEntries.set(p, f); // kept files stay tracked
-if (chainCmd) fileEntries.set('ai-house/config.json', { path: 'ai-house/config.json', sha256: sha(readFileSync(cfgPath)), kind: 'default' });
+if (cfgPatched) fileEntries.set('ai-house/config.json', { path: 'ai-house/config.json', sha256: sha(readFileSync(cfgPath)), kind: 'default' });
 const manifest = {
   version: pkg.version, installedAt: oldManifest?.installedAt || new Date().toISOString(), node: NODE, aih: AIH, language,
   files: [...fileEntries.values()].sort((x, y) => x.path.localeCompare(y.path)),
@@ -208,23 +260,33 @@ const manifest = {
   settings: { original: settingsOriginal, shaAfter: sha(readFileSync(SETTINGS)), statusLine: { original: originalStatusLine } },
   claudeMd: { original: mdOriginal, shaAfter: sha(readFileSync(CLAUDE_MD)) },
   renamed: { ...(oldManifest?.renamed || {}), ...renamed },
+  ...(launchAgent ? { launchAgent } : {}),
 };
 mkdirSync(AIH, { recursive: true });
 writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2) + '\n');
 
 // restore.sh inside the backup folder (only when something was backed up / created in this run)
-if (backedUp.length || createdFiles.length) {
+if (backedUp.length || createdFiles.length || createdExternal.length) {
   mkdirSync(backupDir, { recursive: true });
   const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
   const lines = ['#!/bin/bash', '# Generated by the AI Software House installer. Restores the files it overwrote and removes the files it created.', '# It touches only the paths listed below - never whole folders such as ~/.claude/agents or ~/.claude/skills.', 'set -e', `CLAUDE=${q(CLAUDE)}`, 'BK="$(cd "$(dirname "$0")" && pwd)"'];
   for (const p of backedUp) lines.push(`mkdir -p "$(dirname "$CLAUDE"/${q(p)})" && cp -p "$BK"/${q(p)} "$CLAUDE"/${q(p)}`);
   for (const p of createdFiles) lines.push(`rm -f "$CLAUDE"/${q(p)}`);
+  for (const p of createdExternal) lines.push(`rm -f ${q(p)}`);
   lines.push(`rm -f "$CLAUDE"/${q(rel(MANIFEST))}`);
   for (const d of [...createdDirs].reverse()) lines.push(`rmdir "$CLAUDE"/${q(d)} 2>/dev/null || true`);
   lines.push('echo "AI House files restored. Open a new Claude Code session."');
   writeFileSync(join(backupDir, 'restore.sh'), lines.join('\n') + '\n'); chmodSync(join(backupDir, 'restore.sh'), 0o755);
   log(`\nBackup: ${backupDir}  (restore.sh inside)`);
 }
+if (detected) {
+  log('\nModel availability on your plan:');
+  for (const t of TIERS) log(`  ${t.padEnd(7)} ${detected.availability[t].padEnd(12)} ${detected.map[t] ? 'agents that ask for ' + t + ' use ' + detected.map[t] : ''}`);
+  log('  (unknown = the probe failed for another reason; the model is kept. Change it later: aih models set opus=sonnet | aih models reset)');
+}
 log('\nDone. Open a NEW Claude Code session to activate AI House.');
-log(`  Control Center: node ${join(AIH, 'bin', 'house.mjs')} dashboard`);
+log(`  Control Center:  ${join(AIH, 'bin', 'aih')} dashboard      (opens it in your browser; stop: aih dashboard --stop)`);
+log(`  Optional alias:  echo 'alias aih="${join(AIH, 'bin', 'aih')}"' >> ~/.zshrc      (or add ${join(AIH, 'bin')} to your PATH)`);
+log('  Or in Claude Code: /sh-dashboard');
+if (launchAgent && laAction !== 'none') log(`  Autostart: LaunchAgent ${LAUNCH_AGENT_LABEL} written (not loaded). It starts at your next login; to start it now: launchctl bootstrap gui/$(id -u) "${LA_PATH}"`);
 if (!a.statusline) log('  Optional: re-run with --statusline to record subscription usage from the status line.');

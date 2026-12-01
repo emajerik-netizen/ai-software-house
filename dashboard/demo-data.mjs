@@ -12,6 +12,7 @@ const AGENTS = [
   ['m365-developer', 'sonnet', 'Read, Grep, Glob, Bash, Edit, Write', 'Implements SharePoint / SPFx features.'],
   ['power-automate-specialist', 'sonnet', 'Read, Grep, Glob, Write', 'Designs flows and approval processes.'],
   ['backend-developer', 'sonnet', 'Read, Grep, Glob, Bash, Edit, Write', 'API and database logic.'],
+  ['git-manager', 'sonnet', 'Read, Grep, Glob, Bash', 'Commits, branches and pull requests; secret check before every commit.'],
   ['windows-developer', 'sonnet', 'Read, Grep, Glob, Bash, Edit, Write', 'Windows desktop apps.'],
   ['android-developer', 'sonnet', 'Read, Grep, Glob, Bash, Edit, Write', 'Android apps.'],
   ['ios-developer', 'sonnet', 'Read, Grep, Glob, Bash, Edit, Write', 'iOS and macOS apps.'],
@@ -39,7 +40,7 @@ export function buildDemo(dir) {
   const fin = (u) => ({ ...u, total: u.input + u.output + u.cache_read + u.cache_creation });
   const PLAN = [ // [agent, typical minutes]
     ['solution-architect', 6], ['business-analyst', 5], ['m365-developer', 9], ['backend-developer', 8], ['qa-tester', 5], ['code-reviewer', 4],
-    ['security-reviewer', 5], ['tech-writer', 3], ['power-automate-specialist', 7], ['graphify-knowledge-manager', 2],
+    ['security-reviewer', 5], ['tech-writer', 3], ['power-automate-specialist', 7], ['graphify-knowledge-manager', 2], ['git-manager', 2],
   ];
   let runN = 0;
   // history: 6 days back, 2-3 sessions per day
@@ -99,12 +100,17 @@ export function buildDemo(dir) {
     add({ type: 'model.usage', ts: iso(c), session_id: live, project: lp, scope: 'agent', agent_id: aid, agent_type: ag, task_id: tid, model, usage: fin(usageOf('opus', 1)) });
   }
   add({ type: 'prompt.submitted', ts: iso(now - 12 * min), session_id: live, project: lp, meta: { chars: 140 } });
-  for (const [ag, ago] of [['m365-developer', 7], ['qa-tester', 2]]) {
+  for (const [ag, ago] of [['m365-developer', 7], ['qa-tester', 2], ['backend-developer', 14], ['git-manager', 1]]) {
     const tid = 't-live-' + ag;
     add({ type: 'task.assigned', ts: iso(now - ago * min), session_id: live, project: lp, task_id: tid, tool_use_id: tid, meta: { subagent: ag, description: 'Implement and test the new filter', background: true } });
     add({ type: 'agent.started', ts: iso(now - ago * min), session_id: live, project: lp, agent_id: 'demo-live-run-' + ag, agent_type: ag, status: 'RUNNING' });
     add({ type: 'model.usage', ts: iso(now - 1 * min), session_id: live, project: lp, scope: 'agent', agent_id: 'demo-live-run-' + ag, agent_type: ag, task_id: tid, model: MODEL_ID.sonnet, usage: fin(usageOf('sonnet', 1)) });
   }
+  // self-reported progress of the running agents (house.mjs progress); git-manager has not reported yet
+  const rp = (ag, ago, done, total, text) => add({ type: 'agent.progress', ts: iso(now - ago * min), session_id: live, project: lp, agent_type: ag, source: 'agent-report', quality: 'ESTIMATED', meta: { done, total, text } });
+  rp('m365-developer', 6, 1, 5, 'plan agreed, reading the list web part'); rp('m365-developer', 4, 2, 5, 'filter component written'); rp('m365-developer', 1.5, 3, 5, 'wiring the filter to the list query');
+  rp('qa-tester', 1, 1, 3, 'writing test cases for the filter');
+  rp('backend-developer', 12, 1, 4, 'schema change drafted'); rp('backend-developer', 11, 2, 4, 'writing the migration and the index');
   add({ type: 'model.usage', ts: iso(now - 30e3), session_id: live, project: lp, scope: 'main', model: MODEL_ID.opus, usage: fin(usageOf('opus', 2)) });
   add({ type: 'approval.requested', ts: iso(now - 5 * min), session_id: live, project: lp, source: 'hook:guard', meta: { tool: 'Bash', reason: 'Deployment / publishing to production - requires owner approval.' } });
   add({ type: 'subscription.snapshot', ts: iso(now - 90e3), session_id: live, project: lp, source: 'statusline', quality: 'MEASURED', meta: { five_hour_pct: 37, five_hour_resets: Math.floor((now + 2 * 3600e3) / 1000), seven_day_pct: 18, seven_day_resets: Math.floor((now + 4 * 864e5) / 1000) } });
@@ -132,7 +138,7 @@ export function buildDemo(dir) {
   mkdirSync(join(dir, 'state'), { recursive: true }); writeFileSync(join(dir, 'state', 'telemetry.heartbeat'), iso(now));
 
   mkdirSync(join(dir, 'agents'), { recursive: true });
-  for (const [name, model, tools, desc] of AGENTS) writeFileSync(join(dir, 'agents', name + '.md'), `---\nname: ${name}\ndescription: ${desc}\ntools: ${tools}\nmodel: ${model}\n---\nSynthetic demo agent. Graphify-first.\n<!-- ai-house:protocol v1 -->\n`);
+  for (const [name, model, tools, desc] of AGENTS) writeFileSync(join(dir, 'agents', name + '.md'), `---\nname: ${name}\ndescription: ${desc}\ntools: ${tools}\nmodel: ${model}\n---\nSynthetic demo agent. Graphify-first.\n<!-- ai-house:protocol v2 -->\n`);
   for (const [i, [name, nodes]] of [['acme-portal', 1840], ['demo-app', 920], ['mobile-notes', 410]].entries()) {
     const gd = join(dir, 'projects', name, 'graphify-out'); mkdirSync(gd, { recursive: true });
     const ns = Array.from({ length: nodes }, (_, k) => ({ id: 'n' + k, source_file: `src/file${k % (60 + i * 20)}.ts` }));

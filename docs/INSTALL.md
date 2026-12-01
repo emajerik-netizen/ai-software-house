@@ -30,6 +30,8 @@ to `settings.json`, `CLAUDE.md` and the status line.
 ./install.sh --language sk        # Slovak hook messages and CEO answers
 ./install.sh --statusline         # also record subscription usage (see below)
 ./install.sh --prefix aih-        # install a colliding agent/skill under another name
+./install.sh --detect-models      # check which models your plan can use (up to 4 tiny requests), map agents accordingly
+./install.sh --dashboard-autostart   # macOS: start the Control Center at login (user LaunchAgent, default off)
 ```
 What happens, in order:
 1. Preflight (Node, Claude Code version, `settings.json` must be valid JSON - it is never "repaired").
@@ -51,11 +53,22 @@ Optional configuration in `~/.claude/ai-house/config.json`: `language`, `mode`, 
 (`[{"path": "~/code", "group": "code"}]`), `advisorModel`, `dashboard.port`. After changing `advisorModel`, run the installer again so the agent file is re-rendered.
 
 ## 6. Dashboard
+At the end the installer prints how to start it. Easiest: `~/.claude/ai-house/bin/aih dashboard` (background + browser; `--stop`, `--status`, `--foreground`), or `/sh-dashboard` in Claude Code. Alias: `echo 'alias aih="$HOME/.claude/ai-house/bin/aih"' >> ~/.zshrc`.
 ```bash
-node ~/.claude/ai-house/bin/house.mjs dashboard           # real data, http://127.0.0.1:4520
+node ~/.claude/ai-house/bin/house.mjs dashboard --background   # same as `aih dashboard`; pid file in ~/.claude/ai-house/state/
+node ~/.claude/ai-house/bin/house.mjs dashboard --stop
+node ~/.claude/ai-house/bin/house.mjs dashboard           # foreground, real data, http://127.0.0.1:4520
 node ~/.claude/ai-house/bin/house.mjs dashboard --demo    # synthetic data, read-only
 node ~/.claude/ai-house/bin/house.mjs dashboard --port 4600 --no-open
 ```
+
+Autostart (optional, default off): on macOS `./install.sh --dashboard-autostart` writes `~/Library/LaunchAgents/com.ai-software-house.dashboard.plist` (user level, 127.0.0.1 only; not loaded by the installer - it starts at your next login, or run the `launchctl bootstrap gui/$(id -u) <plist>` command the installer prints). `--dashboard-autostart=off` or the uninstaller removes it. On Linux use a `systemd --user` unit, see the README section "Open the Control Center".
+
+Progress: agents report with `house.mjs progress --agent <name> <done>/<total> "<step>"`; `aih agents` lists the running agents with their last report.
+
+## Plans & model availability
+Fable is optional; agents default to `opus` / `sonnet` / `haiku`. Without access to a model Claude Code fails the agent with `model_not_found` / `unrecognized_model` and does not fall back by itself.
+`./install.sh --detect-models` probes your plan (up to 4 tiny `claude -p` requests; never done by `--yes` alone) and remaps unavailable models to the next cheaper one (fable -> opus -> sonnet -> haiku, never upwards). Later: `aih models`, `aih models set opus=sonnet`, `aih models reset`, `aih models detect` (applies to new sessions). Details: README, "Plans & model availability".
 
 ## 7. Update
 `git pull && ./install.sh`. Re-run `./install.sh` also after switching or removing your Node version (the absolute Node path is baked into the hooks and rendered agents). Your modified files are kept (and reported), defaults (`config.json`, `org.json`, `pricing.json`) are never overwritten.

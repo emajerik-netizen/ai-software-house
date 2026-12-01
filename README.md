@@ -12,13 +12,37 @@ You do not learn commands: install it, open a new Claude Code session and descri
 ![Overview](docs/screenshots/01-overview-dark.png)
 
 ## Features
-- **14 agents** - solution-architect, business-analyst, m365-developer, power-automate-specialist, backend-developer,
-  windows-developer, android-developer, ios-developer, qa-tester, code-reviewer, security-reviewer, tech-writer,
+- **15 agents** (table below) - solution-architect, business-analyst, m365-developer, power-automate-specialist, backend-developer,
+  windows-developer, android-developer, ios-developer, qa-tester, code-reviewer, security-reviewer, git-manager, tech-writer,
   graphify-knowledge-manager, and the `cto-advisor` (a read-only expert for hard cases, always behind your approval).
+- **Live progress** - agents report "step 2/5 - writing the API" (`house.mjs progress`); ask "how far are the agents?" (the CEO runs `house.mjs agents`) or open the Control Center: the *Report* column in Live agents, a node line in the Organization chart and a *Reports from subordinates* section for supervisors. Reports are self-reports, labelled ESTIMATED.
+- **One-command Control Center** - `aih dashboard` (or `/sh-dashboard`) starts it in the background and opens the browser; `aih dashboard --stop` stops it; optional macOS autostart.
+- **Model availability** - `install.sh --detect-models` checks which models your plan can use and maps agents to ones you have (`aih models`).
 - **CEO playbook + 17 optional `/sh-*` shortcuts** (`/sh-new`, `/sh-fix`, `/sh-review`, `/sh-test`, `/sh-report`, ...).
 - **Safety guard hook** - a safety net that asks or denies common risky command shapes (deployments, permission grants, destructive SQL, force pushes, recursive deletes of home/root, download-and-run scripts). Not a sandbox.
 - **Local activity log + Control Center** - agents, tokens, API-equivalent cost estimates, approvals, time savings. Nothing leaves your machine.
 - **Quality gates, project memory templates, modes ECO / BALANCED / MAX**, English by default, Slovak via config.
+
+## Agents
+| Agent | Department | Reports to | What it does |
+|---|---|---|---|
+| `cto-advisor` | Board | CEO | Read-only expert for hard cases, always behind your approval |
+| `solution-architect` | Management | CEO | Plans, architecture, data and SharePoint design |
+| `code-reviewer` | Management | CEO | Independent code and performance review |
+| `security-reviewer` | Security | CEO | Security, red-team and GDPR review |
+| `business-analyst` | Business | solution-architect | Requirements, processes, cost and licensing |
+| `m365-developer` | Engineering | solution-architect | SharePoint / SPFx, Graph, integrations |
+| `power-automate-specialist` | Engineering | solution-architect | Power Automate / Power Platform |
+| `backend-developer` | Engineering | solution-architect | Backend, DevOps, data, performance |
+| `windows-developer` | Engineering | solution-architect | .NET / WinUI / WPF, Electron / Tauri, installers |
+| `android-developer` | Engineering | solution-architect | Kotlin / Jetpack, WebView, adb |
+| `ios-developer` | Engineering | solution-architect | Swift / SwiftUI / AppKit, menu-bar apps |
+| `qa-tester` | Quality | code-reviewer | Unit / integration / E2E tests, user simulation |
+| `git-manager` | Operations | CEO | Focused commits, branches, PRs; secret check; pushes only with approval |
+| `graphify-knowledge-manager` | Knowledge | CEO | Code graph and impact analysis |
+| `tech-writer` | Knowledge | CEO | User docs and handover |
+
+Every agent reports its own steps (`house.mjs progress`) so you and the CEO can see how far it is.
 
 ## Screenshots
 All screenshots show **synthetic demo data** (`house.mjs dashboard --demo`), never real telemetry.
@@ -50,7 +74,7 @@ cd ai-software-house
 ./install.sh --dry-run     # prints the plan, writes nothing
 ./install.sh               # installs into ~/.claude (backs everything up first)
 ```
-Flags: `--language en|sk`, `--statusline`, `--prefix aih-`, `--yes`, `--force`. Step by step and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
+Flags: `--language en|sk`, `--statusline`, `--prefix aih-`, `--yes`, `--force`, `--detect-models`, `--dashboard-autostart` (macOS, default off). Step by step and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md).
 
 The installer backs up every file it changes, never overwrites your own files (a name collision is skipped and reported),
 merges its hooks into `settings.json` without touching your other hooks or permissions, and adds one marked block to `CLAUDE.md`.
@@ -61,15 +85,40 @@ merges its hooks into `settings.json` without touching your other hooks or permi
 3. Verify: ask "what is the AI House status?" or run `/sh-status` - the session context starts with `[AI House]`.
 4. Optional: `/sh-report`, `/sh-review`. See [docs/MANUAL.md](docs/MANUAL.md).
 
-## Control Center (dashboard)
+## Open the Control Center
 ```bash
-node ~/.claude/ai-house/bin/house.mjs dashboard            # http://127.0.0.1:4520
-node ~/.claude/ai-house/bin/house.mjs dashboard --demo     # synthetic, read-only demo data (a banner says so)
+~/.claude/ai-house/bin/aih dashboard            # starts it in the background (if needed) and opens http://127.0.0.1:4520
+~/.claude/ai-house/bin/aih dashboard --status   # is it running?
+~/.claude/ai-house/bin/aih dashboard --stop     # stop it
+~/.claude/ai-house/bin/aih dashboard --foreground   # run in this terminal, Ctrl+C stops it
+~/.claude/ai-house/bin/aih dashboard --demo     # synthetic, read-only demo data (a banner says so)
 ```
+- **In Claude Code:** `/sh-dashboard` (starts it in the background if it is not running, then gives you the URL).
+- **Short command:** the installer prints an alias suggestion, e.g. `echo 'alias aih="$HOME/.claude/ai-house/bin/aih"' >> ~/.zshrc`, or put `~/.claude/ai-house/bin` on your `PATH`. Then: `aih dashboard`, `aih status`, `aih agents`, `aih report tokens`, `aih models`.
+- **How the background mode works:** `house.mjs dashboard --background` starts the server detached, writes `~/.claude/ai-house/state/dashboard.pid.json` and a log next to it, and is idempotent (a second call only prints the URL). `--stop` verifies that the pid really serves the Control Center before it stops it, so a reused pid is never killed. Uninstall stops it too.
+- **macOS autostart (optional, default off):** `./install.sh --dashboard-autostart` writes a user-level LaunchAgent (`~/Library/LaunchAgents/com.ai-software-house.dashboard.plist`, runs at login, listens on `127.0.0.1` only). The installer does not load it; it prints the `launchctl bootstrap` command, or it starts at your next login. `./install.sh --dashboard-autostart=off` or `./uninstall.sh` removes it.
+- **Linux autostart:** not installed automatically. Example `~/.config/systemd/user/ai-house-dashboard.service` (adjust the two paths, then `systemctl --user enable --now ai-house-dashboard`):
+```ini
+[Unit]
+Description=AI Software House Control Center (127.0.0.1 only)
+[Service]
+ExecStart=/usr/bin/node %h/.claude/ai-house/dashboard/server.mjs --no-open --pid-file %h/.claude/ai-house/state/dashboard.pid.json
+Restart=on-failure
+[Install]
+WantedBy=default.target
+```
+
 Local only (`127.0.0.1`), no dependencies, light and dark theme. Writes need a per-start random token; prompts and
 exports are token-gated; Host / Origin / content-type checks; CSP `default-src 'self'`. The read-only overview `GET /api/agents`
 is deliberately tokenless: the page polls it, it holds only aggregated metadata (no prompts, no file contents), and it is
 reachable only from `127.0.0.1` with an allow-listed Host header.
+
+## Plans & model availability
+Fable is optional: the shipped agents ask for `opus`, `sonnet` or `haiku` only (the `cto-advisor` uses `advisorModel`, default `opus`; Fable is an opt-in that always needs your approval).
+Which models you can use depends on your Claude plan. If an agent asks for a model your plan cannot use, Claude Code fails that agent call with `model_not_found` / `unrecognized_model` (HTTP 404) - it does **not** fall back by itself.
+- `./install.sh --detect-models` (or answer "y" to the interactive question; non-interactive installs and `--yes` never probe) runs `claude -p "Reply OK" --model <alias>` for haiku, sonnet, opus and fable (up to 4 tiny requests, 60 s timeout each), stores `availableModels` and a `modelMap` such as `{"opus": "sonnet"}` in `config.json` and renders each agent's `model:` through it. The map only goes to cheaper tiers (fable -> opus -> sonnet -> haiku). A probe that fails for another reason is "unknown" and keeps the model.
+- `aih models` shows availability and the map; `aih models set opus=sonnet` / `aih models reset` / `aih models detect` re-render the installed agents (backup + audit; agents you edited by hand are left alone; applies to new sessions).
+- The CEO rule: if an agent call still fails with a model error, retry once one tier lower, tell you in one line, and never switch to a more expensive model by itself.
 
 ## Modes
 - **ECO** - the CEO does most work itself, cheap models only.

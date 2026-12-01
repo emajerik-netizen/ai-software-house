@@ -45,6 +45,21 @@ test('demo: serves synthetic data only and never the real log', async () => {
   assert.ok(j.approvals.pending >= 1 && j.timeSavings.auto.some((t) => t.baseline_ms));
 });
 
+test('demo: running agents carry self-reports (history, ESTIMATED), one agent has none; git-manager is in the org', async () => {
+  const j = JSON.parse((await get('/api/agents')).text);
+  const by = (t) => j.live.agents.find((r) => r.agent_type === t && r.status === 'RUNNING');
+  const m = by('m365-developer'); assert.equal(m.progress.done, 3); assert.equal(m.progress.total, 5); assert.equal(m.progress.quality, 'ESTIMATED'); assert.equal(m.reports.length, 3);
+  assert.ok(by('backend-developer').progress.at && by('qa-tester').progress); assert.equal(by('git-manager').progress, undefined);
+  const gm = j.org.agents.find((a) => a.id === 'git-manager'); assert.deepEqual([gm.department, gm.reportsTo], ['operations', 'ceo']);
+  assert.equal(j.org.agents.length, 15);
+});
+
+test('demo: the page ships the report UI (column, supervisor section, CEO node) and Slovak strings', async () => {
+  const js = (await get('/agenti.js')).text; const sk = JSON.parse((await get('/i18n/sk.json')).text);
+  for (const k of ['Report', 'Reports from subordinates', 'no report', 'Report history ({0})', '{0} min ago']) { assert.ok(js.includes(k), k); assert.ok(sk[k], 'sk: ' + k); }
+  assert.ok(js.includes('ceoPseudo') && js.includes('repCell'));
+});
+
 test('demo: read-only - every write and the prompt/export reads are refused', async () => {
   const token = /name="aih-token" content="([0-9a-f]+)"/.exec(html)[1];
   const h = { 'Content-Type': 'application/json', 'X-AIH-Token': token };

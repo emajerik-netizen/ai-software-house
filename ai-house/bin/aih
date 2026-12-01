@@ -1,0 +1,35 @@
+#!/bin/sh
+# aih - short launcher for the AI Software House CLI (installed by the AI House installer).
+#   aih dashboard [--stop|--status|--foreground|--port N|--no-open|--demo]   Control Center (default: background + open browser)
+#   aih status | agents | report <kind> | progress ... | item ... | approval ... | mode ...   same as house.mjs
+NODE="{{NODE}}"
+HOUSE="{{AIH}}/bin/house.mjs"
+if [ ! -x "$NODE" ]; then
+  NODE="$(command -v node 2>/dev/null)" || { echo "aih: Node.js was not found. Re-run the AI House installer." >&2; exit 1; }
+fi
+usage() {
+  cat <<'USAGE'
+aih - AI Software House launcher
+
+  aih dashboard            open the Control Center (starts it in the background if needed)
+  aih dashboard --stop     stop the background Control Center
+  aih dashboard --status   show whether it runs
+  aih dashboard --foreground   run it in this terminal (Ctrl+C stops it)
+  aih status               short status (mode, activity log, running agents)
+  aih agents               running agents and their last progress report
+  aih report <tokens|cost|agents|time|score|improve> [--days N]
+  aih models               model availability and map (aih models set opus=sonnet | reset | detect)
+  aih help                 this text
+
+Every other command is passed to house.mjs (item, approval, mode, progress, baseline, ...).
+USAGE
+}
+case "${1:-help}" in
+  help|-h|--help) usage ;;
+  dashboard)
+    shift; mode=bg
+    for a in "$@"; do case "$a" in --foreground) mode=fg ;; --stop|--status|--background|--demo) mode=raw ;; esac; done
+    if [ "$mode" = bg ]; then exec "$NODE" "$HOUSE" dashboard --background "$@"; fi
+    exec "$NODE" "$HOUSE" dashboard "$@" ;;
+  *) exec "$NODE" "$HOUSE" "$@" ;;
+esac

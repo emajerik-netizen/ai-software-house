@@ -63,8 +63,51 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     }
     return h('span', { class: 'ag-eta ag-eta-na', title: e.reason || T('estimate unavailable') }, T('estimate unavailable'), opts.reason === false ? null : h('small', null, e.reason || ''));
   };
+  // ---- agent self-reports ("step n/m - text"): the agent's own estimate, not a measurement and not a percentage ----
+  const TF = (key, ...a) => T(key).replace(/\{(\d)\}/g, (_, i) => a[Number(i)]);
+  const STALE_REP_MS = 10 * 60000;
+  const REP_TIP = T('self-report of the agent, not a measurement');
+  const ageText = (iso) => {
+    const t = Date.parse(iso); if (isNaN(t)) return NA;
+    const m = Math.floor(Math.max(0, Date.now() - t) / 60000);
+    return m < 1 ? T('< 1 min ago') : m < 60 ? TF('{0} min ago', m) : TF('{0} h {1} min ago', Math.floor(m / 60), m % 60);
+  };
+  const repStale = (iso) => { const t = Date.parse(iso); return !isNaN(t) && Date.now() - t > STALE_REP_MS; };
+  const stepOf = (p) => (num(p.done) != null && num(p.total) != null ? p.done + '/' + p.total : num(p.done) != null ? String(p.done) : '');
+  const repLine = (p) => { const n = stepOf(p); return (n ? T('step ') + n + (p.text ? ' - ' : '') : '') + (p.text || (n ? '' : T('no text'))); };
+  const repShort = (p) => { const n = stepOf(p); return (n ? n + ' · ' : '') + (p.text || ''); };
+  const latestRep = (r) => (r && r.progress && r.progress.at ? r.progress : null);
+  const ageEl = (p, stale) => h('span', { class: 'ag-rep-age', 'data-rep-at': p.at }, ageText(p.at), stale === false ? null : h('span', { class: 'ag-rep-stale ag-chip ag-c-amber', hidden: !repStale(p.at) }, T('no report for a long time')));
+  const repQ = () => h('span', { class: 'ag-q ag-q-estimated', title: REP_TIP }, 'ESTIMATED');
+  const repBlock = (p) => h('div', { class: 'ag-rep', title: REP_TIP }, h('span', { class: 'ag-rep-t' }, repLine(p)), h('span', { class: 'ag-rep-m' }, ageEl(p), ' ', repQ()));
+  const repCell = (r) => {
+    if (r.status !== 'RUNNING') return NA;
+    const p = latestRep(r);
+    return p ? repBlock(p) : h('span', { class: 'ag-faint' }, T('no report'));
+  };
+  const openRep = new Set();
+  const repHist = (r) => {
+    const list = (r.reports || []).slice().reverse();
+    if (list.length < 2) return null;
+    const key = (r.agent_id || r.session_id || '') + '|' + (r.started || '');
+    return h('details', { class: 'ag-rephist', open: openRep.has(key), ontoggle: (e) => { if (e.target.open) openRep.add(key); else openRep.delete(key); } },
+      h('summary', null, TF('Report history ({0})', list.length)),
+      h('ul', null, list.map((x) => h('li', null, h('span', { class: 'ag-rep-t' }, repLine(x)), h('span', { class: 'ag-faint' }, ' · ' + fmtT(x.at) + ' · '), h('span', { class: 'ag-faint', 'data-rep-at': x.at }, ageText(x.at))))));
+  };
+  // running subordinates (reportsTo, recursive) and their latest report
+  const reportsToOf = (a) => [].concat(a.reportsTo || []).flatMap((x) => String(x).split(/[,\s]+/)).filter(Boolean);
+  function subsOf(id, d) {
+    const all = (d.org && d.org.agents) || [], seen = new Set([id]), out = [], queue = [id];
+    while (queue.length) { const cur = queue.shift(); for (const a of all) if (!seen.has(a.id) && reportsToOf(a).includes(cur)) { seen.add(a.id); queue.push(a.id); for (const r of runningOf(a, d)) out.push({ a, r, p: latestRep(r) }); } }
+    return out.sort((x, y) => (Date.parse(y.p ? y.p.at : 0) || 0) - (Date.parse(x.p ? x.p.at : 0) || 0));
+  }
   const tickDur = () => {
     if (!st.body) return;
+    st.body.querySelectorAll('[data-rep-at]').forEach((n) => {
+      const iso = n.getAttribute('data-rep-at'), v = ageText(iso), tn = n.firstChild;
+      if (tn && tn.nodeType === 3) { if (tn.nodeValue !== v) tn.nodeValue = v; } else if (!n.firstChild) n.textContent = v;
+      const sx = n.querySelector('.ag-rep-stale'); if (sx) sx.hidden = !repStale(iso);
+    });
     st.body.querySelectorAll('[data-live-start]').forEach((n) => { const v = liveDur(n.getAttribute('data-live-start')); if (n.textContent !== v) n.textContent = v; });
     st.body.querySelectorAll('[data-eta-start]').forEach((n) => { const v = etaText(n.getAttribute('data-eta-start'), Number(n.getAttribute('data-eta-typ'))); if (n.textContent !== v) n.textContent = v; });
   };
@@ -249,14 +292,14 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const L = d.live || { sessions: [], agents: [], recent: [] };
     const sCols = [{ h: T('Project') }, { h: 'Model' }, { h: T('State') }, { h: T('Start') }, { h: T('Last activity') }, { h: T('Duration') }, { h: T('Prompts'), num: 1 }, { h: T('Agents'), num: 1 }, { h: T('Tokens'), num: 1 }];
     const runCols = [{ h: T('Agent type') }, { h: T('Project') }, { h: T('Description') }, { h: 'Model' }, { h: T('State') }, { h: T('Start') }, { h: T('Duration') }];
-    const liveCols = [...runCols, { h: T('Estimate') }];
+    const liveCols = [...runCols, { h: T('Estimate') }, { h: T('Report') }];
     const rateCols = [...runCols, { h: T('Rating 1-5') }];
     const runRow = (r) => [r.agent_type || T('(built-in / unknown)'), r.project || NA, r.description || NA, r.model || NA, chip(r.status), fmtT(r.started || r.finished), durCell(r)];
     return [
       card(T('Active sessions'), 'MEASURED', table(sCols, (L.sessions || []).map((s) => [s.project || NA, s.model || NA, chip(s.status), fmtT(s.started), fmtT(s.lastActivity), s.status === 'RUNNING' ? durCell(s) : fmtDur(Date.parse(s.lastActivity) - Date.parse(s.started)), fmtN(s.prompts), fmtN(s.agents), fmtTok(s.usage && s.usage.total)]), T('Active sessions'))),
-      card(T('Agent runs (RUNNING, STALE, UNKNOWN)'), 'MEASURED', table(liveCols, (L.agents || []).map((r) => [...runRow(r), etaEl(r, { dash: true })]), T('Agent runs'))),
+      card(T('Agent runs (RUNNING, STALE, UNKNOWN)'), 'MEASURED', table(liveCols, (L.agents || []).map((r) => [...runRow(r), etaEl(r, { dash: true }), repCell(r)]), T('Agent runs'))),
       card(T('Recently completed runs'), 'MEASURED', table(rateCols, (L.recent || []).map((r) => [...runRow(r), rateForm(r)]), T('Completed runs'))),
-      h('p', { class: 'ag-faint' }, T('Percentage progress is not shown - Claude Code does not report measurable agent steps, only state and duration. The remaining-time estimate is only the median of completed runs.')),
+      h('p', { class: 'ag-faint' }, T('Percentage progress is not shown - Claude Code does not report measurable agent steps, only state and duration. The remaining-time estimate is only the median of completed runs. The report column is the agent\'s own step (n/m), not a measurement.')),
     ];
   };
 
@@ -267,15 +310,27 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     return a.stats && a.stats.runs > 0 ? 'IDLE' : 'NEVER';
   }
   function closeDetail() { const id = st.orgSel; st.orgSel = null; paint(); const n = id && st.body.querySelector('[data-node="' + CSS.escape(id) + '"]'); if (n) n.focus(); }
+  function subsSection(a, d) {
+    const subs = subsOf(a.id, d); if (!subs.length) return null;
+    return h('section', { class: 'ag-running ag-subs', 'aria-label': T('Reports from subordinates') }, h('h4', null, T('Reports from subordinates')),
+      h('ul', null, subs.map(({ a: sa, r, p }) => h('li', null, h('div', null, h('b', null, sa.id), h('span', { class: 'ag-faint' }, ' · ' + (r.project || NA))),
+        p ? repBlock(p) : h('div', { class: 'ag-faint' }, T('no report'))))));
+  }
   function detail(a, d) {
     const s = a.stats || {};
+    if (a.pseudo) return h('aside', { class: 'glass ag-detail', role: 'dialog', 'aria-label': T('Agent detail ') + a.id },
+      h('div', { class: 'ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
+      h('p', { class: 'ag-desc' }, (a.roles || []).join(' · ') || NA), subsSection(a, d) || h('p', { class: 'ag-faint' }, T('No subordinate agent is running right now.')));
     const row = (k, v, qq) => h('div', { class: 'ag-dr' }, h('dt', null, k, qq ? q(qq) : null), h('dd', null, v == null || v === '' ? NA : v));
     return h('aside', { class: 'glass ag-detail', role: 'dialog', 'aria-label': T('Agent detail ') + a.id },
       h('div', { class: 'ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
       h('p', { class: 'ag-desc' }, a.description || NA),
       runningOf(a, d).length ? h('section', { class: 'ag-running', 'aria-label': T('Running now') }, h('h4', null, T('Running now')),
         h('ul', null, runningOf(a, d).map((r) => h('li', null, h('div', null, h('b', null, r.project || NA), h('span', { class: 'ag-faint' }, ' · ' + (r.description || NA))),
-          h('div', { class: 'ag-run-m' }, h('span', null, T('running '), durCell(r)), etaEl(r)))))) : null,
+          h('div', { class: 'ag-run-m' }, h('span', null, T('running '), durCell(r)), etaEl(r)),
+          latestRep(r) ? repBlock(latestRep(r)) : h('div', { class: 'ag-faint' }, T('no report')),
+          repHist(r))))) : null,
+      subsSection(a, d),
       h('dl', null,
         row(T('State'), agentStatus(a, d) === 'NEVER' ? badge(T('not used yet'), 'faint') : chip(agentStatus(a, d))),
         row('Model', a.model), row('Effort', a.effort), row(T('Tools'), a.tools), row(T('Disallowed tools'), a.disallowedTools),
@@ -290,12 +345,18 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   VIEWS.org = (d) => {
     const O = d.org || { departments: [], people: [], agents: [], builtIn: [] };
     const owner = (O.people || []).find((p) => p.id === 'owner'), ceo = (O.people || []).find((p) => p.id === 'ceo');
+    const ceoPseudo = { id: 'ceo', name: ceo ? ceo.name : 'CEO / Chief Orchestrator', roles: ceo ? ceo.roles : [], pseudo: true };
     const nodeEta = (a, d2) => { const rs = runningOf(a, d2); if (!rs.length) return null; const r = rs.slice().sort((x, y) => Date.parse(x.started) - Date.parse(y.started))[0]; return h('small', { class: 'ag-node-eta' }, etaEl(r)); };
+    const nodeProg = (a) => {
+      const ps = runningOf(a, d).map(latestRep).filter(Boolean).sort((x, y) => Date.parse(y.at) - Date.parse(x.at)); if (!ps.length) return null;
+      return h('small', { class: 'ag-node-prog', title: repLine(ps[0]) + ' (' + REP_TIP + ')' }, repShort(ps[0]));
+    };
+    const subBadge = (a) => { const n = subsOf(a.id, d).filter((x) => x.p).length; return n ? h('em', { class: 'ag-subbadge', title: TF('{0} active subordinates are reporting progress', n), 'aria-label': TF('{0} active subordinates are reporting progress', n) }, '↳ ' + n) : null; };
     const node = (a) => {
       const sx = agentStatus(a, d);
       return h('button', { type: 'button', class: 'ag-node ag-n-' + sx.toLowerCase() + (st.orgSel === a.id ? ' on' : ''), 'data-node': a.id, 'aria-pressed': String(st.orgSel === a.id), 'aria-label': (a.name || a.id) + ' – ' + (sx === 'RUNNING' ? T('running') : sx === 'IDLE' ? T('idle') : T('not used yet')),
         onclick: () => { st.orgSel = st.orgSel === a.id ? null : a.id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } },
-        h('i', { 'aria-hidden': 'true' }), h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), nodeEta(a, d)));
+        h('i', { 'aria-hidden': 'true' }), h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), nodeEta(a, d), nodeProg(a), subBadge(a)));
     };
     const onlyActive = st.orgMode === 'active';
     const agents = (O.agents || []).filter((a) => !onlyActive || agentStatus(a, d) === 'RUNNING');
@@ -303,19 +364,22 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const known = new Set((O.departments || []).map((x) => x.id));
     const rest = agents.filter((a) => !known.has(a.department));
     if (rest.length) deps.push({ dp: { id: 'unassigned', name: T('Unassigned') }, list: rest });
-    const sel = (O.agents || []).find((a) => a.id === st.orgSel);
+    const sel = st.orgSel === 'ceo' ? ceoPseudo : (O.agents || []).find((a) => a.id === st.orgSel);
     const isInt = (b) => b.internal === true || /^internal/.test(String(b.id));
     const internal = (O.builtIn || []).filter(isInt), builtOnly = (O.builtIn || []).filter((b) => !isInt(b));
     const biTable = (list, label) => table([{ h: 'Typ' }, { h: T('Runs'), num: 1 }, { h: T('Completed'), num: 1 }, { h: T('Tokens'), num: 1 }, { h: T('Projects') }, { h: T('Last run') }],
       list.map((b) => [h('span', { class: isInt(b) ? null : 'ag-warnname' }, b.id === 'unknown' ? T('unknown (no type)') : b.id), fmtN(b.runs), fmtN(b.done), fmtTok(b.usage && b.usage.total), Object.keys(b.projects || {}).join(', ') || NA, fmtT(b.lastRun)]), label);
     const person = (p, fallback) => h('div', { class: 'ag-person' }, h('b', null, p ? p.name : fallback), p && p.roles ? h('small', null, p.roles.join(' · ')) : null);
+    const ceoBtn = () => { const n = subsOf('ceo', d).filter((x) => x.p).length; return h('button', { type: 'button', class: 'ag-person ag-person-btn' + (st.orgSel === 'ceo' ? ' on' : ''), 'data-node': 'ceo', 'aria-pressed': String(st.orgSel === 'ceo'), 'aria-label': ceoPseudo.name + T(' - detail and reports from subordinates'),
+      onclick: () => { st.orgSel = st.orgSel === 'ceo' ? null : 'ceo'; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } },
+      h('b', null, ceoPseudo.name), ceo && ceo.roles ? h('small', null, ceo.roles.join(' · ')) : null, n ? h('em', { class: 'ag-subbadge', title: TF('{0} active subordinates are reporting progress', n) }, '↳ ' + n) : null); };
     return [
       h('div', { class: 'ag-bar' },
         h('div', { class: 'seg', role: 'group', 'aria-label': T('Organization view') }, [['tree', T('Hierarchy')], ['active', T('Active agents')]].map(([id, l]) => h('button', { type: 'button', 'aria-pressed': String(st.orgMode === id), onclick: () => { st.orgMode = id; paint(); } }, l))),
         h('span', { class: 'ag-legend' }, h('span', { class: 'ag-chip ag-c-green' }, h('i'), T('running')), h('span', { class: 'ag-chip ag-c-slate' }, h('i'), T('idle (already ran)')), h('span', { class: 'ag-chip ag-c-faint' }, h('i'), T('not used yet')))),
       h('div', { class: 'ag-orgwrap' + (sel ? ' with-detail' : '') },
         h('div', { class: 'glass ag-org', 'aria-label': T('Organization chart') },
-          h('div', { class: 'ag-top' }, person(owner, 'Human Owner'), h('span', { class: 'ag-vline' }), person(ceo, 'CEO / Chief Orchestrator')),
+          h('div', { class: 'ag-top' }, person(owner, 'Human Owner'), h('span', { class: 'ag-vline' }), ceoBtn()),
           h('span', { class: 'ag-vline' }),
           deps.length ? h('div', { class: 'ag-deps' }, deps.map(({ dp, list }) => h('div', { class: 'ag-dep' }, h('h4', null, dp.name || dp.id), list.length ? list.map(node) : h('p', { class: 'ag-faint' }, T('no agents'))))) : empty(onlyActive ? T('No named agent is running right now.') : T('No agents in ~/.claude/agents.'))),
         sel ? detail(sel, d) : null),

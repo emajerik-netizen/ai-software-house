@@ -2,6 +2,7 @@
 // AI Software House CLI - deterministic overviews from the local activity log (no LLM, no network).
 //   house.mjs status | report <tokens|cost|agents|efficiency|fable|time|score|improve> [--days N] | graph
 //   house.mjs dashboard [--port N] [--no-open] [--demo]   start the standalone Control Center on 127.0.0.1 (--demo = synthetic, read-only)
+//   house.mjs dashboard --background | --stop | --status   detach (pid file in state/), stop it, or show whether it runs
 //   house.mjs agent register <name> --dept <id> --level <n> [--reports-to <id>]
 //   house.mjs fable-outcome <task_id> success|partial|fail [note] | baseline <task_id> <minutes> [source]
 //   house.mjs benchmark add <json>      (result of a with/without Graphify comparison)
@@ -9,13 +10,17 @@
 //   house.mjs item done <id> success|partial|fail|cancelled [--attempts N] [--escalation "<why>"] | item list
 //   house.mjs approval request <kind> "<title>" --reason ".." [--benefit ..] [--risks ..] [--scope ..] [--alternatives ..]
 //   house.mjs approval get <id> | approval list
+//   house.mjs progress --agent <name> <done>/<total> "<step>"   (an agent reports its step to the supervisor)
+//   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
+//   house.mjs models | models set opus=sonnet [fable=opus] | models reset | models detect   (model availability and the agent model map)
 //   house.mjs mode ECO|BALANCED|MAX | rate <agent_run_id> 1-5 [note]
-import { writeFileSync, renameSync, existsSync } from 'node:fs';
+import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
+import { TIERS, probeModel, buildMap, cleanMap } from '../lib/models.mjs';
 import { projectOf } from '../hooks/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,7 +34,46 @@ if (cmd === 'dashboard') {
   // installed layout: <root>/ai-house/bin -> dashboard is shipped next to it in <root>/ai-house/dashboard
   const installed = join(here, '..', 'dashboard', 'server.mjs');
   const entry = existsSync(installed) ? installed : args[0];
-  const pass = [entry]; const port = flag('port'); if (port) pass.push('--port', port); if (process.argv.includes('--no-open')) pass.push('--no-open'); if (process.argv.includes('--demo')) pass.push('--demo');
+  const has = (n) => process.argv.includes('--' + n);
+  const pass = [entry]; const port = flag('port'); if (port) pass.push('--port', port); if (has('no-open')) pass.push('--no-open'); if (has('demo')) pass.push('--demo');
+  const pidFile = join(ROOT, 'state', 'dashboard.pid.json');
+  const readPid = () => { try { return JSON.parse(readFileSync(pidFile, 'utf8')); } catch { return null; } };
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  // a server counts as ours only if the pid is alive AND the URL serves the Control Center page (guards against pid reuse)
+  const probe = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && (await r.text()).includes('aih-token'); } catch { return false; } };
+  const running = async () => { const j = readPid(); if (j && Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url)) return j; if (j) { try { rmSync(pidFile, { force: true }); } catch { /* ignore */ } } return null; };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const openUrl = (url) => { if (has('no-open') || config().dashboard?.openBrowser === false) return; try { spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* ignore */ } };
+  if (has('stop')) {
+    const j = readPid();
+    if (!j) { console.log('Control Center is not running (no pid file).'); process.exit(0); }
+    if (Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url)) {
+      process.kill(j.pid, 'SIGTERM');
+      for (let i = 0; i < 40 && alive(j.pid); i++) await sleep(100);
+      try { rmSync(pidFile, { force: true }); } catch { /* ignore */ }
+      console.log(alive(j.pid) ? 'Sent SIGTERM, the server is still shutting down.' : 'Control Center stopped.'); process.exit(0);
+    }
+    try { rmSync(pidFile, { force: true }); } catch { /* ignore */ }
+    console.log('Control Center was not running (stale pid file removed).'); process.exit(0);
+  }
+  if (has('status')) { const j = await running(); console.log(j ? `Control Center running: ${j.url} (pid ${j.pid})` : 'Control Center is not running.'); process.exit(j ? 0 : 3); }
+  if (has('background')) {
+    const cur = await running();
+    if (cur) { console.log(`Control Center already running: ${cur.url}`); openUrl(cur.url); process.exit(0); }
+    mkdirSync(dirname(pidFile), { recursive: true });
+    const logFile = join(ROOT, 'state', 'dashboard.log'); const fd = openSync(logFile, 'a');
+    const child = spawn(process.execPath, [...pass, '--pid-file', pidFile, '--no-open'], { detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, AI_HOUSE_ROOT: ROOT } });
+    let exited = null; child.on('exit', (c) => { exited = c ?? 1; });
+    let info = null;
+    for (let i = 0; i < 80 && !info && exited === null; i++) { await sleep(100); const j = readPid(); if (j && j.pid === child.pid) info = j; }
+    if (!info) {
+      let tail = ''; try { tail = readFileSync(logFile, 'utf8').trim().split('\n').slice(-3).join('\n'); } catch { /* ignore */ }
+      console.error('Control Center did not start' + (exited !== null ? ` (exit ${exited})` : ' in time') + (tail ? ':\n' + tail : '.')); try { child.kill('SIGTERM'); } catch { /* ignore */ } process.exit(1);
+    }
+    child.unref();
+    console.log(`Control Center started in the background: ${info.url} (pid ${info.pid}; stop with: house.mjs dashboard --stop)`);
+    openUrl(info.url); process.exit(0);
+  }
   const child = spawn(process.execPath, pass, { stdio: 'inherit', env: { ...process.env, AI_HOUSE_ROOT: ROOT } });
   child.on('exit', (code) => process.exit(code ?? 0));
   process.on('SIGINT', () => child.kill('SIGINT'));
@@ -106,6 +150,41 @@ if (cmd === 'status') {
   if (sub === 'request') { const [kind, ...t] = rest; const a = M.approvalRequest({ kind, title: t.filter((x, i) => !x.startsWith('--') && !(t[i - 1] || '').startsWith('--')).join(' '), reason: flag('reason'), benefit: flag('benefit'), risks: flag('risks'), scope: flag('scope'), alternatives: flag('alternatives'), project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID }); out.push(`${a.id} PENDING - the owner decides in the Control Center (house.mjs dashboard) -> Approvals, or directly in the chat.`); }
   else if (sub === 'get') { const a = manual().approvals.find((x) => x.id === rest[0]); out.push(a ? `${a.id} ${a.status}${a.decisionNote ? ' - ' + a.decisionNote : ''}` : 'does not exist'); }
   else { const v = approvalsView(m); out.push(`Pending: ${v.pending}`); for (const a of v.requests.slice(0, 15)) out.push(`  ${a.id} ${a.status} ${a.kind} · ${a.title}`); }
+} else if (cmd === 'progress') {
+  // an agent reports its own step to the supervisor: house.mjs progress --agent <name> <done>/<total> "<step>"
+  const agent = flag('agent'); const pos = rest.filter((x, i) => !x.startsWith('--') && !(rest[i - 1] || '').startsWith('--'));
+  const all = [sub, ...pos].filter((x) => x && !x.startsWith('--') && x !== agent);
+  const frac = all.find((x) => /^\d+\/\d+$/.test(x)); const text = all.filter((x) => x !== frac).join(' ');
+  if (!agent || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(agent)) { console.error('missing or invalid --agent <name>'); process.exit(2); }
+  const [done, total] = frac ? frac.split('/').map(Number) : [null, null];
+  const { emit } = await import('../hooks/lib.mjs');
+  emit({ type: 'agent.progress', session_id: process.env.CLAUDE_CODE_SESSION_ID, agent_type: agent, project: projectKey(process.cwd()), source: 'agent-report', quality: 'ESTIMATED',
+    meta: { done: done ?? undefined, total: total ?? undefined, text: (text || '').replace(/\s+/g, ' ').slice(0, 100) } });
+  out.push('OK - progress recorded');
+} else if (cmd === 'agents') {
+  const run = m.runs.filter((r) => r.status === 'RUNNING');
+  out.push(`Running agents: ${run.length}`);
+  for (const r of run) out.push(`  ${r.agent_type} · ${r.project} · running ${min(Date.now() - Date.parse(r.started))}${r.progress ? ` · step ${r.progress.done ?? '?'}/${r.progress.total ?? '?'} - ${r.progress.text} (${min(Date.now() - Date.parse(r.progress.at))} ago, agent self-report)` : ' · no report'}`);
+} else if (cmd === 'models') {
+  const c = config();
+  const show = () => {
+    const av = c.availableModels || {}; const map = c.modelMap || {};
+    out.push('Models (cheapest -> most expensive): availability on your plan' + (c.availableModels ? '' : ' - not detected yet (run: aih models detect)'));
+    for (const t of TIERS) out.push(`  ${t.padEnd(7)} ${av[t] || 'not checked'}${map[t] ? `  -> agents that ask for ${t} use ${map[t]}` : ''}`);
+    out.push(Object.keys(map).length ? 'Model map: ' + Object.entries(map).map(([k, v]) => `${k}=${v}`).join(', ') : 'Model map: empty (every agent uses the model written in its file)');
+  };
+  const report = (r) => { for (const x of r.changed) out.push(`  ${x.name}: ${x.from} -> ${x.to}`); for (const x of r.skipped) out.push(`  ${x.name}: kept ${x.model} (${x.reason})`); out.push(`Applies to new sessions (${r.restartNeeded}).`); };
+  if (!sub) show();
+  else if (sub === 'set') {
+    const pairs = rest.filter((x) => x.includes('=')); if (!pairs.length) { console.error('usage: models set opus=sonnet [fable=opus]'); process.exit(2); }
+    const next = { ...(c.modelMap || {}) }; for (const p of pairs) { const [k, v] = p.split('='); next[k] = v; }
+    cleanMap(next); report(M.setModelMap(next, 'cli'));
+  } else if (sub === 'reset') report(M.setModelMap({}, 'cli'));
+  else if (sub === 'detect') {
+    out.push('Probing models with your own `claude` CLI (up to 4 tiny requests)...');
+    const av = {}; for (const t of TIERS) { av[t] = probeModel(t); out.push(`  ${t.padEnd(7)} ${av[t]}`); }
+    report(M.setModelMap(buildMap(av), 'cli', { availability: av }));
+  } else { console.error('usage: models | models set a=b | models reset | models detect'); process.exit(2); }
 } else if (cmd === 'mode') { const c = M.setConfig({ mode: sub }, 'ceo'); out.push('Mode: ' + c.mode + ' (applies immediately in this conversation, new sessions load it on start)'); }
 else if (cmd === 'rate') { M.setRating(sub, rest[0], rest.slice(1).join(' ')); out.push('Rating recorded.'); }
 else { out.push('Unknown command. See the header of this file.'); }

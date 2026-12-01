@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync, exi
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
+import { cleanMap, applyMap, frontmatterModel } from './models.mjs';
 
 const HOME = homedir();
 export const ROOT = process.env.AI_HOUSE_ROOT || join(HOME, '.claude', 'ai-house');
@@ -132,6 +133,30 @@ export function setAgentModel(name, model, by = 'owner') {
   audit('agent.model', { agent: name, from: prev, to: model, sha_before: sha(s), sha_after: sha(next) }, by);
   const bk = backup(f, 'agent', name); writeAtomic(f, next);
   return { name, from: prev, to: model, backup: bk, restartNeeded: 'a new Claude Code session' };
+}
+// Model map (config.modelMap): re-renders the installed agents' `model:` from the base models recorded by the installer
+// (models-base.json) through the map. Agents the owner changed by hand are left alone. Backup + audit per agent.
+export function setModelMap(mapIn, by = 'owner', { availability } = {}) {
+  let map; try { map = cleanMap(mapIn); } catch (e) { fail(e.message); }
+  const cfg = readJson(CONFIG, {}); const prev = (() => { try { return cleanMap(cfg.modelMap); } catch { return {}; } })();
+  const base = readJson(join(ROOT, 'models-base.json'), {}); const manifestFile = join(ROOT, 'install-manifest.json'); const man = readJson(manifestFile, null);
+  const full = (t) => createHash('sha256').update(t).digest('hex');
+  const changed = [], skipped = [];
+  for (const [name, baseModel] of Object.entries(base)) {
+    if (!NAME_RE.test(name)) continue; const f = agentFile(name); if (!existsSync(f)) continue;
+    const before = readFileSync(f, 'utf8'); const cur = frontmatterModel(before) || 'inherit';
+    const want = applyMap(baseModel, map), wasWant = applyMap(baseModel, prev);
+    if (cur === want) continue;
+    if (cur !== wasWant) { skipped.push({ name, model: cur, reason: 'changed by hand' }); continue; }
+    if (!MODELS.includes(want)) continue;
+    setAgentModel(name, want, by);
+    const after = readFileSync(f, 'utf8'); changed.push({ name, from: cur, to: want });
+    const entry = man?.files?.find((x) => x.path === 'agents/' + name + '.md'); if (entry && entry.sha256 === full(before)) entry.sha256 = full(after);
+  }
+  if (man && changed.length) writeAtomic(manifestFile, man);
+  const next = { ...cfg, modelMap: map }; if (availability) next.availableModels = availability;
+  audit('config.modelMap', { before: prev, after: map }, by); backup(CONFIG, 'config'); writeAtomic(CONFIG, next);
+  return { map, changed, skipped, restartNeeded: 'a new Claude Code session' };
 }
 export function setAgentActive(name, active, by = 'owner') {
   if (!NAME_RE.test(name)) fail('invalid agent name');

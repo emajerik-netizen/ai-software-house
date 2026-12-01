@@ -1,0 +1,128 @@
+// aih launcher, dashboard --background / --stop / --status, optional macOS LaunchAgent. Always in a temporary HOME.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync, spawn } from 'node:child_process';
+import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { REPO, tempHome, run, seedClaude, snapshot } from './helpers.mjs';
+import { launchAgentPlist, launchAgentPath, LAUNCH_AGENT_LABEL } from '../scripts/launch-agent.mjs';
+
+const INSTALL = join(REPO, 'scripts', 'install.mjs'); const UNINSTALL = join(REPO, 'scripts', 'uninstall.mjs');
+const ENV = { AIH_SKIP_LAUNCHCTL: '1' };
+const stripBackups = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('backups/')));
+const fetchRoot = async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); return { status: r.status, text: await r.text() }; };
+
+function installed(extra = []) {
+  const home = tempHome(); const c = seedClaude(home); const original = snapshot(c);
+  const r = run(INSTALL, ['--yes', ...extra], { home, env: ENV }); assert.equal(r.code, 0, r.err + r.out);
+  return { home, c, original, out: r.out, aih: join(c, 'ai-house', 'bin', 'aih'), house: join(c, 'ai-house', 'bin', 'house.mjs') };
+}
+const aihRun = (ctx, args, env = {}) => { const r = spawnSync(ctx.aih, args, { encoding: 'utf8', timeout: 30000, env: { PATH: process.env.PATH, HOME: ctx.home, ...ENV, ...env } }); return { code: r.status, out: r.stdout || '', err: r.stderr || '' }; };
+
+test('install: aih launcher is executable, rendered with the node path, and the end of install.sh output says how to start it', () => {
+  const x = installed();
+  assert.ok(statSync(x.aih).mode & 0o111, 'executable');
+  const t = readFileSync(x.aih, 'utf8');
+  assert.ok(t.includes(`NODE="${process.execPath}"`) && t.includes(`HOUSE="${join(x.c, 'ai-house')}/bin/house.mjs"`) && !t.includes('{{'));
+  assert.match(x.out, /bin\/aih dashboard/); assert.match(x.out, /alias aih=/); assert.match(x.out, /\/sh-dashboard/);
+  const h = aihRun(x, ['help']); assert.equal(h.code, 0, h.err); assert.match(h.out, /aih dashboard/);
+  assert.equal(aihRun(x, []).code, 0, 'no args prints help');
+  const s = aihRun(x, ['status']); assert.equal(s.code, 0, s.err); assert.match(s.out, /AI House · mode/);
+  const a = aihRun(x, ['agents']); assert.equal(a.code, 0, a.err); assert.match(a.out, /Running agents: 0/);
+});
+
+test('aih falls back to node on PATH when the embedded node path vanished', () => {
+  const x = installed();
+  writeFileSync(x.aih, readFileSync(x.aih, 'utf8').replace(`NODE="${process.execPath}"`, 'NODE="/nonexistent/node"'), { mode: 0o755 });
+  const r = aihRun(x, ['status'], { PATH: dirname(process.execPath) + ':' + process.env.PATH }); assert.equal(r.code, 0, r.err + r.out);
+});
+
+test('background dashboard: start -> GET / 200 -> idempotent re-run -> status -> stop -> gone; uninstall is byte-identical', async () => {
+  const x = installed();
+  const pidFile = join(x.c, 'ai-house', 'state', 'dashboard.pid.json');
+  let url;
+  try {
+    const s = aihRun(x, ['dashboard', '--port', '0', '--no-open']); assert.equal(s.code, 0, s.err + s.out);
+    url = /(http:\/\/127\.0\.0\.1:\d+\/)/.exec(s.out)?.[1]; assert.ok(url, s.out);
+    const pid = JSON.parse(readFileSync(pidFile, 'utf8')); assert.equal(pid.url, url); assert.ok(pid.pid > 1);
+    const g = await fetchRoot(url); assert.equal(g.status, 200); assert.match(g.text, /name="aih-token"/);
+    const again = aihRun(x, ['dashboard', '--port', '0', '--no-open']); assert.equal(again.code, 0); assert.match(again.out, /already running/); assert.ok(again.out.includes(url));
+    assert.equal(JSON.parse(readFileSync(pidFile, 'utf8')).pid, pid.pid, 'no second server');
+    const st = aihRun(x, ['dashboard', '--status']); assert.equal(st.code, 0); assert.ok(st.out.includes(url));
+  } finally {
+    const stop = aihRun(x, ['dashboard', '--stop']); assert.equal(stop.code, 0, stop.err); assert.match(stop.out, /stopped/);
+  }
+  assert.ok(!existsSync(pidFile), 'pid file removed');
+  await assert.rejects(() => fetchRoot(url), 'server is gone');
+  assert.equal(aihRun(x, ['dashboard', '--status']).code, 3);
+  assert.match(aihRun(x, ['dashboard', '--stop']).out, /not running/);
+  const u = run(UNINSTALL, [], { home: x.home, env: ENV }); assert.equal(u.code, 0, u.err + u.out);
+  assert.deepEqual(stripBackups(snapshot(x.c)), x.original, 'uninstall restores the original tree byte-for-byte');
+});
+
+test('uninstall stops a still-running background dashboard and removes its pid/log files', async () => {
+  const x = installed();
+  const s = aihRun(x, ['dashboard', '--port', '0', '--no-open']); assert.equal(s.code, 0, s.err + s.out);
+  const url = /(http:\/\/127\.0\.0\.1:\d+\/)/.exec(s.out)[1];
+  const u = run(UNINSTALL, [], { home: x.home, env: ENV }); assert.equal(u.code, 0, u.err + u.out);
+  await assert.rejects(() => fetchRoot(url), 'uninstall stopped the server');
+  assert.deepEqual(stripBackups(snapshot(x.c)), x.original);
+});
+
+test('--stop never kills a process whose pid file is stale (pid reused by something that is not our dashboard)', async () => {
+  const x = installed();
+  const victim = spawn('sleep', ['30'], { stdio: 'ignore' });
+  try {
+    const pidFile = join(x.c, 'ai-house', 'state', 'dashboard.pid.json'); mkdirSync(dirname(pidFile), { recursive: true });
+    writeFileSync(pidFile, JSON.stringify({ pid: victim.pid, port: 1, url: 'http://127.0.0.1:1/', started: new Date().toISOString() }));
+    const r = aihRun(x, ['dashboard', '--stop']); assert.equal(r.code, 0); assert.match(r.out, /not running \(stale pid file removed\)/);
+    assert.doesNotThrow(() => process.kill(victim.pid, 0), 'the unrelated process is still alive');
+    assert.ok(!existsSync(pidFile));
+  } finally { victim.kill(); }
+});
+
+test('background start fails cleanly when the port is taken (no pid file left, exit 1)', async () => {
+  const x = installed();
+  const net = await import('node:net'); const srv = net.createServer(); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const r = aihRun(x, ['dashboard', '--port', String(srv.address().port), '--no-open']);
+    assert.equal(r.code, 1); assert.match(r.err, /did not start/); assert.match(r.err, /in use/);
+    assert.ok(!existsSync(join(x.c, 'ai-house', 'state', 'dashboard.pid.json')));
+  } finally { srv.close(); }
+});
+
+test('LaunchAgent plist: user-level content, escaped paths, no launchctl call, 127.0.0.1-only server', () => {
+  const p = launchAgentPlist({ node: '/opt/n&n/node', aih: '/opt/x/.claude/ai-house' });
+  assert.match(p, new RegExp(`<string>${LAUNCH_AGENT_LABEL}</string>`));
+  assert.ok(p.includes('<string>/opt/n&amp;n/node</string>') && p.includes('<string>/opt/x/.claude/ai-house/dashboard/server.mjs</string>'));
+  assert.ok(p.includes('<string>--no-open</string>') && /<key>RunAtLoad<\/key>\s*<true\/>/.test(p) && /<key>KeepAlive<\/key>\s*<false\/>/.test(p));
+  assert.equal(launchAgentPath('/h'), '/h/Library/LaunchAgents/' + LAUNCH_AGENT_LABEL + '.plist');
+  assert.match(readFileSync(join(REPO, 'dashboard', 'server.mjs'), 'utf8'), /server\.listen\(PORT, '127\.0\.0\.1'/);
+});
+
+test('install --dashboard-autostart: macOS writes the plist (never loaded) and uninstall removes it byte-exact; elsewhere it is skipped; default writes nothing', () => {
+  const none = installed(); assert.ok(!existsSync(launchAgentPath(none.home)), 'default OFF');
+  assert.match(run(INSTALL, ['--dry-run'], { home: none.home, env: ENV }).out, /LaunchAgent\): not installed/);
+  const x = installed(['--dashboard-autostart']);
+  const plist = launchAgentPath(x.home);
+  if (process.platform === 'darwin') {
+    assert.ok(existsSync(plist)); const t = readFileSync(plist, 'utf8');
+    assert.ok(t.includes(`<string>${process.execPath}</string>`) && t.includes(join(x.c, 'ai-house', 'dashboard', 'server.mjs')) && t.includes('dashboard.pid.json'));
+    assert.match(x.out, /LaunchAgent com\.ai-software-house\.dashboard written \(not loaded\)/);
+    const again = run(INSTALL, ['--yes', '--dashboard-autostart'], { home: x.home, env: ENV }); assert.equal(again.code, 0, again.err); assert.equal(readFileSync(plist, 'utf8'), t);
+    const u = run(UNINSTALL, [], { home: x.home, env: ENV }); assert.equal(u.code, 0, u.err + u.out);
+    assert.ok(!existsSync(plist), 'plist removed');
+    assert.deepEqual(stripBackups(snapshot(x.c)), x.original);
+    const y = installed(['--dashboard-autostart']); run(INSTALL, ['--yes', '--dashboard-autostart=off'], { home: y.home, env: ENV });
+    assert.ok(!existsSync(launchAgentPath(y.home)), '=off removes it');
+  } else {
+    assert.ok(!existsSync(plist)); assert.match(x.out, /macOS only/);
+  }
+});
+
+test('a foreign plist at the same path is never overwritten or removed', { skip: process.platform !== 'darwin' }, () => {
+  const home = tempHome(); seedClaude(home); const plist = launchAgentPath(home); mkdirSync(dirname(plist), { recursive: true }); writeFileSync(plist, 'foreign');
+  const r = run(INSTALL, ['--yes', '--dashboard-autostart'], { home, env: ENV }); assert.equal(r.code, 0, r.err); assert.match(r.out, /exists and was not created by this installer/);
+  assert.equal(readFileSync(plist, 'utf8'), 'foreign');
+  assert.equal(run(UNINSTALL, [], { home, env: ENV }).code, 0); assert.equal(readFileSync(plist, 'utf8'), 'foreign');
+});

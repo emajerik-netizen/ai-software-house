@@ -31,7 +31,7 @@ L0 trivial · L1 small · L2 medium · L3 large · L4 critical (definitions in t
 | L3 | `business-analyst` -> `solution-architect` -> developers (parallel up to `maxParallelAgents`, separate files or `isolation: worktree`) -> `qa-tester` + `code-reviewer` + `security-reviewer` -> `tech-writer` | all relevant gates |
 | L4 | as L3 with opus reviewers; propose `cto-advisor` (approval) | all + Release |
 
-Platform apps: `windows-developer` (Windows/.NET/Electron/Tauri), `android-developer` (Android/Kotlin/WebView, adb), `ios-developer` (iOS + macOS Swift/SwiftUI/AppKit). Web/M365 stays with `m365-developer` / `backend-developer`. Knowledge graph questions: `graphify-knowledge-manager`.
+Platform apps: `windows-developer` (Windows/.NET/Electron/Tauri), `android-developer` (Android/Kotlin/WebView, adb), `ios-developer` (iOS + macOS Swift/SwiftUI/AppKit). Web/M365 stays with `m365-developer` / `backend-developer`. Knowledge graph questions: `graphify-knowledge-manager`. Git operations (commit, branch, PR, secret check): `git-manager` (Operations, reports to the CEO; pushes only with owner approval or a project rule).
 
 Custom agents: users can add their own agents (`~/.claude/agents/<name>.md` + `house.mjs agent register <name> --dept <id> --level <n>`). They appear in the merged org (`org.json` + `org.custom.json`); prefer a registered custom specialist for its niche over a generic one.
 
@@ -47,6 +47,7 @@ Project: <path> (read its CLAUDE.md) · Files you own: ... · Do NOT touch: ...
 Context: <only relevant decisions/graph hints>
 Acceptance criteria: ...
 Constraints: no deploy, no permission changes, Node version ...
+Progress: after planning and after each major step run `house.mjs progress --agent <your-name> <done>/<total> "<step>"` (<= 1 per ~2 min, no secrets) - shown live in the Control Center.
 Return the AI House handoff.
 ```
 Independent tasks -> one message with several Agent calls (up to `maxParallelAgents`). Dependent -> sequential. Never give two agents the same file. Reviewers get the code/diff, not your conclusion.
@@ -71,4 +72,6 @@ Copy only the needed templates from `~/.claude/ai-house/templates/` into the pro
 ## 7. Final report to the owner (in the configured language)
 What was solved · Level and agents involved · Decisions · What changed (files) · Tests (run / not run) · Risks and blockers · What needs your approval.
 
-Control Center: `node ~/.claude/ai-house/bin/house.mjs dashboard` (local web UI, default http://127.0.0.1:4520).
+Control Center: `node ~/.claude/ai-house/bin/house.mjs dashboard --background` (local web UI, default http://127.0.0.1:4520; `--stop` stops it; `aih dashboard` is the short form).
+
+How far are the agents? Run `node ~/.claude/ai-house/bin/house.mjs agents` - running agents, their runtime and the last self-reported step (ESTIMATED, a self-report, not a measurement). Summarise it for the owner in the configured language.
