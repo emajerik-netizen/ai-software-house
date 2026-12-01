@@ -588,5 +588,19 @@
   "No subordinate agent is running right now.": "Momentálne nebeží žiadny podriadený agent.",
   "{0} active subordinates are reporting progress": "{0} aktívny podriadený hlási priebeh|{0} aktívni podriadení hlásia priebeh|{0} aktívnych podriadených hlási priebeh",
   " - detail and reports from subordinates": " – detail a hlásenia podriadených",
-  "Percentage progress is not shown - Claude Code does not report measurable agent steps, only state and duration. The remaining-time estimate is only the median of completed runs. The report column is the agent's own step (n/m), not a measurement.": "Percentuálny priebeh sa nezobrazuje – Claude Code nehlási merateľné kroky agenta, len stav a trvanie. Odhad zostávajúceho času je len medián z dokončených behov. Stĺpec „Hlásenie“ je vlastný krok agenta (n/m), nie meranie."
+  "Percentage progress is not shown - Claude Code does not report measurable agent steps, only state and duration. The remaining-time estimate is only the median of completed runs. The report column is the agent's own step (n/m), not a measurement.": "Percentuálny priebeh sa nezobrazuje – Claude Code nehlási merateľné kroky agenta, len stav a trvanie. Odhad zostávajúceho času je len medián z dokončených behov. Stĺpec „Hlásenie“ je vlastný krok agenta (n/m), nie meranie.",
+  "auto": "auto",
+  "Assigned automatically: {0}. Change: house.mjs assign {1} <department>": "Zaradené automaticky: {0}. Zmeniť: house.mjs assign {1} <oddelenie>",
+  "name contains \"{0}\"": "názov obsahuje „{0}“",
+  "description contains \"{0}\"": "popis obsahuje „{0}“",
+  "no keyword matched - default department": "nezhodlo sa žiadne kľúčové slovo – predvolené oddelenie",
+  "project {0}": "projekt {0}",
+  "plugin": "plugin",
+  "seen in runs only": "len z behov",
+  "Source": "Zdroj",
+  "Placement": "Zaradenie",
+  "your agents (~/.claude/agents)": "tvoji agenti (~/.claude/agents)",
+  "set manually (org.local.json)": "nastavené ručne (org.local.json)",
+  "configured in org.json": "nastavené v org.json",
+  "Also in": "Tiež v"
 }

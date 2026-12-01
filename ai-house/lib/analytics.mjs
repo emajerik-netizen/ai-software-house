@@ -2,10 +2,11 @@
 // Used by the CLI (bin/house.mjs) and the standalone Control Center dashboard. No network, no LLM.
 // Every metric carries a quality label: MEASURED | DERIVED | ESTIMATED | MANUAL | UNAVAILABLE.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, basename, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeConfig, DEFAULT_CONFIG, expandRoots } from './config-core.mjs';
 import { t } from './i18n.mjs';
+import { classifyAgent, leadOf, isBuiltinType, isInternalType, AGENT_ID_RE } from './classify.mjs';
 
 const HOME = homedir();
 export const ROOT = process.env.AI_HOUSE_ROOT || join(HOME, '.claude', 'ai-house');
@@ -59,29 +60,133 @@ export function loadEvents({ days = 30, since } = {}) {
 }
 
 // ---- agent configuration (frontmatter) + organization (org.json merged with org.custom.json) ----
-export function agentConfigs() {
+// Sources: ~/.claude/agents (user), <project>/.claude/agents (project; projects known from the activity log), enabled plugins (plugin, id "<plugin>:<agent>"),
+// agent types seen only in the activity log (telemetry) and Claude Code built-ins while they run (builtin).
+// Placement: org.json / org.custom.json > org.local.json override > automatic guess (classify.mjs).
+const MAX_AGENT_FILES = 200, MAX_AGENT_BYTES = 200 * 1024;
+const fileMemo = new Map(); // path -> { mtime, size, parsed }: a file is re-read only when it changed
+const NAME_PART = /^[\w .-]{1,80}$/;
+const TIER_IDS = ['top', 'senior', 'standard', 'light'];
+
+export function localOverrides() {
+  const j = readJson(join(ROOT, 'org.local.json'), {}); const o = j && typeof j === 'object' && j.overrides && typeof j.overrides === 'object' && !Array.isArray(j.overrides) ? j.overrides : {};
+  const out = {};
+  for (const [id, v] of Object.entries(o)) if (AGENT_ID_RE.test(id) && v && typeof v === 'object' && typeof v.department === 'string') out[id] = { department: v.department, reportsTo: typeof v.reportsTo === 'string' ? v.reportsTo : null };
+  return out;
+}
+
+// one agent .md file (LF or CRLF, optional BOM) -> fields; null when unreadable, oversized or without frontmatter
+function parseAgentFile(p) {
+  let st; try { st = statSync(p); } catch { return null; }
+  if (!st.isFile() || st.size > MAX_AGENT_BYTES) return null;
+  const memo = fileMemo.get(p); if (memo && memo.mtime === st.mtimeMs && memo.size === st.size) return memo.parsed;
+  let s; try { s = readFileSync(p, 'utf8'); } catch { return null; }
+  const m = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(s);
+  let parsed = null;
+  if (m) {
+    const fm = m[1]; const body = m[2] || '';
+    const get = (k) => (new RegExp(`^${k}:[ \\t]*(.+)$`, 'm').exec(fm) || [])[1]?.trim();
+    let description = get('description');
+    if (description && /^[|>][+-]?$/.test(description)) { // block scalar: the indented lines that follow
+      const after = fm.slice(fm.search(/^description:/m)).split(/\r?\n/).slice(1); const lines = [];
+      for (const l of after) { if (/^\s+\S/.test(l)) lines.push(l.trim()); else break; }
+      description = lines.join(' ').trim();
+    } else if (description) description = description.replace(/^(["'])(.*)\1$/, '$2');
+    parsed = { name: get('name'), description: description ? description.slice(0, 600) : description, model: get('model'), effort: get('effort'), tools: get('tools'), disallowedTools: get('disallowedTools'),
+      docsOnly: /docs-only/.test(fm), graphify: /Graphify-first/.test(body), protocol: /ai-house:protocol/.test(body), promptChars: body.length, modified: st.mtime.toISOString() };
+  }
+  fileMemo.set(p, { mtime: st.mtimeMs, size: st.size, parsed });
+  return parsed;
+}
+
+// project key ("group/name", same rule as hooks projectOf) -> folder that has .claude/agents; unresolvable keys are skipped silently
+function projectDirs(keys, cfg) {
+  const roots = expandRoots(cfg.projectRoots); const out = new Map();
+  for (const key of keys) {
+    if (typeof key !== 'string') continue;
+    const parts = key.split('/'); if (!parts.length || parts.length > 2 || parts.some((x) => x === '..' || x === '.' || !NAME_PART.test(x))) continue;
+    const name = parts[parts.length - 1]; const cands = [];
+    if (parts.length === 2) { const r = roots.find((x) => x.group === parts[0]); if (r) cands.push(join(r.abs, name)); }
+    if (parts.length === 1 || parts[0] === 'other') { for (const r of roots) cands.push(join(r.abs, name)); cands.push(join(HOME, name)); }
+    for (const c of cands) { try { if (statSync(join(c, '.claude', 'agents')).isDirectory()) { out.set(key, c); break; } } catch { /* missing */ } }
+  }
+  return out;
+}
+
+// agent folders of installed plugins that are enabled (enabledPlugins in settings.json; a missing entry counts as enabled)
+function pluginAgentDirs() {
+  const inst = readJson(join(HOME, '.claude', 'plugins', 'installed_plugins.json'), null); const out = [];
+  if (!inst || !inst.plugins || typeof inst.plugins !== 'object') return out;
+  const enabled = readJson(join(HOME, '.claude', 'settings.json'), {}).enabledPlugins;
+  for (const [key, list] of Object.entries(inst.plugins)) {
+    if (enabled && typeof enabled === 'object' && enabled[key] === false) continue;
+    const plugin = key.split('@')[0]; if (!NAME_PART.test(plugin)) continue;
+    const e = Array.isArray(list) ? list[list.length - 1] : null; if (!e || typeof e.installPath !== 'string') continue;
+    out.push({ plugin, dir: join(resolve(e.installPath), 'agents') });
+  }
+  return out;
+}
+
+const listMd = (dir) => { try { return readdirSync(dir).filter((f) => f.endsWith('.md')).sort(); } catch { return []; } };
+
+export function agentConfigs({ runs = [], projects = [] } = {}) {
   const org = readJson(join(ROOT, 'org.json'), { nodes: [], departments: [] });
   const custom = readJson(join(ROOT, 'org.custom.json'), { nodes: [], departments: [] });
   const orgNodes = [...(Array.isArray(org.nodes) ? org.nodes : []), ...(Array.isArray(custom.nodes) ? custom.nodes : [])];
   const deptList = [...(org.departments || []), ...(custom.departments || []).filter((d) => !(org.departments || []).some((x) => x.id === d.id))];
   const byId = Object.fromEntries(orgNodes.map((n) => [n.id, n]));
+  const overrides = localOverrides();
+  const orgAgents = orgNodes.filter((n) => n.kind === 'agent');
   const shippedTiers = readJson(join(ROOT, 'agent-tiers.json'), {}); // role tier of the shipped agents (org.custom.json can override / add)
-  const TIER_IDS = ['top', 'senior', 'standard', 'light'];
-  const list = [];
-  let files = []; try { files = readdirSync(AGENTS_DIR).filter((f) => f.endsWith('.md')); } catch { /* */ }
-  for (const f of files) {
-    const p = join(AGENTS_DIR, f); let s, st; try { s = readFileSync(p, 'utf8'); st = statSync(p); } catch { continue; }
-    const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(s); if (!m) continue;
-    const fm = m[1]; const get = (k) => (new RegExp(`^${k}:\\s*(.+)$`, 'm').exec(fm) || [])[1]?.trim();
-    const name = get('name') || basename(f, '.md'); const o = byId[name] || {};
+  const list = []; const idx = new Map(); let scanned = 0;
+  // placement of one agent: org.json node > org.local.json override > automatic guess
+  const place = (id, description, model, tools) => {
+    const o = byId[id];
+    if (o) return { department: o.department || 'unassigned', level: o.level ?? 3, reportsTo: o.reportsTo || 'ceo', roles: o.roles || [], how: 'org' };
+    const c = classifyAgent({ id, description, tools, model }, deptList, orgAgents); const ov = overrides[id];
+    if (ov && deptList.some((d) => d.id === ov.department)) {
+      const lead = leadOf(ov.department, orgAgents); const reportsTo = ov.reportsTo || (lead ? lead.id : 'ceo'); const sup = byId[reportsTo];
+      return { department: ov.department, level: sup && sup.level != null ? sup.level + 1 : 3, reportsTo, roles: c.roles, how: 'override' };
+    }
+    return { department: c.department, level: c.level, reportsTo: c.reportsTo, roles: c.roles, how: 'auto', reason: c.reason, confidence: c.confidence };
+  };
+  const mark = (pl) => (pl.how === 'auto' ? { autoAssigned: true, assignReason: pl.reason, assignConfidence: pl.confidence } : pl.how === 'override' ? { manualOverride: true } : {});
+  const addFile = (fm, p, info) => {
+    const id = info.id; if (!AGENT_ID_RE.test(id)) return;
+    const loc = info.source === 'project' ? 'project:' + info.project : info.source === 'plugin' ? 'plugin:' + info.plugin : info.source;
+    if (idx.has(id)) { const prev = list[idx.get(id)]; prev.alsoIn ||= []; if (!prev.alsoIn.includes(loc)) prev.alsoIn.push(loc); return; }
+    const o = byId[id] || {}; const pl = place(id, fm.description, fm.model, fm.tools); idx.set(id, list.length);
     list.push({
-      id: name, name: o.name || name, file: p, description: get('description'), model: get('model') || 'inherit',
-      tier: TIER_IDS.includes(o.tier) ? o.tier : (TIER_IDS.includes(shippedTiers[name]) ? shippedTiers[name] : null), effort: get('effort'), tools: get('tools') || 'all (inherited)', disallowedTools: get('disallowedTools'),
-      docsOnly: /docs-only/.test(fm), department: o.department || 'unassigned', level: o.level ?? 3, reportsTo: o.reportsTo || 'ceo',
-      roles: o.roles || [], approval: !!o.approval, graphify: /Graphify-first/.test(m[2]), protocol: /ai-house:protocol/.test(m[2]),
-      promptChars: m[2].length, modified: st.mtime.toISOString(),
+      id, name: o.name || id, file: p, description: fm.description, model: fm.model || 'inherit',
+      tier: TIER_IDS.includes(o.tier) ? o.tier : (TIER_IDS.includes(shippedTiers[id]) ? shippedTiers[id] : null), effort: fm.effort, tools: fm.tools || 'all (inherited)', disallowedTools: fm.disallowedTools,
+      docsOnly: fm.docsOnly, department: pl.department, level: pl.level, reportsTo: pl.reportsTo, roles: pl.roles, approval: !!o.approval, graphify: fm.graphify, protocol: fm.protocol,
+      promptChars: fm.promptChars, modified: fm.modified, source: info.source, ...(info.project ? { project: info.project } : {}), ...(info.plugin ? { plugin: info.plugin } : {}), ...mark(pl),
     });
+  };
+  const scan = (dir, mk) => {
+    for (const f of listMd(dir)) {
+      if (scanned >= MAX_AGENT_FILES) return; scanned++;
+      const p = join(dir, f); const fm = parseAgentFile(p); if (!fm) continue;
+      addFile(fm, p, mk(fm.name || basename(f, '.md')));
+    }
+  };
+  scan(AGENTS_DIR, (id) => ({ id, source: 'user' }));
+  for (const [key, abs] of projectDirs(new Set(projects), config())) scan(join(abs, '.claude', 'agents'), (id) => ({ id, source: 'project', project: key }));
+  for (const { plugin, dir } of pluginAgentDirs()) scan(dir, (id) => ({ id: `${plugin}:${id}`, source: 'plugin', plugin }));
+  // agent types seen only in the activity log (telemetry), and Claude Code built-ins - those only while they are running
+  const seen = new Map();
+  for (const r of runs) { const id = r.agent_type; if (typeof id !== 'string') continue; const x = seen.get(id) || { running: false, model: null }; if (r.status === 'RUNNING') x.running = true; if (r.model) x.model = r.model; seen.set(id, x); }
+  for (const [id, x] of seen) {
+    if (idx.has(id) || isInternalType(id) || !AGENT_ID_RE.test(id)) continue;
+    const builtin = isBuiltinType(id); if (builtin && !x.running) continue;
+    if (byId[id] && byId[id].kind === 'agent') continue; // listed in org.json without a file: unchanged behaviour
+    const pl = place(id, '', x.model, null); idx.set(id, list.length);
+    list.push({ id, name: id, file: null, description: null, model: x.model || 'inherit', tier: null, effort: null, tools: 'all (inherited)', disallowedTools: null, docsOnly: false, department: pl.department, level: pl.level, reportsTo: pl.reportsTo, roles: pl.roles,
+      approval: false, graphify: false, protocol: false, promptChars: 0, modified: null, source: builtin ? 'builtin' : 'telemetry', ...mark(pl) });
   }
+  // one source of truth for the Teams view and the CLI: a guessed / manual superior that is not an agent of this list (e.g. its lead has no file
+  // installed) cannot be drawn as a parent, so it is resolved to the CEO here instead of being shown differently in each place
+  for (const a of list) if ((a.autoAssigned || a.manualOverride) && a.reportsTo !== 'ceo' && !idx.has(a.reportsTo)) { a.reportsTo = 'ceo'; a.level = 3; }
   const nodes = orgNodes.filter((n) => n.kind !== 'agent');
   return { departments: deptList, people: nodes, agents: list.sort((a, b) => a.level - b.level || a.id.localeCompare(b.id)) };
 }
@@ -234,9 +339,9 @@ export function usageBy(m, key, filter = () => true) {
 }
 
 export function agentStats(m) {
-  const cfgs = agentConfigs();
+  const cfgs = agentConfigs({ runs: m.runs, projects: [...new Set([...m.runs, ...m.sessions].map((x) => x.project).filter(Boolean))] });
   const by = {};
-  for (const a of cfgs.agents) by[a.id] = { id: a.id, usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null };
+  for (const a of cfgs.agents) if (a.source !== 'builtin') by[a.id] = { id: a.id, usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null };
   const get = (id) => (by[id] ||= { id, builtIn: !/^internal/.test(id), internal: /^internal/.test(id), usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null });
   for (const r of m.runs) {
     const a = get(r.agent_type || 'unknown'); a.runs++;

@@ -226,3 +226,8 @@ td .ag-clamp { max-width: 420px; }
 .ag-det-b { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 14px; }
 @media (max-width: 600px) { .ag-hbars li { grid-template-columns: 90px minmax(0, 1fr); } .ag-hb-v { grid-column: 1 / -1; text-align: left; } .ag-expert { margin-left: 0; } .ag-big { font-size: 15px; } }
 .ag-strip-s { gap: 8px 18px; }
+
+/* automatic placement + source badges on org nodes */
+.ag-node small.ag-node-badges { display: flex; flex-wrap: wrap; gap: 3px 4px; margin-top: 3px; max-width: 100%; }
+.ag-tag { font-style: normal; font-size: 10.5px; font-weight: 600; line-height: 1.5; color: var(--muted); border: 1px solid var(--line-2); border-radius: 999px; padding: 0 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.ag-tag-auto { color: var(--ink); border-color: color-mix(in srgb, var(--cyan) 55%, transparent); background: color-mix(in srgb, var(--cyan) 12%, transparent); }

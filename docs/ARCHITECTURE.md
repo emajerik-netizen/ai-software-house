@@ -1,5 +1,7 @@
 # Architecture
 
+> Agents outside `org.json` (automatic placement): the Team view lists every agent that runs - user agents, project agents (`<project>/.claude/agents`, projects seen in the activity log), enabled plugin agents (`plugin:agent`), agent types seen only in the log, and built-ins while running. Agents without an `org.json` entry are placed by keyword rules in `ai-house/lib/classify.mjs` (id before description, SK + EN) and carry an `auto` badge. Precedence: `org.json` > `org.local.json` (`house.mjs assign <agent> <department>`, `--auto` removes it) > automatic. `org.json` is never rewritten.
+
 ## Overview
 AI Software House is a configuration + runtime layer on top of Claude Code. It has no server component except an
 optional local dashboard, and makes no network calls.

@@ -19,6 +19,7 @@ const AGENTS = [
   ['qa-tester', 'sonnet', 'Read, Grep, Glob, Bash', 'Runs tests and reports evidence.'],
   ['code-reviewer', 'opus', 'Read, Grep, Glob, Bash', 'Independent code review.'],
   ['security-reviewer', 'opus', 'Read, Grep, Glob, Bash', 'Security review.'],
+  ['accessibility-checker', 'sonnet', 'Read, Grep, Glob', 'Checks screens against WCAG and reports accessibility problems. Custom agent, not listed in org.json - placed automatically.'],
   ['tech-writer', 'haiku', 'Read, Grep, Glob, Write, Edit', 'Documentation and handover.'],
   ['graphify-knowledge-manager', 'haiku', 'Read, Grep, Glob, Bash', 'Code graph and impact analysis.'],
   ['cto-advisor', 'opus', 'Read, Grep, Glob, Bash', 'Expert advisor for hard cases (approval needed).'],
@@ -101,8 +102,8 @@ export function buildDemo(dir) {
   }
   add({ type: 'prompt.submitted', ts: iso(now - 12 * min), session_id: live, project: lp, meta: { chars: 140 } });
   // each running agent has its own short task label (the delegation brief); the dashboard links it to the agent.started that follows (DERIVED)
-  const LIVE_TASK = { 'm365-developer': 'Build the filter web part', 'qa-tester': 'Test the filter on 3 browsers', 'backend-developer': 'Add the filter API endpoint', 'git-manager': 'Commit and open the pull request' };
-  for (const [ag, ago] of [['m365-developer', 7], ['qa-tester', 2], ['backend-developer', 14], ['git-manager', 1]]) {
+  const LIVE_TASK = { 'm365-developer': 'Build the filter web part', 'qa-tester': 'Test the filter on 3 browsers', 'backend-developer': 'Add the filter API endpoint', 'git-manager': 'Commit and open the pull request', 'accessibility-checker': 'Check the filter for keyboard and screen reader use' };
+  for (const [ag, ago] of [['m365-developer', 7], ['qa-tester', 2], ['backend-developer', 14], ['git-manager', 1], ['accessibility-checker', 3]]) {
     const tid = 't-live-' + ag;
     add({ type: 'task.assigned', ts: iso(now - ago * min), session_id: live, project: lp, task_id: tid, tool_use_id: tid, meta: { subagent: ag, description: LIVE_TASK[ag], background: true } });
     add({ type: 'agent.started', ts: iso(now - ago * min), session_id: live, project: lp, agent_id: 'demo-live-run-' + ag, agent_type: ag, status: 'RUNNING' });
