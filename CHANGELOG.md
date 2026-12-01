@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1 - 2026-12-01
+- Installer: an older Claude Code CLI than the tested version (2.1.333) is now a warning instead of an error (reported on Windows with 2.1.332). The message explains that the VS Code extension bundles its own Claude Code and the check looks at the `claude` command on PATH.
+
 ## 0.3.0 - 2026-12-01 (Windows support, beta)
 - Control Center: the organization chart and the Live table show what a running agent is doing - a short label of the CEO's delegation brief (`▸ <description>`, `+N` for several runs, tooltip lists all). It is DERIVED: `agent.started` is linked to the latest unlinked `task.assigned` of the same session and subagent type (-5 s .. +120 s); `agent.completed` keeps or overrides it (MEASURED). Deep link `?mode=active`; demo data and the organization screenshot updated.
 - Security re-check (guard): agents are refused 8.3 short-name segments (`PROGRA~1`) outside the literal home prefix; loopback / admin-share UNC and device forms (`\\localhost\C$\...`, `\\.\C$`, `\\?\UNC\...`) map to the drive path, other UNC paths naming `.claude` are denied; an existing file is also judged by its real path (Windows); `powershell -Command:"..."` / `-c:"..."` bodies are analysed.
