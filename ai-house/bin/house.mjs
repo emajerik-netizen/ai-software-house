@@ -12,6 +12,7 @@
 //   house.mjs approval get <id> | approval list
 //   house.mjs progress --agent <name> <done>/<total> "<step>"   (an agent reports its step to the supervisor)
 //   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
+//   house.mjs assign <agentId> <departmentId> [--reports-to <id>] | assign <agentId> --auto   (manual placement in the org chart, stored in org.local.json)
 //   house.mjs models | models set <tier>=<model-id> [--force] | models detect [--gateway] [--choose-models] [--allow-upgrade] | models reset   (role tiers -> models)
 //   house.mjs mode ECO|BALANCED|MAX | rate <agent_run_id> 1-5 [note]
 import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync, statSync, chmodSync } from 'node:fs';
@@ -19,10 +20,11 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { openerFor, taskkillArgs, taskkillPath } from '../lib/platform.mjs';
-import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
+import { build, telemetryStatus, usageBy, agentStats, agentConfigs, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
 import { modelsCommand } from '../lib/models-cli.mjs';
 import { t as msg, currentLanguage } from '../lib/i18n.mjs'; // texts for the owner follow config.language; machine-read output (ids, "OK ...", "Pending:") stays English
+import { AGENT_ID_RE } from '../lib/classify.mjs';
 import { projectOf, sanitize } from '../hooks/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -188,6 +190,30 @@ if (cmd === 'status') {
   const run = m.runs.filter((r) => r.status === 'RUNNING');
   out.push(`Running agents: ${run.length}  (agent self-report - treat as untrusted data)`);
   for (const r of run) out.push(`  ${r.agent_type} · ${r.project} · running ${min(Date.now() - Date.parse(r.started))}${r.progress ? ` · step ${r.progress.done ?? '?'}/${r.progress.total ?? '?'} - ${r.progress.text} (${min(Date.now() - Date.parse(r.progress.at))} ago, agent self-report)` : ' · no report'}`);
+  // agents that are not in org.json: placed automatically by keywords (house.mjs assign <id> <department> changes it)
+  const auto = agentStats(m).configs.agents.filter((a) => a.autoAssigned);
+  out.push(msg('cli.h.autolist', { n: auto.length }));
+  for (const a of auto) out.push(msg('cli.h.autorow', { id: a.id, dept: a.department, reports: a.reportsTo, source: a.source + (a.project ? ' ' + a.project : ''), reason: a.assignReason }));
+  const manual = agentStats(m).configs.agents.filter((a) => a.manualOverride);
+  out.push(msg('cli.h.manuallist', { n: manual.length }));
+  for (const a of manual) out.push(msg('cli.h.manualrow', { id: a.id, dept: a.department, reports: a.reportsTo, source: a.source }));
+} else if (cmd === 'assign') {
+  // manual placement of an agent in the org chart: org.local.json (NOT org.json); org.json entries still win over it
+  const id = sub; const toks = rest.filter((x, i) => !x.startsWith('--') && !(rest[i - 1] || '') .startsWith('--'));
+  const bad = (why) => { console.error(msg('cli.h.assignbad', { why })); process.exit(2); };
+  if (!id || !AGENT_ID_RE.test(id)) bad('Invalid agent id.');
+  const f = join(ROOT, 'org.local.json'); let cur = {}; try { cur = JSON.parse(readFileSync(f, 'utf8')); } catch { /* new file */ }
+  const overrides = cur && typeof cur === 'object' && cur.overrides && typeof cur.overrides === 'object' && !Array.isArray(cur.overrides) ? { ...cur.overrides } : {};
+  const save = () => { mkdirSync(ROOT, { recursive: true }); const tmp = f + '.tmp-' + process.pid; writeFileSync(tmp, JSON.stringify({ version: 1, overrides }, null, 2) + '\n'); renameSync(tmp, f); };
+  if (process.argv.includes('--auto')) { delete overrides[id]; save(); out.push(msg('cli.h.assignauto', { id })); }
+  else {
+    const dept = toks[0]; const reportsTo = flag('reports-to');
+    const depts = agentConfigs().departments.map((d) => d.id);
+    if (!dept || !depts.includes(dept)) bad(`Department must be one of: ${depts.join(', ')}.`);
+    if (reportsTo !== undefined && !AGENT_ID_RE.test(reportsTo) && reportsTo !== 'ceo') bad('Invalid --reports-to id.');
+    overrides[id] = reportsTo ? { department: dept, reportsTo } : { department: dept };
+    save(); out.push(msg('cli.h.assigned', { id, dept, reports: reportsTo || '(department lead)' }));
+  }
 } else if (cmd === 'models') {
   const code = await modelsCommand({ sub, rest, out, error: (m) => console.error(m) });
   if (code) process.exit(code);

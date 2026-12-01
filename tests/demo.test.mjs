@@ -51,7 +51,8 @@ test('demo: running agents carry self-reports (history, ESTIMATED), one agent ha
   const m = by('m365-developer'); assert.equal(m.progress.done, 3); assert.equal(m.progress.total, 5); assert.equal(m.progress.quality, 'ESTIMATED'); assert.equal(m.reports.length, 3);
   assert.ok(by('backend-developer').progress.at && by('qa-tester').progress); assert.equal(by('git-manager').progress, undefined);
   const gm = j.org.agents.find((a) => a.id === 'git-manager'); assert.deepEqual([gm.department, gm.reportsTo], ['operations', 'ceo']);
-  assert.equal(j.org.agents.length, 15);
+  assert.equal(j.org.agents.length, 16);
+  const ac = j.org.agents.find((a) => a.id === "accessibility-checker"); assert.deepEqual([ac.department, ac.autoAssigned, ac.source], ["design", true, "user"]);
 });
 
 test('demo: the page ships the report UI (column, supervisor section, CEO node) and Slovak strings', async () => {
@@ -66,4 +67,23 @@ test('demo: read-only - every write and the prompt/export reads are refused', as
   assert.equal((await get('/api/agents/config', { method: 'POST', headers: h, body: JSON.stringify({ patch: { mode: 'MAX' } }) })).status, 403);
   assert.equal((await get('/api/agents/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 403);
   assert.equal((await get('/api/agents/export', { headers: { 'X-AIH-Token': token } })).status, 403);
+});
+
+test('demo in Slovak (AIH_DEMO_LANG=sk): page lang, served dictionary and the "auto" tooltip string are Slovak', async () => {
+  const h2 = tempHome(); const c2 = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '--demo', '--port', '0', '--no-open'], { env: { ...baseEnv(h2), AIH_DEMO_LANG: 'sk' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    const p2 = await new Promise((resolve, reject) => {
+      let buf = ''; const t = setTimeout(() => reject(new Error('no start: ' + buf)), 15000);
+      c2.stdout.on('data', (c) => { buf += c; const m = /127\.0\.0\.1:(\d+)\//.exec(buf); if (m) { clearTimeout(t); resolve(Number(m[1])); } });
+      c2.stderr.on('data', (c) => { buf += c; });
+    });
+    const g = (path) => new Promise((resolve, reject) => { http.get({ host: '127.0.0.1', port: p2, path, headers: { Host: `127.0.0.1:${p2}` } }, (res) => { let d = ''; res.on('data', (x) => (d += x)); res.on('end', () => resolve(d)); }).on('error', reject); });
+    assert.match(await g('/'), /<html lang="sk"/);
+    const i18n = await g('/i18n.js'); assert.match(i18n, /window\.AIH_LANG="sk"/);
+    const key = 'Assigned automatically: {0}. Change: house.mjs assign {1} <department>';
+    const dict = JSON.parse(/window\.AIH_I18N=(.*);$/.exec(i18n.trim())[1]);
+    assert.match(dict[key], /^Zaradené automaticky: \{0\}/);
+    assert.ok((await g('/agenti.js')).includes(key), 'the UI uses this exact key');
+    assert.ok(JSON.parse(await g('/api/agents')).org.agents.some((a) => a.autoAssigned), 'demo has an auto-assigned agent to show the tooltip on');
+  } finally { c2.kill(); }
 });

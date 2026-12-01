@@ -453,6 +453,15 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     if (live) return 'RUNNING';
     return a.stats && a.stats.runs > 0 ? 'IDLE' : 'NEVER';
   }
+  // placement badges: "auto" (guessed by keywords, tooltip says why and how to change it) and the source of agents that do not come from ~/.claude/agents.
+  // All texts come from untrusted agent files / logs -> only text nodes (h), never innerHTML.
+  const reasonText = (a) => { const r = String(a.assignReason || ''); const i = r.indexOf(':'); const kw = i > 0 ? r.slice(i + 1) : ''; return r.startsWith('id:') ? TF('name contains "{0}"', kw) : r.startsWith('description:') ? TF('description contains "{0}"', kw) : T('no keyword matched - default department'); };
+  const sourceText = (a) => (a.source === 'project' ? TF('project {0}', a.project || '?') : a.source === 'plugin' ? T('plugin') : a.source === 'telemetry' ? T('seen in runs only') : a.source === 'builtin' ? T('built-in') : null);
+  const autoTip = (a) => TF('Assigned automatically: {0}. Change: house.mjs assign {1} <department>', reasonText(a), a.id);
+  const nodeBadges = (a) => {
+    const src = sourceText(a); if (!a.autoAssigned && !src) return null;
+    return h('small', { class: 'ag-node-badges' }, a.autoAssigned ? h('em', { class: 'ag-tag ag-tag-auto', title: autoTip(a) }, T('auto')) : null, src ? h('em', { class: 'ag-tag', title: src }, src) : null);
+  };
   function closeDetail() { const id = st.orgSel; st.orgSel = null; paint(); const n = id && st.body.querySelector('[data-node="' + CSS.escape(id) + '"]'); if (n) n.focus(); }
   function subsSection(a, d) {
     const subs = subsOf(a.id, d); if (!subs.length) return null;
@@ -479,6 +488,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
         row(T('State'), agentStatus(a, d) === 'NEVER' ? badge(T('not used yet'), 'faint') : chip(agentStatus(a, d))),
         row(T('Role tier'), a.tier), row(T('Model'), a.model), row(T('Effort'), a.effort), row(T('Tools'), a.tools), row(T('Disallowed tools'), a.disallowedTools),
         row(T('Docs-only'), a.docsOnly ? T('yes') : T('no')), row(T('Roles'), (a.roles || []).join(', ')), row(T('Reports to'), a.reportsTo), row(T('Department'), a.department),
+        row(T('Source'), sourceText(a) || T('your agents (~/.claude/agents)')), row(T('Placement'), a.autoAssigned ? autoTip(a) : a.manualOverride ? T('set manually (org.local.json)') : T('configured in org.json')), a.alsoIn && a.alsoIn.length ? row(T('Also in'), a.alsoIn.join(', ')) : null,
         row(T('Graphify-first'), a.graphify ? T('yes') : T('no')), row(T('AI House protocol'), a.protocol ? T('yes') : T('no')), row(T('Requires approval'), a.approval ? T('yes') : T('no')),
         row(T('File'), a.file), row(T('Modified'), fmtFull(a.modified)),
         row(T('Runs'), fmtN(s.runs), 'MEASURED'), row(T('Completed'), fmtN(s.done), 'MEASURED'), row(T('Running'), fmtN(s.running), 'MEASURED'), row(T('Unknown result'), fmtN(s.unknown), 'MEASURED'),
@@ -543,8 +553,8 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       return h('button', { type: 'button', class: 'ag-node ag-n-' + sx.toLowerCase() + (st.orgSel === a.id ? ' on' : ''), 'data-node': a.id, 'aria-pressed': String(st.orgSel === a.id), 'aria-label': (a.name || a.id) + ' – ' + (sx === 'RUNNING' ? T('running') : sx === 'IDLE' ? T('idle') : T('not used yet')),
         onclick: () => { st.orgSel = st.orgSel === a.id ? null : a.id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } },
         h('i', { 'aria-hidden': 'true' }), st.expert
-          ? h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), a.tier ? h('small', null, T('tier') + ': ' + a.tier) : null, nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a))
-          : h('span', null, h('b', null, a.name || a.id), h('small', null, (a.roles || [])[0] || ''), nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a)));
+          ? h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), a.tier ? h('small', null, T('tier') + ': ' + a.tier) : null, nodeBadges(a), nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a))
+          : h('span', null, h('b', null, a.name || a.id), h('small', null, (a.roles || [])[0] || ''), nodeBadges(a), nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a)));
     };
     const onlyActive = st.orgMode === 'active';
     const agents = (O.agents || []).filter((a) => !onlyActive || agentStatus(a, d) === 'RUNNING');
