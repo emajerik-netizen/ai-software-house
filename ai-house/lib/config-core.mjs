@@ -60,7 +60,8 @@ export function expandRoots(roots = [], home = homedir(), platform = process.pla
 export function projectOfWith(cwd = '', roots = [], home = homedir(), platform = process.platform) {
   const A = api(platform); const win = platform === 'win32'; const sep = A.sep;
   const k = (x) => (win ? x.toLowerCase() : x);
-  const c = win ? String(cwd || '').replace(/\//g, '\\') : String(cwd || '');
+  let c = win ? String(cwd || '').replace(/\//g, '\\') : String(cwd || '');
+  if (win && /^\\(?!\\)/.test(c)) c = A.resolve(c); // \tmp\x without a drive letter: add the current drive
   for (const r of expandRoots(roots, home, platform)) {
     if (k(c) === k(r.abs) || !k(c).startsWith(k(r.abs) + sep)) continue;
     const name = c.slice(r.abs.length + 1).split(sep)[0];

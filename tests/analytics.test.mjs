@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { REPO, tempHome, run, fixture } from './helpers.mjs';
 
 // analytics reads AI_HOUSE_ROOT at import time, so each scenario runs in a child process with its own temp root
@@ -16,7 +17,7 @@ function seeded() {
 }
 function evalIn({ home, root }, code) {
   const script = join(home, 'probe.mjs');
-  writeFileSync(script, `import * as A from ${JSON.stringify(join(REPO, 'ai-house', 'lib', 'analytics.mjs'))};\nconst m = A.build({ days: 30 });\n${code}`);
+  writeFileSync(script, `import * as A from ${JSON.stringify(pathToFileURL(join(REPO, 'ai-house', 'lib', 'analytics.mjs')).href)};\nconst m = A.build({ days: 30 });\n${code}`);
   const r = run(script, [], { home, env: { AI_HOUSE_ROOT: root, AI_HOUSE_AGENTS: join(home, 'agents') } });
   assert.equal(r.code, 0, r.err);
   return JSON.parse(r.out);

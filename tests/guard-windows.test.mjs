@@ -132,9 +132,9 @@ test('targetVerdict: Git Bash drive paths are understood on a Windows host only'
 });
 test('winVerdict: rm on a Windows host replaces the POSIX rules (backslash cwd, in-project silent, outside ask)', () => {
   const w = { ...ctx, isWinHost: true };
-  assert.equal(winVerdict('rm -rf build', w).verdict, null); assert.equal(winVerdict('rm -rf /', w).verdict, 'deny'); assert.equal(winVerdict('rm -rf ~', w).verdict, 'deny'); assert.equal(winVerdict(`rm -rf /c/${'Users'}/dev`, w).verdict, 'deny');
-  assert.equal(winVerdict('rm -rf /opt/x', w).verdict, 'ask'); assert.equal(winVerdict('rm -rf $SOME', w).verdict, 'ask'); assert.equal(winVerdict('rm -rf ../x', w).verdict, 'ask');
-  assert.equal(winVerdict('rm -rf /', ctx).verdict, null, 'on a POSIX host the POSIX rules in guard.mjs decide');
+  assert.equal(winVerdict('rm -rf build', w).verdict, null); assert.equal(winVerdict('rm -rf /', w).verdict, null, 'POSIX-shaped: judged by the POSIX rules in guard.mjs (guard-bypass tests, run on every OS)'); assert.equal(winVerdict('rm -rf ~', w).verdict, 'deny'); assert.equal(winVerdict(`rm -rf /c/${'Users'}/dev`, w).verdict, 'deny');
+  assert.equal(winVerdict('rm -rf /opt/x', w).verdict, null); assert.equal(winVerdict('rm -rf $SOME', w).verdict, null); assert.equal(winVerdict('rm -rf ../x', w).verdict, null);
+  assert.equal(winVerdict(`rm -rf /c/${'Users'}/dev`, ctx).verdict, null, 'a POSIX host does not read /c/ as a drive');
 });
 test('tokenizeWin / splitSegments: backslashes stay, quotes group, separators outside quotes split', () => {
   assert.deepEqual(tokenizeWin('Remove-Item -Path "C:\\a b\\c" -Recurse'), ['Remove-Item', '-Path', 'C:\\a b\\c', '-Recurse']);
@@ -156,4 +156,17 @@ test('fileVerdict on posix keeps the previous behaviour', () => {
   const home = '/h/dev'; const F = (filePath, o = {}) => fileVerdict({ filePath, home, platform: 'linux', ...o }).verdict;
   assert.equal(F('/h/dev/.claude/settings.json', { isAgent: true }), 'deny'); assert.equal(F('/h/dev/.Claude/settings.json', { isAgent: true }), null, 'case-sensitive on POSIX');
   assert.equal(F('/p/.env'), 'ask'); assert.equal(F('/p/src/a.ts', { mode: 'docs-only' }), 'deny'); assert.equal(F('/p/docs/a.txt', { mode: 'docs-only' }), null);
+});
+
+// OS-specific expectations are explicit (not skipped): Git Bash drive forms are only understood on a Windows host.
+test('guard: Git Bash / forward-slash drive forms of rm', () => {
+  const win = process.platform === 'win32';
+  assert.equal(verdict(`rm -rf /c/${'Users'}/dev`), win ? 'deny' : 'ask');
+  assert.equal(verdict('rm -rf /c/'), win ? 'deny' : 'ask');
+  assert.equal(verdict(`rm -rf C:/${'Users'}/dev`), 'deny');
+  assert.equal(verdict('rm -rf C:/'), 'deny');
+  assert.equal(verdict('rm -rf /'), 'deny');
+  assert.equal(verdict('rm -rf ~'), 'deny');
+  assert.equal(verdict('rm --recursive --force ~'), 'deny');
+  assert.equal(verdict('rm -rf build'), 'silent');
 });

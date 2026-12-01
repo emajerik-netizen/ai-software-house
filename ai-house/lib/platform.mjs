@@ -37,6 +37,21 @@ export function hookCommand(node, script, platform = process.platform) {
   return `"${f(node)}" "${f(script)}"`;
 }
 
+// Status line command. statusLine has no `args` field, so it is always a shell string. On Windows the shell may be Git Bash or PowerShell:
+// `node "<script>"` (bare `node` from PATH, one double-quoted path argument) is valid in both; an absolute quoted exe is not valid in PowerShell without `&`.
+export function statusLineCommand(platform, node, script) {
+  const f = platform === 'win32' ? toFwd : (x) => String(x);
+  return platform === 'win32' ? `node "${f(script)}"` : `"${f(node)}" "${f(script)}"`;
+}
+
+// Exec-form hooks: { command: <node>, args: [<script>, ...] } - run without a shell, arguments verbatim. agent front matter uses the same shape.
+export function toExecFrontmatter(text) {
+  return text.replace(/^(\s*)command: '"([^"]+)" "([^"]+)"((?: [^'"]*)?)'$/gm, (m, ind, node, script, rest) => {
+    const extra = rest.trim() ? rest.trim().split(/\s+/) : [];
+    return `${ind}command: '${node}'\n${ind}args: [${[script, ...extra].map((x) => "'" + x + "'").join(', ')}]`;
+  });
+}
+
 // How to open a URL in the default browser (loopback URLs only; the caller validates). No shell metacharacters are interpreted on Windows
 // because the URL is passed as a single quoted argument to `cmd /c start ""`.
 export function openerFor(platform, url) {

@@ -102,7 +102,7 @@ test('LaunchAgent plist: user-level content, escaped paths, no launchctl call, 1
 
 test('install --dashboard-autostart: macOS writes the plist (never loaded) and uninstall removes it byte-exact; elsewhere it is skipped; default writes nothing', () => {
   const none = installed(); assert.ok(!existsSync(launchAgentPath(none.home)), 'default OFF');
-  assert.match(run(INSTALL, ['--dry-run'], { home: none.home, env: ENV }).out, /LaunchAgent\): not installed/);
+  assert.match(run(INSTALL, ['--dry-run'], { home: none.home, env: ENV }).out, /(LaunchAgent|Startup-folder entry)\): not installed/);
   const x = installed(['--dashboard-autostart']);
   const plist = launchAgentPath(x.home);
   if (IS_MAC) {

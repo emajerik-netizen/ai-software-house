@@ -105,8 +105,8 @@ test('install --detect-models on an existing user config.json: backed up, patche
   const r = run(INSTALL, ['--yes', '--detect-models'], { home, env }); assert.equal(r.code, 0, r.err + r.out);
   const cfg = J(join(c, 'ai-house', 'config.json')); assert.equal(cfg.custom, 1); assert.equal(cfg.availableModels.opus, 'unavailable');
   const man = J(join(c, 'ai-house', 'install-manifest.json')); assert.ok(!man.files.some((f) => f.path === 'ai-house/config.json'), 'not claimed');
-  const bk = join(c, 'backups'); const found = spawnSync('find', [bk, '-name', 'config.json'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
-  assert.ok(found.some((f) => readFileSync(f, 'utf8') === mine), 'original config is in the backup');
+  const bk = join(c, 'backups'); const found = Object.entries(snapshot(bk)).filter(([k]) => k.endsWith('/config.json') || k === 'config.json');
+  assert.ok(found.some(([, b64]) => Buffer.from(b64, 'base64').toString('utf8') === mine), 'original config is in the backup');
   assert.equal(run(UNINSTALL, [], { home, env }).code, 0); assert.ok(existsSync(join(c, 'ai-house', 'config.json')), 'user config survives uninstall');
 });
 test('B1: uninstall after --detect-models and models set/reset removes config.json (tool-written keys are not a user edit); byte-identical', () => {

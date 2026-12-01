@@ -30,7 +30,8 @@ test('install: hooks wired with that HOME, block between markers, foreign data k
   assert.equal(readFileSync(join(c, 'agents', 'code-reviewer.md'), 'utf8'), 'foreign agent', 'collision: foreign agent kept');
   assert.ok(existsSync(join(c, 'agents', 'cto-advisor.md')) && existsSync(join(c, 'skills', 'ceo', 'SKILL.md')) && existsSync(join(c, 'skills', 'sh-status', 'SKILL.md')));
   const sa = readFileSync(join(c, 'agents', 'solution-architect.md'), 'utf8');
-  assert.ok(sa.includes(F(join(aih, 'hooks', 'guard.mjs')) + '" docs-only') && !sa.includes('{{'));
+  const gm = F(join(aih, 'hooks', 'guard.mjs')); // Windows: exec form (command + args), elsewhere a shell string
+  assert.ok((process.platform === 'win32' ? sa.includes(`args: ['${gm}', 'docs-only']`) : sa.includes(gm + '" docs-only')) && !sa.includes('{{'));
   assert.match(readFileSync(join(c, 'agents', 'cto-advisor.md'), 'utf8'), /^model: opus$/m);
   assert.equal(J(join(aih, 'config.json')).nodePath, F(process.execPath));
 

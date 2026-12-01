@@ -30,9 +30,9 @@ function tokenize(seg) {
   const out = []; let cur = null; let q = null;
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i];
-    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && i + 1 < seg.length) cur += seg[++i]; else cur += c; continue; }
+    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && !IS_WIN && i + 1 < seg.length) cur += seg[++i]; else cur += c; continue; }
     if (c === '"' || c === "'") { q = c; cur = cur ?? ''; continue; }
-    if (c === '\\' && i + 1 < seg.length) { cur = (cur ?? '') + seg[++i]; continue; }
+    if (c === '\\' && !IS_WIN && i + 1 < seg.length) { cur = (cur ?? '') + seg[++i]; continue; }
     if (/\s/.test(c)) { if (cur !== null) { out.push(cur); cur = null; } continue; }
     cur = (cur ?? '') + c;
   }
@@ -62,12 +62,14 @@ function rmVerdict(cmd) {
       let t0 = expand(raw);
       if (/\$|`/.test(t0)) { verdict = verdict || 'ask'; continue; } // unresolvable variable
       t0 = t0.replace(/\/(\*|\.)?$/, '').replace(/\/+$/, '') || '/';
-      const abs = resolve(cwd || '.', t0);
+      // Windows host (Git Bash): backslashes -> '/', lower case, drive letter dropped, so the same rules as on POSIX apply
+      const N = (s) => (IS_WIN ? s.replace(/\\/g, '/').toLowerCase().replace(/^[a-z]:/, '') : s);
+      const abs = N(resolve(cwd || '.', t0)); const cwdN = cwd ? N(cwd) : null; const homeN = N(resolve(HOME));
       const parts = abs.split('/').filter(Boolean);
-      const isRoot = abs === '/';
-      const isHomeParent = parts.length <= 2 && parts.length >= 1 && /^(Users|home)$/.test(parts[0]);
-      if (isRoot || isHomeParent || abs === resolve(HOME) || resolve(HOME).startsWith(abs + '/')) return 'deny';
-      if (!cwd || !(abs === cwd || abs.startsWith(cwd + '/'))) verdict = verdict || 'ask';
+      const isRoot = abs === '/' || abs === '';
+      const isHomeParent = parts.length <= 2 && parts.length >= 1 && /^(users|home)$/i.test(parts[0]) && (IS_WIN || /^(Users|home)$/.test(parts[0]));
+      if (isRoot || isHomeParent || abs === homeN || homeN.startsWith(abs + '/')) return 'deny';
+      if (!cwdN || !(abs === cwdN || abs.startsWith(cwdN + '/'))) verdict = verdict || 'ask';
     }
   }
   return verdict;
@@ -97,7 +99,7 @@ try {
     // Windows shapes (PowerShell / cmd.exe / Git Bash drive paths, remote exec, registry, disks, deploys); on Windows hosts these also replace the POSIX rm rules
     const win = winVerdict(cmd, { cwd: p.cwd, home: process.env.USERPROFILE || HOME, isWinHost: IS_WIN });
     if (win.verdict === 'deny') decide('deny', win.why);
-    const rmv = IS_WIN ? null : rmVerdict(cmd);
+    const rmv = rmVerdict(cmd); // POSIX-shaped rm also on Windows hosts (Git Bash), with paths normalized; the win rules above are additional
     if (rmv === 'deny') decide('deny', 'guard.deny.rm_home');
     // a subagent must not control agents through the local dashboard API or rewrite their configuration through the shell
     if (p.agent_id && new RegExp(`(127\\.0\\.0\\.1|localhost):${port}/api/agents`).test(cmd)) decide('deny', 'guard.deny.dashboard_api');

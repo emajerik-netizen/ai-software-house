@@ -29,7 +29,8 @@ export const HOOK_PLAN = {
   TaskCompleted: [{ script: 'telemetry.mjs', opts: ASYNC }],
 };
 
-export const isOurs = (h) => typeof h?.command === 'string' && h.command.includes(HOOK_MARKER);
+// ours = the marker is in the shell-form command OR in one of the exec-form args (Windows: command = node, args = [script])
+export const isOurs = (h) => (typeof h?.command === 'string' && h.command.includes(HOOK_MARKER)) || (Array.isArray(h?.args) && h.args.some((x) => typeof x === 'string' && x.includes(HOOK_MARKER)));
 const entryIsOurs = (entry) => Array.isArray(entry?.hooks) && entry.hooks.length > 0 && entry.hooks.every(isOurs);
 
 // Remove our hooks; entries that mix ours and foreign hooks keep only the foreign ones.
@@ -51,13 +52,15 @@ export function stripOurs(settings) {
   return out;
 }
 
-export function mergeSettings(settings, { node, aih, statusLine } = {}) {
+// exec: exec form {command: <node>, args: [<script>]} - no shell involved, every argument is passed verbatim (used on Windows).
+export function mergeSettings(settings, { node, aih, statusLine, exec = false } = {}) {
   const out = stripOurs(settings);
   out.hooks = out.hooks || {};
   for (const [ev, list] of Object.entries(HOOK_PLAN)) {
     out.hooks[ev] = out.hooks[ev] || [];
     for (const it of list) {
-      const entry = { hooks: [{ type: 'command', command: `"${node}" "${aih}/hooks/${it.script}"`, ...it.opts }] };
+      const hook = exec ? { type: 'command', command: node, args: [`${aih}/hooks/${it.script}`], ...it.opts } : { type: 'command', command: `"${node}" "${aih}/hooks/${it.script}"`, ...it.opts };
+      const entry = { hooks: [hook] };
       if (it.matcher) entry.matcher = it.matcher;
       out.hooks[ev].push(entry);
     }
@@ -88,7 +91,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!a.settings) { console.error('usage: merge-settings.mjs --settings <file> --node <node> --aih <dir> [--statusline-cmd <cmd>] [--remove] [--dry-run]'); process.exit(2); }
   try {
     const cur = readSettings(a.settings);
-    const next = a.remove ? stripOurs(cur) : mergeSettings(cur, { node: a.node || process.execPath, aih: a.aih, statusLine: typeof a['statusline-cmd'] === 'string' ? a['statusline-cmd'] : undefined });
+    const next = a.remove ? stripOurs(cur) : mergeSettings(cur, { node: a.node || process.execPath, aih: a.aih, statusLine: typeof a['statusline-cmd'] === 'string' ? a['statusline-cmd'] : undefined, exec: !!a.exec });
     if (a['dry-run']) process.stdout.write(serialize(next)); else writeAtomic(a.settings, serialize(next));
   } catch (e) { console.error(e.message); process.exit(1); }
 }

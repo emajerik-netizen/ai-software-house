@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // AI Software House installer. Wrapped by install.sh.
-//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force] [--dashboard-autostart[=off]] [--detect-models] [--statusline-node]
+//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force] [--dashboard-autostart[=off]] [--detect-models] [--statusline-node] [--hook-exec]
 // Backup -> copy with manifest -> idempotent settings merge -> CLAUDE.md marker block -> optional status line.
 // Only the user-scope ~/.claude is touched. HOME is respected (tests use a temporary HOME; on Windows %USERPROFILE%, which os.homedir() reads).
 // Windows (beta): run `node scripts\\install.mjs` directly, or via install.cmd / install.ps1. Paths embedded in commands use forward slashes.
@@ -14,6 +14,7 @@ import { TIERS, probeModel, buildMap, cleanMap, renderAgentModel, frontmatterMod
 import { LAUNCH_AGENT_LABEL, launchAgentPath, launchAgentPlist, bootoutCommand } from './launch-agent.mjs';
 import { startupPath, startupScript, STARTUP_FILE } from './startup-win.mjs';
 import { restoreScriptWin } from './restore-script.mjs';
+import { statusLineCommand, toExecFrontmatter } from '../ai-house/lib/platform.mjs';
 import { REPO, sha, readText, walk, render, upsertBlock, parseArgs, isInside, toFwd, unsafeEmbeddedChars, STATUSLINE_RE } from './common.mjs';
 import { mergeSettings, readSettings, serialize, writeAtomic } from './merge-settings.mjs';
 
@@ -77,6 +78,7 @@ for (const [what, v] of [['HOME', HOME], ['Node path', NODE]]) { const bad = uns
 // what gets embedded into settings.json commands, launcher scripts and templates: forward slashes on Windows (see docs/INSTALL.md)
 const NODEF = fwd(NODE); const AIHF = fwd(AIH);
 const vars = { NODE: NODEF, AIH: AIHF, NODE_WIN: NODE.replace(/\//g, '\\'), AIH_WIN: AIH.replace(/\//g, '\\'), ADVISOR_MODEL: advisorModel, LANGUAGE: language === 'sk' ? 'Slovak' : 'English' };
+const HOOK_EXEC = IS_WIN || !!a['hook-exec']; // hooks in exec form {command: node, args: [script]}: no shell, so Git Bash and PowerShell behave the same
 const NODE_SL = IS_WIN || !!a['statusline-node']; // status line implementation: Node script (Windows, or opt-in everywhere) or the bash wrapper
 
 // ---- 2. build the desired file set ----
@@ -114,7 +116,7 @@ function addFile(abs, content, kind, { collisionAlt } = {}) {
 
 // agents
 for (const f of walk(join(REPO, 'agents')).filter((x) => x.endsWith('.md'))) {
-  const id = f.slice(0, -3); const rendered = render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars); baseModels[id] = frontmatterModel(rendered) || 'inherit'; const content = renderAgentModel(rendered, modelMap);
+  const id = f.slice(0, -3); const rendered = (HOOK_EXEC ? toExecFrontmatter : (x) => x)(render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars)); baseModels[id] = frontmatterModel(rendered) || 'inherit'; const content = renderAgentModel(rendered, modelMap);
   addFile(join(CLAUDE, 'agents', f), content, 'agent', { collisionAlt: () => ({ id, newId: prefix + id, abs: join(CLAUDE, 'agents', prefix + f), content: content.replace(/^name:\s*.+$/m, 'name: ' + prefix + id) }) });
 }
 // skills
@@ -168,7 +170,7 @@ if (a['dashboard-autostart'] === 'off') {
 
 // ---- 3. status line decision ----
 let statusLineCmd = null; let statusNote = 'not changed (re-run with --statusline to enable)';
-const wrapperCmd = NODE_SL ? `"${NODEF}" "${AIHF}/statusline.mjs"` : `bash "${AIHF}/statusline.sh"`;
+const wrapperCmd = NODE_SL ? statusLineCommand(process.platform, NODE, `${AIH}/statusline.mjs`) : `bash "${AIHF}/statusline.sh"`;
 let chainCmd = null; let originalStatusLine = oldManifest?.settings?.statusLine?.original ?? null;
 if (a.statusline) {
   const cur = settings.statusLine;
@@ -182,8 +184,11 @@ if (a.statusline) {
   }
 } else if (settings.statusLine && STATUSLINE_RE.test(String(settings.statusLine.command || ''))) { statusLineCmd = wrapperCmd; statusNote = 'already enabled'; }
 
+// Windows: the status line command is `node "<script>"` (statusLine has no args field), so `node` must resolve from PATH in the shell Claude Code uses
+if (IS_WIN && statusLineCmd) { try { execSync('node -v', { stdio: 'ignore', timeout: 8000, windowsHide: true }); } catch { die('The Windows status line runs `node` from your PATH, but `node` was not found on PATH in this terminal. Add Node.js to your PATH (or reinstall Node.js with "Add to PATH"), open a new terminal and run the installer again - or install without --statusline.'); } }
+
 // ---- 4. settings + CLAUDE.md texts ----
-const settingsNext = serialize(mergeSettings(settings, { node: NODEF, aih: AIHF, statusLine: statusLineCmd }));
+const settingsNext = serialize(mergeSettings(settings, { node: NODEF, aih: AIHF, statusLine: statusLineCmd, exec: HOOK_EXEC }));
 const settingsCur = readText(SETTINGS);
 const blockText = render(readFileSync(join(REPO, 'claude-md', 'block.md'), 'utf8'), vars);
 const mdCur = readText(CLAUDE_MD);

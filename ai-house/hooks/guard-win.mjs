@@ -100,6 +100,7 @@ function deleteVerdict(toks, i, ctx) {
     if (/^-(path|literalpath|lp|pa|pat|lit\w*)$/.test(l)) { expect = true; continue; }
     if (/^-(include|exclude|filter|erroraction|ea|stream|credential|inc\w*|exc\w*|fil\w*|errora\w*)$/.test(l)) { skip = true; continue; }
     if (CMD_STYLE.has(name) && /^\/[a-z?](:\S*)?$/.test(l)) { if (l === '/s') recursive = true; continue; }
+    if (l.startsWith('--')) { if (l === '--recursive') recursive = true; continue; }
     if (/^-[a-z]+:?\S*$/.test(l)) {
       const f = l.replace(/^-/, '').replace(/:.*$/, '');
       if ('recurse'.startsWith(f) || /^[rfivdi]*r[rfivdi]*$/.test(f)) recursive = true;
@@ -110,7 +111,8 @@ function deleteVerdict(toks, i, ctx) {
   if (!recursive) return null;
   let verdict = null;
   for (const tg of targets) {
-    if (!ctx.isWinHost && name === 'rm' && !WIN_SHAPED.test(tg)) continue; // plain POSIX rm on a POSIX host: the POSIX rules in guard.mjs decide
+    // plain POSIX-shaped rm targets are judged by the POSIX rules in guard.mjs (on every host); here only Windows-shaped ones (and ~ / Git Bash /c/... on a Windows host)
+    if (name === 'rm' && !(WIN_SHAPED.test(tg) || (ctx.isWinHost && (HOME_TOKEN.test(tg) || /^\/[a-zA-Z](\/|$)/.test(tg))))) continue;
     const v = targetVerdict(tg, ctx);
     if (v === 'deny') return 'deny';
     if (v === 'ask') verdict = 'ask';

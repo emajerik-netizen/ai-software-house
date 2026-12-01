@@ -87,7 +87,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && m) return send(200, dict(m[1]));
     if (req.method === 'GET' && p === '/api/agents') { const d = await agentsData({ days: url.searchParams.get('days'), fresh: url.searchParams.has('fresh') }); if (!DEMO) return send(200, d);
       // never show the temporary demo folder: present it as the usual location
-      const masked = JSON.stringify({ ...d, demo: true }).split(join(ROOT, 'agents')).join('~/.claude/agents').split(ROOT).join('~/.claude/ai-house');
+      // mask the demo folder in both forms: raw, and JSON-escaped (on Windows backslashes are doubled inside the JSON text)
+      const esc = (x) => JSON.stringify(x).slice(1, -1);
+      let masked = JSON.stringify({ ...d, demo: true });
+      for (const [from, to] of [[join(ROOT, 'agents'), '~/.claude/agents'], [ROOT, '~/.claude/ai-house']]) masked = masked.split(esc(from)).join(to).split(from).join(to);
       return send(200, masked, 'application/json; charset=utf-8'); }
     if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/'))) return send(403, { error: 'demo mode is read-only' });
     if (req.method === 'GET' && p.startsWith('/api/agents/')) {
