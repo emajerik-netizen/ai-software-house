@@ -2,6 +2,7 @@
 // Used by guard.mjs on every platform (a Windows command can be proposed on any OS; the path logic always uses path.win32 so it is unit-tested on macOS/Linux).
 // A safety net, not a sandbox: it catches common destructive / remote-exec shapes; Claude Code's own permissions still apply.
 import path from 'node:path';
+import { realpathSync } from 'node:fs';
 
 const W = path.win32;
 const lc = (s) => String(s).toLowerCase();
@@ -159,6 +160,8 @@ function wrapperBody(toks, i, kind) {
   for (let k = i + 1; k < toks.length; k++) {
     const l = lc(toks[k]);
     if (/^-c(o(m(m(a(nd?)?)?)?)?)?$/.test(l)) return toks.slice(k + 1).join(' ');
+    const cc = /^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?:(.*)$/is.exec(toks[k]); // -Command:"..." / -c:"..." (value glued after the colon)
+    if (cc) return [cc[1], ...toks.slice(k + 1)].join(' ');
     if (/^-(file|f)$/.test(l)) return null; // runs a script file, not a command string
     if (PS_VALUE_FLAGS.test(l)) { k++; continue; }
     if (l.startsWith('-')) continue;
@@ -203,7 +206,7 @@ export const WIN_DENY = [
   [(c) => /\b(iwr|irm|invoke-webrequest|invoke-restmethod|curl(\.exe)?|wget(\.exe)?)\b[^\n]*\|\s*(&\s*)?(powershell|pwsh|cmd|mshta|wscript|cscript|rundll32|regsvr32)(\.exe)?(\s|$)/i.test(c), 'guard.deny.pipe_shell'],
   [(c) => /\b(mshta|regsvr32|rundll32|wscript|cscript)(\.exe)?\b[^\n]*https?:\/\//i.test(c), 'guard.deny.pipe_shell'],
   // powershell -c "...iex..." (the body invokes an expression string)
-  [(c) => psSegments(c).some((t) => { const k = t.findIndex((x) => CMDARG.test(x)); return k >= 0 && IEX.test(' ' + t.slice(k + 1).join(' ')); }), 'guard.deny.pipe_shell'],
+  [(c) => psSegments(c).some((t) => { const k = t.findIndex((x) => CMDARG.test(x)); return k >= 0 && IEX.test(' ' + [t[k].replace(/^[^:]*:?/, ''), ...t.slice(k + 1)].join(' ')); }), 'guard.deny.pipe_shell'],
   // -EncodedCommand in any abbreviation, in the arguments of the same powershell command
   [(c) => psSegments(c).some((t) => t.some((x) => ENC.test(x))), 'guard.deny.encoded_command'],
   // Set-ExecutionPolicy Unrestricted / Bypass for the machine (default scope = LocalMachine)
@@ -253,15 +256,18 @@ export function winVerdict(cmd, ctx) {
 // trailing dots and spaces in a segment ("settings.json." is the same file). macOS (APFS) is case-insensitive by default, so it is compared lower-cased.
 // returns { verdict: 'deny'|'ask'|null, why }
 export function normalizeWinFilePath(p) {
-  let s = String(p).replace(/\//g, '\\').replace(/^\\\\[?.]\\/, '');
+  let s = String(p).replace(/\//g, '\\').replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\[?.]\\/, '');
   s = s.replace(/::\$[A-Za-z_]+$/, ''); // ::$DATA
+  // loopback / admin-share UNC and the \\.\C$ device form name a local drive: \\localhost\C$\x, \\127.0.0.1\C$\x, \\?\UNC\localhost\C$\x, \\.\C$\x -> C:\x
+  s = s.replace(/^\\\\(?:localhost|127\.0\.0\.1|\[?::1\]?)\\([a-zA-Z])\$(?=\\|$)/i, '$1:').replace(/^([a-zA-Z])\$(?=\\|$)/, '$1:');
+  if (/^\\\\/.test(s) && /(^|\\)\.claude(\\|$)/i.test(s)) return null; // any other UNC path that names the protected folder
   const drive = /^[a-zA-Z]:/.exec(s)?.[0] || '';
   const rest = s.slice(drive.length);
   if (rest.includes(':')) return null; // alternate data stream or other ':' tricks
   const segs = rest.split('\\').map((x) => (x === '.' || x === '..' ? x : x.replace(/[. ]+$/, '')));
   return drive + segs.join('\\');
 }
-export function fileVerdict({ filePath, home, mode = 'default', isAgent = false, platform = process.platform }) {
+export function fileVerdict({ filePath, home, mode = 'default', isAgent = false, platform = process.platform, _real = false }) {
   const api = platform === 'win32' ? path.win32 : path.posix;
   const ci = platform === 'win32' || platform === 'darwin';
   let input = String(filePath);
@@ -269,6 +275,12 @@ export function fileVerdict({ filePath, home, mode = 'default', isAgent = false,
     const n = normalizeWinFilePath(input.replace(/^~(?=[\\/]|$)/, home));
     if (n === null) return { verdict: 'deny', why: 'guard.deny.path_trick' };
     input = n;
+    // 8.3 short names (PROGRA~1, JOZEFM~1, CLAUDE~1) cannot be compared with the protected paths: refuse them for agents unless they are part of the literal home prefix
+    if (isAgent || mode === 'docs-only') {
+      const hl = (normalizeWinFilePath(home) || '').toLowerCase(); const nl = n.toLowerCase();
+      const tail = hl && nl.startsWith(hl + '\\') ? n.slice(hl.length + 1) : n;
+      if (tail.split('\\').some((sg) => /~\d/.test(sg))) return { verdict: 'deny', why: 'guard.deny.path_trick' };
+    }
   }
   const key = (p) => { const r = api.resolve(String(p)); return platform === 'win32' ? lc(r.replace(/\\/g, '/')) : ci ? lc(r) : r; };
   const expand = (p) => String(p).replace(/^~(?=[\\/]|$)/, home);
@@ -278,5 +290,9 @@ export function fileVerdict({ filePath, home, mode = 'default', isAgent = false,
   if (isAgent && (fp === H('.claude/settings.json') || fp.startsWith(H('.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
   if (isAgent && (fp.startsWith(H('.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === H('.claude/ai-house', f)) || fp.startsWith(H('.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
   if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
+  // an existing file: also judge where it really is (junctions, symlinks, short names resolve here); the only file system access in this module
+  if (platform === 'win32' && process.platform === 'win32' && !_real) {
+    try { const rp = realpathSync.native(String(input)); if (key(rp) !== fp) { const v = fileVerdict({ filePath: rp, home, mode, isAgent, platform, _real: true }); if (v.verdict) return v; } } catch { /* does not exist (yet) */ }
+  }
   return { verdict: null, why: null };
 }
