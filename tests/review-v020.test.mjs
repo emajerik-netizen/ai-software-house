@@ -58,7 +58,7 @@ function verdict(command, extra = {}) {
 }
 test('guard: a subagent cannot run house.mjs / aih models set|reset|detect, mode, dashboard --stop; reads and progress stay allowed; the main session may', () => {
   const sub = { agent_id: 'a1', agent_type: 'x' };
-  for (const c of ['aih models set opus=haiku', 'aih models reset', 'aih models detect', 'aih mode MAX', 'node ~/h/ai-house/bin/house.mjs models set fable=opus', 'node "/x/house.mjs" mode ECO', 'cd x && aih mode ECO', '~/.claude/ai-house/bin/aih dashboard --stop', 'aih dashboard --background --stop'])
+  for (const c of ['aih models set opus=haiku', 'aih models reset', 'aih models detect', 'aih mode MAX', 'node ~/h/ai-house/bin/house.mjs models set fable=opus', 'node "/x/house.mjs" mode ECO', 'cd x && aih mode ECO', '~/.claude/ai-house/bin/aih dashboard --stop', 'aih dashboard --background --stop', "bash -c 'aih models reset'", 'sh -c "aih models set opus=haiku"', "aih 'models' set opus=haiku", "bash -c 'aih dashboard --stop'", '"aih" "mode" MAX'])
     assert.equal(verdict(c, sub), 'deny', c);
   for (const c of ['aih models', 'aih status', 'aih agents', 'aih report cost', 'aih item list', 'aih progress --agent x 1/2 "mode set"', 'node house.mjs progress --agent qa-tester 1/2 models', 'aih dashboard --status'])
     assert.notEqual(verdict(c, sub), 'deny', c);
