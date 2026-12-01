@@ -6,23 +6,25 @@
 //   guard.mjs docs-only  -> the agent may only write .md files and docs/ folders (analysts, documentation)
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { readStdin, emit, sanitize, projectOf, loadConfig } from './lib.mjs';
+import { readStdin, emit, sanitize, projectOf, loadConfig, ROOT } from './lib.mjs';
 import { t } from '../lib/i18n.mjs';
 
 const HOME = homedir();
 const IS_WIN = process.platform === 'win32';
 // The Windows / path rules live in guard-win.mjs. If that file is missing or broken the POSIX rules below still work (no Windows rules, POSIX file rules inline).
 let winVerdict = () => ({ verdict: null, why: null });
+let factoryShellVerdict = () => ({ verdict: null, why: null }); // Extension 4 shell rules (guard-win.mjs)
 let fileVerdict = ({ filePath, mode, isAgent }) => {
   const R = (...x) => resolve(...x).replace(/\\/g, '/'); // forward slashes so the same checks work on a Windows host
   const fp = R(String(filePath || '').replace(/^~/, HOME));
   if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) return { verdict: 'deny', why: 'guard.deny.docs_only' };
   if (isAgent && (fp === R(HOME, '.claude/settings.json') || fp.startsWith(R(HOME, '.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
+  if (!isAgent && fp === R(HOME, '.claude/ai-house/manual.json')) return { verdict: 'ask', why: 'guard.ask.manual_store' };
   if (isAgent && (fp.startsWith(R(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === R(HOME, '.claude/ai-house', f)) || fp.startsWith(R(HOME, '.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
   if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
   return { verdict: null, why: null };
 };
-try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; } catch { /* keep the fallbacks */ }
+try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; if (typeof g.factoryShellVerdict === 'function') factoryShellVerdict = g.factoryShellVerdict; } catch { /* keep the fallbacks */ }
 const p = await readStdin();
 const mode = process.argv[2] || 'default';
 const ti = p.tool_input || {};
@@ -116,19 +118,23 @@ try {
     // Windows host: a second pass that reads backslashes as bash escapes (r\m -rf ~); only a deny counts (an escaped Windows path would look "outside the project")
     if (IS_WIN && rmVerdict(cmd, true) === 'deny') decide('deny', 'guard.deny.rm_home');
     // a subagent must not control agents through the local dashboard API or rewrite their configuration through the shell
-    if (p.agent_id && new RegExp(`(127\\.0\\.0\\.1|localhost):${port}/api/agents`).test(cmd)) decide('deny', 'guard.deny.dashboard_api');
+    // Extension 4 (accident / casual-tamper friction, NOT protection against a deliberately forged request): store writers, AI House module imports from
+    // inline scripts, project agent definitions + Claude Code settings, Control Center token / POST decisions / preview-frame. Agents deny, the main session is asked.
+    const fsv = factoryShellVerdict(cmd, { isAgent: !!p.agent_id, aihRoot: ROOT });
+    if (fsv.verdict === 'deny') decide('deny', fsv.why);
     if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
     // a subagent must not change the model map, the mode or stop the Control Center through the CLI (reading / progress / items stay allowed)
     // also catches wrapper / quoted forms: bash -c 'aih models reset', aih 'models' set …, "aih" "mode" MAX
-    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|reset|detect)\b|mode\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
+    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|set-cap|check|reset|detect)\b|mode\b|approval["']?\s+["']?record\b|product["']?\s+["']?(lock|archive)\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
     if (rmv === 'ask' || win.verdict === 'ask' && win.why === 'guard.ask.rm_outside') decide('ask', 'guard.ask.rm_outside');
     for (const [re, why] of ASK) {
       if (!re.test(cmd)) continue;
       decide('ask', why);
     }
     if (win.verdict === 'ask') decide('ask', win.why);
+    if (fsv.verdict === 'ask') decide('ask', fsv.why);
   } else if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(p.tool_name)) {
-    const fv = fileVerdict({ filePath: String(ti.file_path || ti.notebook_path || ''), home: HOME, mode, isAgent: !!p.agent_id, platform: process.platform });
+    const fv = fileVerdict({ filePath: String(ti.file_path || ti.notebook_path || ''), home: HOME, mode, isAgent: !!p.agent_id, platform: process.platform, aihRoot: ROOT, cwd: p.cwd });
     if (fv.verdict) decide(fv.verdict, fv.why);
   }
 } catch { /* on a guard error the normal permissions apply */ }

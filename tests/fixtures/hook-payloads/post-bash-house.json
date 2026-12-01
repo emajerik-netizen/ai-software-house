@@ -1,0 +1,21 @@
+{
+  "session_id": "sess-fixture-1",
+  "transcript_path": "/tmp/aih-fixture/transcript.jsonl",
+  "cwd": "/tmp/aih-fixture/proj",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "node ~/.claude/ai-house/bin/house.mjs gate set build PASS --type agent-review",
+    "description": "Record the build gate"
+  },
+  "tool_response": {
+    "stdout": "gate build recorded\nRECORD R-20261201-1a2b3c4d 0123456789abcdef0123456789abcdef\n",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false
+  },
+  "tool_use_id": "toolu_house1",
+  "duration_ms": 412,
+  "agent_id": "agent-fx-1",
+  "agent_type": "backend-developer"
+}

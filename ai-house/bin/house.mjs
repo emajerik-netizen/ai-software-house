@@ -9,7 +9,9 @@
 //   house.mjs item start "<title>" --level L2 --estimate 120     (CEO for L2+; session from CLAUDE_CODE_SESSION_ID)
 //   house.mjs item done <id> success|partial|fail|cancelled [--attempts N] [--escalation "<why>"] | item list
 //   house.mjs approval request <kind> "<title>" --reason ".." [--benefit ..] [--risks ..] [--scope ..] [--alternatives ..]
-//   house.mjs approval get <id> | approval list
+//   house.mjs approval get <id> | approval list | approval record <id> APPROVED|REJECTED --via chat --quote ".."
+//   house.mjs approval request ... [--product <id> --rev <hex> --preview <id> --gate <g> --commands-hash <sha256> --plan-hash <sha256>]   (kinds plan|design|acceptance|signing|release are product-bound)
+//   house.mjs product init|status|list|set|export|lock|archive   (factory store; see lib/factory-cli.mjs)
 //   house.mjs progress --agent <name> <done>/<total> "<step>"   (an agent reports its step to the supervisor)
 //   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
 //   house.mjs assign <agentId> <departmentId> [--reports-to <id>] | assign <agentId> --auto   (manual placement in the org chart, stored in org.local.json)
@@ -54,9 +56,9 @@ if (cmd === 'dashboard') {
   const pidFile = join(ROOT, 'state', 'dashboard.pid.json');
   const readPid = () => { try { return JSON.parse(readFileSync(pidFile, 'utf8')); } catch { return null; } };
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-  // a server counts as ours only if the pid is alive AND the URL serves the Control Center page (guards against pid reuse)
+  // a server counts as ours only if the pid is alive AND the URL serves the Control Center page, recognised by the non-secret marker meta + X-AIH-Pid (never by the token; guards against pid reuse)
   // the pid file is only trusted if the url is a loopback URL and the server answers with X-AIH-Pid equal to the recorded pid
-  const probe = async (url, pid) => { try { if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return false; const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && r.headers.get('x-aih-pid') === String(pid) && (await r.text()).includes('aih-token'); } catch { return false; } };
+  const probe = async (url, pid) => { try { if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return false; const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && r.headers.get('x-aih-pid') === String(pid) && (await r.text()).includes('<meta name="aih-app" content="control-center">'); } catch { return false; } };
   const running = async () => { const j = readPid(); if (j && Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url, j.pid)) return j; if (j) { try { rmSync(pidFile, { force: true }); } catch { /* ignore */ } } return null; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const openUrl = (url) => { if (has('no-open') || config().dashboard?.openBrowser === false) return; try { const o = openerFor(process.platform, url); spawn(o.cmd, o.args, { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: o.windowsVerbatimArguments }).on('error', () => {}).unref(); } catch { /* ignore */ } };
@@ -101,6 +103,16 @@ if (cmd === 'dashboard') {
   child.on('exit', (code) => process.exit(code ?? 0));
   process.on('SIGINT', () => child.kill('SIGINT'));
   await new Promise(() => {});
+}
+
+// Factory commands (Extension 4): product ..., approval record ..., stubs for later slices. Dispatched before the event scan / build().
+if (['product', 'team', 'env', 'exec', 'gate', 'readiness', 'preview'].includes(cmd) || (cmd === 'approval' && sub === 'record')) {
+  const { factoryCommand } = await import('../lib/factory-cli.mjs');
+  const fout = []; let code;
+  try { code = await factoryCommand({ cmd, sub, rest, out: fout, error: (m) => console.error(m), projectKey }); }
+  catch (e) { console.error(msg('cli.h.error', { msg: (e && e.message) || e })); process.exit(1); }
+  if (fout.length) console.log(fout.join('\n'));
+  process.exit(code || 0);
 }
 
 const days = Number((process.argv.find((a) => a.startsWith('--days=')) || '').split('=')[1] || (process.argv.includes('--days') ? process.argv[process.argv.indexOf('--days') + 1] : 30));
@@ -172,7 +184,7 @@ if (cmd === 'status') {
   } else if (sub === 'done') { const [iid, result] = rest; M.itemUpdate(iid, { result, attempts: flag('attempts'), escalation: flag('escalation') }, 'ceo'); out.push('OK ' + iid); }
   else if (sub === 'list') { for (const x of timeSavings(m).items.slice(0, 20)) out.push(`${x.id} ${x.level || '?'} ${x.result || 'running'} · ${x.title} · baseline ${x.baseline_ms ? Math.round(x.baseline_ms / 60e3) + ' min (' + x.baselineQ + ')' : 'N/A'} · delivery ${min(x.elapsed_ms)}`); }
 } else if (cmd === 'approval') {
-  if (sub === 'request') { const [kind, ...t] = rest; const a = M.approvalRequest({ kind, title: t.filter((x, i) => !x.startsWith('--') && !(t[i - 1] || '').startsWith('--')).join(' '), reason: flag('reason'), benefit: flag('benefit'), risks: flag('risks'), scope: flag('scope'), alternatives: flag('alternatives'), project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID }); out.push(`${a.id} PENDING - the owner decides in the Control Center (house.mjs dashboard) -> Approvals, or directly in the chat.`); }
+  if (sub === 'request') { const [kind, ...t] = rest; const a = M.approvalRequest({ kind, title: t.filter((x, i) => !x.startsWith('--') && !(t[i - 1] || '').startsWith('--')).join(' '), reason: flag('reason'), benefit: flag('benefit'), risks: flag('risks'), scope: flag('scope'), alternatives: flag('alternatives'), project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID, subject: { productId: flag('product'), rev: flag('rev'), previewId: flag('preview'), gate: flag('gate'), commandsHash: flag('commands-hash'), planHash: flag('plan-hash') } }); out.push(msg(M.approvalChannels(a.kind).includes('chat') ? 'cli.h.approval.chat' : 'cli.h.approval.nochat', { id: a.id })); }
   else if (sub === 'get') { const a = manual().approvals.find((x) => x.id === rest[0]); out.push(a ? `${a.id} ${a.status}${a.decisionNote ? ' - ' + a.decisionNote : ''}` : 'does not exist'); }
   else { const v = approvalsView(m); out.push(`Pending: ${v.pending}`); for (const a of v.requests.slice(0, 15)) out.push(`  ${a.id} ${a.status} ${a.kind} · ${a.title}`); }
 } else if (cmd === 'progress') {

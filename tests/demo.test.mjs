@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import http from 'node:http';
-import { REPO, tempHome, baseEnv } from './helpers.mjs';
+import { REPO, tempHome, baseEnv, NAV_HEADERS } from './helpers.mjs';
 
 let child, port, home, html;
 const get = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
@@ -25,7 +25,7 @@ before(async () => {
     child.stdout.on('data', (c) => { buf += c; const m = /127\.0\.0\.1:(\d+)\//.exec(buf); if (m) { clearTimeout(t); resolve(Number(m[1])); } });
     child.stderr.on('data', (c) => { buf += c; });
   });
-  html = (await get('/')).text;
+  html = (await get('/', { headers: NAV_HEADERS })).text; // the token is only injected for a browser navigation
 });
 after(() => child && child.kill());
 
@@ -86,4 +86,9 @@ test('demo in Slovak (AIH_DEMO_LANG=sk): page lang, served dictionary and the "a
     assert.ok((await g('/agenti.js')).includes(key), 'the UI uses this exact key');
     assert.ok(JSON.parse(await g('/api/agents')).org.agents.some((a) => a.autoAssigned), 'demo has an auto-assigned agent to show the tooltip on');
   } finally { c2.kill(); }
+});
+
+test('demo: a plain GET / (no navigation headers) carries the marker and no token', async () => {
+  const r = await get('/'); assert.equal(r.status, 200); assert.ok(r.text.includes('<meta name="aih-app" content="control-center">')); assert.ok(!r.text.includes('aih-token'));
+  assert.ok(html.includes('aih-token'), 'the navigation request got the token (needed to prove the demo still refuses every write)');
 });

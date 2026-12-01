@@ -42,3 +42,39 @@ of the advisor cannot be enabled from the GUI. Headers: CSP `default-src 'self'`
 
 ## Before you publish a fork
 Run `node scripts/prepublish-scan.mjs` (blocks personal paths, names, e-mails, tokens, runtime data) and, if installed, `gitleaks detect`.
+
+## AI House Factory – threat model
+The Factory (product store, team plan, approvals, gate evidence, previews) is built to stop a **careless or shortcut-taking AI model** from faking progress. It is not built to stop a program that someone deliberately writes to forge files, headers or records on your computer.
+
+**What the guard is.** The guard hook reads the text of each tool call (Edit, Write, Bash). It is friction, not a sandbox. A model that wants to get around it can use a script file, a string-built path or a similar trick, and the guard will not see it. The list of known gaps is below.
+
+**What is protected (accidental and casual tampering):**
+- The Factory store (`~/.claude/ai-house/factory-state/`, `factory/`, `factory.local.json`) cannot be edited with Edit/Write by any session, including the main session. Agents are denied shell commands that write to it.
+- Agents are denied the commands that decide or lock things: `approval record`, `product lock|archive`, `models set|set-cap|check|detect|reset`, `mode`, `dashboard --stop`.
+- Agents are denied importing AI House modules directly from a shell script, and the `emit(` function.
+- Edit/Write of `<AI_HOUSE_ROOT>/manual.json` (approvals store): agents are denied, the main session is asked.
+- Agents are denied editing project `.claude/agents/**` and `.claude/settings*.json`. The main session is asked first.
+- Agents are denied the dashboard token, decision POSTs and the preview frame. The main session is asked first.
+
+**Tamper detection (makes naive forgery visible, not impossible):**
+- Each product's gate log is a hash chain. A naive edit breaks it. The chain has no secret key, so a program that writes the log can recompute it.
+- Artifact and report checksums re-checked when readiness is computed (planned, P1b/P1c; not implemented yet).
+- A mutating `house.mjs` command prints a `RECORD <id> <nonce>` line. The hook then records that the command ran from an agent, and marks it `shadowed` if a project agent with the same name exists. Showing a record without a matching attestation as "unverified" is planned, P1b/P1c (not implemented yet).
+
+**Release, signing, production and permission decisions.** These are accepted only from the Control Center (dashboard), not from chat. The dashboard checks the Origin header and the Sec-Fetch headers, and each decision is stored with its channel (gui or chat). Showing that channel in the dashboard is planned, P1b/P1c (not implemented yet). This still raises the bar only. A deliberate local program running as your user can imitate a browser request. The rule for you: click only what you started yourself, and open the artifact or the running app yourself before you approve it.
+
+**Known gaps (documented, covered by "DOCUMENTED GAPS" tests, not fixed):**
+- A script file that is written and then run.
+- Paths built from strings or variables; relative module paths.
+- An encoded IP address or a host name held in a variable.
+- Scraping of the dashboard token by pattern.
+- Shell writes to the store from the main session (including `<AI_HOUSE_ROOT>/manual.json`, the approvals store), and an inline `import` of `manage.mjs` from the main session.
+- The Read tool: there is no read isolation between products (planned for P2).
+- Pre-existing hard links; a symlink race.
+- Any deliberate program: forged headers, forged `RECORD` lines, forged approvals.
+
+**Residual risks:**
+- A deliberately written program can forge records, attestations and approvals. Independent review and the owner's own check of the artifact are the real controls, not the guard.
+- The shape of Claude Code's `tool_response` field was checked against the Claude Code 2.1.333 binary schema. Live capture from a running session is not yet done (planned for P3).
+- Preview HTML is sanitised by an allow-list (planned, P1b). Containment of the residual risk by a sandboxed preview frame (CSP `sandbox`, no scripts) is planned, P1b/P1c (not implemented yet).
+- The "ready for delivery" label is derived evidence, not proof of a working app.

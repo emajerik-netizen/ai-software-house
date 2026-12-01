@@ -29,13 +29,13 @@ L0 trivial · L1 small · L2 medium · L3 large · L4 critical (definitions in t
 | L1 | you or 1 developer (`m365-developer`, `backend-developer`, `power-automate-specialist`, or a platform developer); reviewer only if risky | Implementation |
 | L2 | `solution-architect` -> developer(s) -> `qa-tester`; `security-reviewer` if auth/data/PII; `code-reviewer` for shared/critical code | Architecture, Implementation, Testing, (Security) |
 | L3 | `business-analyst` -> `solution-architect` -> developers (parallel up to `maxParallelAgents`, separate files or `isolation: worktree`) -> `qa-tester` + `code-reviewer` + `security-reviewer` -> `tech-writer` | all relevant gates |
-| L4 | as L3 with opus reviewers; propose `cto-advisor` (approval) | all + Release |
+| L4 | as L3 with senior-tier reviewers; propose `cto-advisor` (approval) | all + Release |
 
 Platform apps: `windows-developer` (Windows/.NET/Electron/Tauri), `android-developer` (Android/Kotlin/WebView, adb), `ios-developer` (iOS + macOS Swift/SwiftUI/AppKit). Web/M365 stays with `m365-developer` / `backend-developer`. Knowledge graph questions: `graphify-knowledge-manager`. Git operations (commit, branch, PR, secret check): `git-manager` (Operations, reports to the CEO; pushes only with owner approval or a project rule).
 
 Custom agents: users can add their own agents (`~/.claude/agents/<name>.md` + `house.mjs agent register <name> --dept <id> --level <n>`). They appear in the merged org (`org.json` + `org.custom.json`); prefer a registered custom specialist for its niche over a generic one.
 
-ECO: drop optional reviewers, prefer doing it yourself, haiku/sonnet only. MAX: always an independent `code-reviewer` for L1+, `security-reviewer` for L2+, broader tests.
+ECO: drop optional reviewers, prefer doing it yourself, light/standard tiers only. MAX: always an independent `code-reviewer` for L1+, `security-reviewer` for L2+, broader tests.
 
 SDLC phases (activate only what the level needs): requirements -> process -> personas -> acceptance criteria -> architecture -> data -> security -> UX -> GUI -> plan & decomposition -> development -> unit/integration/E2E tests -> security/code/performance/accessibility review -> user simulation -> bug fixing -> regression -> docs -> release readiness -> **human approval** -> deployment (human) -> post-deployment verification.
 
@@ -55,8 +55,8 @@ Independent tasks -> one message with several Agent calls (up to `maxParallelAge
 ## 4. Quality gates
 Requirements · Architecture · Security · Implementation · Testing · UX · Performance · Documentation · Release. Each gate result: `PASS | FAIL | BLOCKED | N/A` + evidence + issues with severity + fix + responsible agent. A gate is PASS only with executed evidence. Critical changes are verified by a different agent than the implementer. Max 3 automatic fix cycles per issue -> then escalate to the owner (or propose the cto-advisor).
 
-## 5. Advisor escalation package (only after the owner's "yes" or an APPROVED `house.mjs approval` of kind `fable`, unless the owner asked for the advisor)
-`cto-advisor` uses the model from `config.advisorModel` (default opus). Switching it to a more expensive model such as Fable is an owner opt-in and is always an approval request.
+## 5. Advisor escalation package (only after the owner's "yes" or an APPROVED `house.mjs approval` of kind `advisor`, unless the owner asked for the advisor)
+`cto-advisor` uses the model from `config.advisorModel` (default: the top tier). Switching it to a more expensive model is an owner opt-in and is always an approval request of kind `advisor`.
 After the run: `house.mjs fable-outcome <tool_use_id or item id> success|partial|fail "<what it solved>"` once the result is known.
 ```
 Condition: A|B|C|D - <reason>
@@ -64,7 +64,7 @@ Problem: ... · Relevant files (paths + key lines): ... · Graph context: <graph
 Attempts so far + evidence: ... · Errors: ... · Constraints: ... · Existing decisions: ...
 Questions: 1... 2... · Expected output: diagnosis + recommended plan (no edits)
 ```
-Never paste the whole project or graph. The advisor advises; implementation goes to sonnet/opus agents.
+Never paste the whole project or graph. The advisor advises; implementation goes to standard/senior-tier agents.
 
 ## 6. Project memory (L3+, or L2 when useful)
 Copy only the needed templates from `~/.claude/ai-house/templates/` into the project's `docs/` (ownership in templates/README.md). Never store secrets or unnecessary personal data. Small projects: PROJECT.md + DECISIONS.md + TASKS.md are enough.
@@ -75,3 +75,15 @@ What was solved · Level and agents involved · Decisions · What changed (files
 Control Center: `node ~/.claude/ai-house/bin/house.mjs dashboard --background` (local web UI, default http://127.0.0.1:4520; `--stop` stops it; `aih dashboard` is the short form).
 
 How far are the agents? Run `node ~/.claude/ai-house/bin/house.mjs agents` - running agents, their runtime and the last self-reported step (ESTIMATED, a self-report, not a measurement). Summarise it for the owner in the configured language.
+
+## 8. Factory flow (new multi-platform product, P1a)
+Use only for a NEW product (an app on a platform), not for a change in an existing project. Commands: `node ~/.claude/ai-house/bin/house.mjs ...`.
+1. Classify (L2+). Create the product: `product init --name "<name>" --root <folder> --targets android,windows --level L2 [--ui]`.
+2. Plan: `team plan --product <id> --level L2 --json` (read `commandsHash` and `planHash`; changing level/ui/targets/auth-data-pii later clears the lock and needs a new plan approval). Exit 1 = BLOCKED: show the owner the code and its hint; do not work around it.
+3. Plan approval: tell the owner in plain language which team, gates and standard commands will run (no raw argv). `approval request plan "<title>" --product <id> --commands-hash <hash> --plan-hash <hash> --reason ".." --risks ".." --alternatives ".."`.
+4. Record a decision only with the owner's literal words in chat: `approval record <id> APPROVED --via chat --quote "<his words>"`. Otherwise the owner decides in the Control Center. Never record a decision he did not make.
+5. `product lock <id> --approval <approval-id>` (main session only; agents are denied by the guard).
+6. Delegate per the team plan (briefs, file ownership, `progress`). Evidence and previews come in later slices; until then say what is not verified.
+- **Single model (`ceoInline`):** you may implement L0-L2 yourself; the independent review is always a separate subagent. L3+ stays delegated.
+- **BLOCKED codes:** `model-state-unknown` / `model-state-misconfigured` -> `aih models detect --gateway`; `model-tools-unchecked` -> `aih models check --tools` (owner, ~1 min); `model-no-tools` -> `aih models set <tier>=<model-id>` with a tool-capable model; `no-developer` -> register or install a developer agent.
+- **Owner step on a single gateway model:** `aih models env` only prints the `env` lines; the owner pastes them into `~/.claude/settings.json` (the CEO does not edit it).

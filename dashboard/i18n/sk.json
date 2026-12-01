@@ -602,5 +602,11 @@
   "your agents (~/.claude/agents)": "tvoji agenti (~/.claude/agents)",
   "set manually (org.local.json)": "nastavené ručne (org.local.json)",
   "configured in org.json": "nastavené v org.json",
-  "Also in": "Tiež v"
+  "Also in": "Tiež v",
+  "plan": "plán",
+  "design": "dizajn",
+  "acceptance": "prevzatie",
+  "signing": "podpisovanie",
+  "release": "vydanie",
+  "advisor": "poradca"
 }

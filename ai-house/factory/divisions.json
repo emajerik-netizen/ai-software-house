@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "_comment": "Division profiles (slice P1a, data only; no code reads a model name here). android, windows, m365 are FULL (roles + standard commands); web and backend are DATA-ONLY (roles, no standard commands yet - profiles come in P2). `roles.<role>` is an ORDERED candidate list: the first agent that is installed wins (team plan). `profile.<gate>.argv` is an argv array or { default, win32 } (no shell). A command is 'standard' only when its argv equals one of these entries exactly (the store computes this itself; callers cannot claim it). Standard commands are ASSUMPTIONS about a conventional project layout (Gradle module :app, SDK-style .NET solution, npm scripts) until the pilots in P3; they live in the lock + approval flow, not in code.",
+  "roleOrder": ["analyst", "architect", "developer", "tester", "reviewer", "security", "ui", "docs"],
+  "gateRoles": { "requirements": "analyst", "architecture": "architect", "build": "developer", "unit-tests": "tester", "package": "developer", "code-review": "reviewer", "security": "security", "design-review": "ui", "docs": "docs" },
+  "aliases": { "spfx": "m365", "sharepoint": "m365", "power-platform": "m365", "api": "backend", "server": "backend", "website": "web", "frontend": "web" },
+  "divisions": {
+    "android": {
+      "kind": "full",
+      "label": { "en": "Android app", "sk": "Android appka" },
+      "roles": {
+        "analyst": ["business-analyst"], "architect": ["solution-architect"], "developer": ["android-developer"], "tester": ["qa-tester"],
+        "reviewer": ["code-reviewer"], "security": ["security-reviewer"], "ui": ["ui-designer", "dizajn"], "docs": ["tech-writer"]
+      },
+      "profile": {
+        "build": { "argv": { "default": ["./gradlew", ":app:assembleDebug"], "win32": ["gradlew.bat", ":app:assembleDebug"] }, "artifacts": ["app/build/outputs/apk/debug/*.apk"],
+          "label": { "en": "Build the Android app the standard way (Gradle, debug variant)", "sk": "Zostavenie Android appky štandardným spôsobom (Gradle, ladiaca verzia)" } },
+        "unit-tests": { "argv": { "default": ["./gradlew", ":app:testDebugUnitTest", "--rerun"], "win32": ["gradlew.bat", ":app:testDebugUnitTest", "--rerun"] }, "report": "junit-xml", "reports": ["app/build/test-results/testDebugUnitTest/*.xml"],
+          "label": { "en": "Run the app's unit tests again from scratch (Gradle)", "sk": "Opätovné spustenie unit testov appky od nuly (Gradle)" } },
+        "package": { "argv": { "default": ["./gradlew", ":app:assembleRelease"], "win32": ["gradlew.bat", ":app:assembleRelease"] }, "artifacts": ["app/build/outputs/apk/release/*.apk"],
+          "label": { "en": "Package the unsigned release APK for handover (Gradle)", "sk": "Zabalenie nepodpísaného APK na odovzdanie (Gradle)" } }
+      },
+      "revExclude": [".gradle", ".kotlin", ".idea", ".cxx", "build", "local.properties", "*.iml"],
+      "evidenceLocal": { "darwin": ["local-build"], "linux": ["local-build"], "win32": ["local-build"] }
+    },
+    "windows": {
+      "kind": "full",
+      "label": { "en": "Windows app", "sk": "Windows appka" },
+      "roles": {
+        "analyst": ["business-analyst"], "architect": ["solution-architect"], "developer": ["windows-developer"], "tester": ["qa-tester"],
+        "reviewer": ["code-reviewer"], "security": ["security-reviewer"], "ui": ["ui-designer", "dizajn"], "docs": ["tech-writer"]
+      },
+      "profile": {
+        "build": { "argv": ["dotnet", "build", "-c", "Release"], "artifacts": ["**/bin/Release/**/*.exe", "**/bin/Release/**/*.dll"],
+          "label": { "en": "Build the Windows app the standard way (dotnet, Release)", "sk": "Zostavenie Windows appky štandardným spôsobom (dotnet, Release)" } },
+        "unit-tests": { "argv": ["dotnet", "test", "-c", "Release", "--logger", "trx"], "report": "trx", "reports": ["**/TestResults/*.trx"],
+          "label": { "en": "Run the app's unit tests (dotnet test)", "sk": "Spustenie unit testov appky (dotnet test)" } },
+        "package": { "argv": ["dotnet", "publish", "-c", "Release"], "artifacts": ["**/bin/Release/**/publish/*"],
+          "label": { "en": "Publish the unsigned Windows app for handover (dotnet publish)", "sk": "Zabalenie nepodpísanej Windows appky na odovzdanie (dotnet publish)" } }
+      },
+      "revExclude": ["bin", "obj", ".vs", "TestResults", "packages"],
+      "evidenceLocal": { "darwin": [], "linux": [], "win32": ["local-build", "local-run"] },
+      "evidenceNote": { "en": "A Windows app is verified only on a Windows PC (or by CI import in a later slice); on macOS/Linux there is no local evidence.", "sk": "Windows appka sa overí len na Windows PC (alebo importom z CI v neskoršej etape); na macOS/Linuxe nevzniká lokálny dôkaz." }
+    },
+    "m365": {
+      "kind": "full",
+      "label": { "en": "Microsoft 365 / SharePoint solution", "sk": "Riešenie pre Microsoft 365 / SharePoint" },
+      "roles": {
+        "analyst": ["business-analyst"], "architect": ["solution-architect"], "developer": ["m365-developer", "power-automate-specialist"], "tester": ["qa-tester"],
+        "reviewer": ["code-reviewer"], "security": ["security-reviewer"], "ui": ["ui-designer", "dizajn"], "docs": ["tech-writer"]
+      },
+      "profile": {
+        "build": { "argv": ["npm", "run", "build"], "artifacts": ["dist/**/*", "lib/**/*"],
+          "label": { "en": "Build the web part the standard way (npm run build)", "sk": "Zostavenie web partu štandardným spôsobom (npm run build)" } },
+        "unit-tests": { "argv": ["npm", "test"], "report": "none", "reports": [],
+          "label": { "en": "Run the project's unit tests (npm test)", "sk": "Spustenie unit testov projektu (npm test)" } },
+        "package": { "argv": ["npx", "gulp", "package-solution", "--ship"], "artifacts": ["sharepoint/solution/*.sppkg"],
+          "label": { "en": "Package the SharePoint solution (.sppkg) for handover", "sk": "Zabalenie SharePoint riešenia (.sppkg) na odovzdanie" } }
+      },
+      "revExclude": ["node_modules", "dist", "lib", "temp", "release", "sharepoint/solution", ".rush"],
+      "evidenceLocal": { "darwin": ["local-build"], "linux": ["local-build"], "win32": ["local-build"] }
+    },
+    "web": {
+      "kind": "data-only",
+      "label": { "en": "Web app / website", "sk": "Webová appka / web" },
+      "roles": {
+        "analyst": ["business-analyst"], "architect": ["solution-architect"], "developer": ["m365-developer", "backend-developer"], "tester": ["qa-tester"],
+        "reviewer": ["code-reviewer"], "security": ["security-reviewer"], "ui": ["ui-designer", "dizajn"], "docs": ["tech-writer"]
+      },
+      "profile": null,
+      "revExclude": ["node_modules", "dist", "build", ".next", ".cache"],
+      "evidenceLocal": { "darwin": [], "linux": [], "win32": [] }
+    },
+    "backend": {
+      "kind": "data-only",
+      "label": { "en": "Backend / API / data", "sk": "Backend / API / dáta" },
+      "roles": {
+        "analyst": ["business-analyst"], "architect": ["solution-architect"], "developer": ["backend-developer"], "tester": ["qa-tester"],
+        "reviewer": ["code-reviewer"], "security": ["security-reviewer"], "ui": ["ui-designer", "dizajn"], "docs": ["tech-writer"]
+      },
+      "profile": null,
+      "revExclude": ["node_modules", "dist", "build", "__pycache__", ".venv"],
+      "evidenceLocal": { "darwin": [], "linux": [], "win32": [] }
+    }
+  }
+}

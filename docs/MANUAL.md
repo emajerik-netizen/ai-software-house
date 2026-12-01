@@ -38,7 +38,7 @@ The main session then acts as the **CEO** following the AI House block in `~/.cl
 |---|---|
 | ECO / BALANCED / MAX | "switch to ECO" or `/ceo mode eco` (writes `~/.claude/ai-house/config.json`) |
 | A specific agent | "use the security-reviewer agent" |
-| A specific model | "do it on Sonnet" |
+| A specific model tier | "do it on the standard tier" (tiers: top, senior, standard, light) |
 | No subagents | "no agents" (this session) |
 | No Graphify | "no graphify" |
 | Orchestration off in a project | "turn off orchestration for this project" -> `<project>/.claude/ai-house.json` `{"orchestration": false}` |
@@ -59,7 +59,7 @@ The `sh-` prefix is deliberate: `/review`, `/plan`, `/init`, `/security-review` 
 | `orchestration` | `true` | global switch of the CEO rules |
 | `activityLog` | `true` | the local activity log (see README, Privacy). Alias: `telemetry` |
 | `graphify` | `true` | Graphify-first (needs the optional graphify tool) |
-| `advisorModel` | `opus` | model of the `cto-advisor` agent. A more expensive model (Fable) is an opt-in and needs your approval. Run the installer again after changing it |
+| `advisorModel` | top tier | model of the `cto-advisor` agent. A more expensive model is an opt-in and needs your approval (kind `advisor`). Run the installer again after changing it |
 | `maxParallelAgents` | `3` | parallel agents |
 | `retentionDays` | `90` | the activity log older than this is deleted at session start |
 | `projectRoots` | `[]` | `[{"path": "~/code", "group": "code"}]`: sub-folders are projects keyed `group/name`. Without it the project key is `other/<git root name>` |
@@ -69,7 +69,7 @@ The `sh-` prefix is deliberate: `/review`, `/plan`, `/init`, `/security-review` 
 
 ## 4. Modes
 
-- **ECO:** the CEO does most work itself. Only haiku and sonnet agents, no optional reviews. The expensive advisor only on explicit request.
+- **ECO:** the CEO does most work itself. Only light and standard tier agents, no optional reviews. The expensive advisor only on explicit request.
 - **BALANCED** (default): routing by level.
 - **MAX:** independent code review for L1+, security for L2+, broader tests. The advisor is proposed more readily, still always with approval.
 
@@ -118,3 +118,55 @@ The installer never touches files outside its manifest. If you already have an a
 ```
 
 Details are in the README. A backup of every file the installer changes is stored in `~/.claude/backups/ai-house-<timestamp>/` together with a `restore.sh`.
+
+## 10. Factory: products, team plan, approvals and models (P1a)
+
+**Status (P1a):** product records, the team plan, plan approvals, the guard and model checks work. Not yet: running builds and tests with evidence, previews and the Factory tab (later slices). Nothing here marks an app as ready.
+
+Commands below run as `node ~/.claude/ai-house/bin/house.mjs ...`.
+
+### 10.1 Product and team plan
+1. Create the product record: `product init --name "<name>" --root <folder> [--product-path <sub-folder>] [--targets android,windows,m365] [--level L2] [--ui]`. The folder must exist; your home folder, the filesystem root and `~/.claude` are refused.
+2. Other product commands: `product list`, `product status <id>`, `product set <id> key=value`, `product archive <id>`.
+3. Make the plan: `team plan --product <id> --level L2 [--ui] [--auth-data-pii]`. It shows the team, one line per gate, and the standard commands (the argv is under "advanced"). Add `--json` to get the `commandsHash` and `planHash` for step 4. If you later change the level, UI flag, targets or the auth/data/PII flag, the lock is cleared and the plan needs a new approval.
+   - Exit 0: plan produced. Exit 1: BLOCKED (the reason and a hint are printed; fix it and run again). Exit 2: usage error.
+   - Targets with data in P1a: Android, Windows and M365. Web and backend have data only. iOS, cross-platform, database and AI come later.
+   - Custom commands (`--command`) are not available yet (P1c). Commands come from the built-in profiles.
+4. Ask for plan approval: `approval request plan "<title>" --product <id> --commands-hash <hash> --plan-hash <hash> --reason ".." --risks ".." --alternatives ".."`.
+5. Decide: in the Control Center (`house.mjs dashboard`, Approvals), or in chat with `approval record <id> APPROVED --via chat --quote "<your words>"`.
+6. Lock the commands: `product lock <id> --approval <approval-id>`. It works only with an approved plan, and only for the approval's exact commands. Only the main session can do it.
+
+### 10.2 Approvals (v3)
+| Kind | Decided in | Effect |
+|---|---|---|
+| `plan` | Control Center or chat | locks the standard commands of one product |
+| `design` | Control Center or chat | design review of one preview only, never visual QA |
+| `acceptance` | Control Center only | you checked the real app on the real device |
+| `release`, `signing`, `production`, `permissions` | Control Center only | these are never recorded from chat |
+| `advisor` (`fable` is still accepted) | Control Center or chat | permission to use a more expensive advisor |
+| `max-mode`, `mcp`, `architecture`, `destructive`, `migration`, `extra-usage`, `other` | Control Center or chat | as before |
+
+- The assistant is instructed to record a chat decision only with your literal words; this is not technically enforced (MANUAL-UNVERIFIED). A chat approval cannot lock custom commands.
+- Each decision is stored with its channel (`decidedVia`: gui or chat). Showing the channel in the Approvals list is planned (P1b/P1c), not implemented yet. If you see a decision you did not make, do not rely on it and check the activity log.
+
+### 10.3 Models: gateways and a single model
+Anthropic-only installs are unchanged. For a gateway (`ANTHROPIC_BASE_URL` is set):
+1. `models detect --gateway`: finds the models and fills the tiers (top, senior, standard, light). An unknown or misconfigured state blocks the team plan with a hint.
+2. `models check --tools` (you run it, about 1 minute): checks that the model can use tools. A model without tools blocks the plan. Result is saved.
+3. `models set-cap <model-id> vision=yes|no tools=yes|no`: record capabilities by hand if you know them.
+4. `models env`: **prints only** the `env` lines for `~/.claude/settings.json`. Nothing is written.
+   - On a single gateway model this is a **required owner step**: the team plan lists the lines. Paste them into the `env` section of `~/.claude/settings.json` yourself (this is an approval-level change; the assistant does not edit that file).
+   - ASSUMPTION: the effect of these lines on Claude Code's background calls is not verified yet; it is checked in pilot P3.
+- Single model: parallel work is 1, optional reviews are off, and the advisor is unavailable (the owner decides). The assistant may implement L0-L2 itself, but the independent review is always done by a separate agent. Levels L3 and up are still delegated.
+
+### 10.4 What the guard denies or asks
+| Action | Agents (subagents) | Main session |
+|---|---|---|
+| Edit or Write in the Factory store and the AI House events folder (`~/.claude/ai-house/factory*`, `events/`) | deny | deny |
+| Shell command writing to the Factory store | deny | not blocked (known gap) |
+| `approval record`, `product lock|archive`, `models set|set-cap|check|detect|reset`, `mode`, `dashboard --stop` | deny | allowed |
+| Editing `.claude/agents/**` or `.claude/settings*.json` (any project, including `~/.claude/settings.json`) | deny | ask |
+| Dashboard token, decision POSTs, preview frame | deny | ask |
+| Reading status (`/api/state`, GET requests), searching the code | allowed | allowed |
+
+The guard is friction against careless models, not a sandbox. See `SECURITY.md` ("AI House Factory – threat model") for what is covered and what is not.

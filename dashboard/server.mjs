@@ -3,6 +3,10 @@
 //   node server.mjs [--port N] [--no-open] [--pid-file <file>]      port: --port > AIH_PORT > config.dashboard.port > 4520 (0 = random free port)
 // Security model: listens on 127.0.0.1 only; Host allowlist (DNS rebinding); POST needs a same-origin Origin (or none),
 // Content-Type application/json, body <= 64 KB and the per-start random X-AIH-Token that only the served page receives.
+// Extension 4: GET / injects the token ONLY for a real browser navigation (Sec-Fetch-Dest: document + Sec-Fetch-Mode: navigate); every GET / carries the
+// non-secret marker <meta name="aih-app" content="control-center"> + X-AIH-Pid (the launcher probe uses those). Every approval decision also needs
+// an Origin equal to the dashboard origin AND Sec-Fetch-Site: same-origin. All of this is accident / casual-tamper friction: a program written to imitate a
+// browser (it can send any header) is NOT stopped.
 // GET /api/agents/<x> (agent prompts, config export) is token-gated as well. GET /api/agents (overview) is deliberately
 // tokenless: the page polls it, it only holds aggregated metadata and is reachable from 127.0.0.1 with an allowed Host only.
 import http from 'node:http';
@@ -78,7 +82,8 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     if (req.method === 'GET' && p === '/') {
-      let html = readFileSync(join(here, 'index.html'), 'utf8').replace('<head>', `<head>\n<meta name="aih-token" content="${TOKEN}">`).replace('<html lang="en">', `<html lang="${LANG}">`);
+      const nav = String(req.headers['sec-fetch-dest'] || '').toLowerCase() === 'document' && String(req.headers['sec-fetch-mode'] || '').toLowerCase() === 'navigate';
+      let html = readFileSync(join(here, 'index.html'), 'utf8').replace('<head>', `<head>\n<meta name="aih-app" content="control-center">${nav ? `\n<meta name="aih-token" content="${TOKEN}">` : ''}`).replace('<html lang="en">', `<html lang="${LANG}">`);
       if (DEMO) html = html.replace('<header class="top">', '<div class="demo-banner" role="status">DEMO DATA \u2013 synthetic, not real telemetry</div>\n<header class="top">');
       return send(200, html, 'text/html; charset=utf-8');
     }
@@ -103,12 +108,16 @@ const server = http.createServer(async (req, res) => {
       if (origin && !allowedHosts().has(origin.replace(/^https?:\/\//, ''))) return send(403, { error: E('forbidden') });
       if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(415, { error: E('json') });
       if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: E('token') });
-      return send(200, await agentsAction(p.slice('/api/agents/'.length), await readBody(req)));
+      // gui-only decisions (release, acceptance, signing, production, permissions): Origin must be present and be the dashboard origin, and Sec-Fetch-Site must be same-origin
+      const hdr = (n) => String(req.headers[n] || '');
+      let ownOrigin = false; try { const u = new URL(origin || ''); ownOrigin = u.protocol === 'http:' && u.host === req.headers.host; } catch { /* no / bad Origin */ }
+      const ctx = { strictOk: ownOrigin && hdr('sec-fetch-site').toLowerCase() === 'same-origin', origin: origin ? 'present' : 'absent', ua: hdr('user-agent'), secFetch: { site: hdr('sec-fetch-site'), mode: hdr('sec-fetch-mode'), dest: hdr('sec-fetch-dest') } };
+      return send(200, await agentsAction(p.slice('/api/agents/'.length), await readBody(req), ctx));
     }
     return send(404, { error: E('notfound') });
   } catch (e) {
     const code = e?.status || (e?.code === 'INVALID' ? 400 : 500);
-    const known = { 'body too large': 'body', 'invalid JSON': 'badjson', 'unknown action': 'action', 'not found': 'notfound' }[e?.message];
+    const known = { 'body too large': 'body', 'invalid JSON': 'badjson', 'unknown action': 'action', 'not found': 'notfound', forbidden: 'forbidden' }[e?.message];
     return send(code, { error: code === 500 ? E('error') : known ? E(known) : String(e?.message || e) });
   }
 });

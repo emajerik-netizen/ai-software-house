@@ -7,7 +7,7 @@ description: Graphify operations - status, update, impact analysis, benchmark. U
 
 - **Purpose:** Manage the knowledge graph.
 - **Input:** `status|update|impact <X>|benchmark`
-- **Agents:** graphify-knowledge-manager (haiku) for impact; status/update are deterministic
+- **Agents:** graphify-knowledge-manager (light tier) for impact; status/update are deterministic
 - **When:** Graph stale, impact analysis.
 - **Quality gates:** -
 - **Output:** Status / impact list / benchmark record

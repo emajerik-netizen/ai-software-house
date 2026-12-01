@@ -105,7 +105,17 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
 const ACTIONS = {
   'item/update': (b, X) => X.itemUpdate(b.id, b.patch || {}, 'owner'),
   'item/add': (b, X) => X.itemStart({ title: b.title, level: b.level, project: b.project, estimateMin: b.estimateMin, estimateSource: 'owner', by: 'owner' }),
-  'approval/decide': (b, X) => X.approvalDecide(b.id, b.decision, b.note, 'owner'),
+  // decidedVia 'gui' + the request facts (user agent, Sec-Fetch-*) go to the audit log through manage.audit; the approval record itself has no field for them
+  // (manage.mjs is not changed here - reported as an API gap). Every decision needs ctx.strictOk (own Origin + Sec-Fetch-Site: same-origin, checked by the server).
+  'approval/decide': (b, X, ctx = {}) => {
+    const a = typeof X.getApproval === 'function' ? X.getApproval(b.id) : null;
+    // every approval decision needs the strict check (own Origin + Sec-Fetch-Site: same-origin), not only gui-only kinds
+    if (!ctx.strictOk) throw Object.assign(new Error('forbidden'), { status: 403 });
+    const r = X.approvalDecide(b.id, b.decision, b.note, 'owner', { via: 'gui' });
+    const clean = (v, n) => String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
+    try { X.audit('approval.decide.source', { approval: b.id, via: 'gui', origin: ctx.origin || 'absent', ua: clean(ctx.ua, 120), secFetchSite: clean(ctx.secFetch?.site, 20), secFetchMode: clean(ctx.secFetch?.mode, 20), secFetchDest: clean(ctx.secFetch?.dest, 20) }, 'owner'); } catch { /* the decision is already recorded */ }
+    return r;
+  },
   'outcome': (b, X) => X.setOutcome(b.task, b.result, b.note, 'owner'),
   'baseline': (b, X) => X.setBaseline(b.task, b.minutes, b.note, 'owner', b.reviewMin),
   'ack': (b, X) => X.ackTasks(b.ids ?? b.id, 'owner'),
@@ -115,9 +125,9 @@ const ACTIONS = {
   'agent/active': (b, X) => X.setAgentActive(b.name, !!b.active, 'owner'),
   'backup/restore': (b, X) => X.restoreBackup(b.id, 'owner'),
 };
-export async function agentsAction(path, body) {
+export async function agentsAction(path, body, ctx = {}) {
   if (!Object.hasOwn(ACTIONS, path)) throw Object.assign(new Error('unknown action'), { code: 'INVALID' }); const fn = ACTIONS[path];
-  const result = fn(body || {}, await mg()); cache = { at: 0, key: '', data: null };
+  const result = fn(body || {}, await mg(), ctx); cache = { at: 0, key: '', data: null };
   return { ok: true, result };
 }
 export async function agentsGet(path, params) {
