@@ -1,0 +1,11 @@
+{
+  "session_id": "sess-fixture-1",
+  "cwd": "/tmp/aih-fixture/proj",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_use_id": "toolu_f5",
+  "tool_input": {
+    "file_path": "/tmp/aih-fixture/proj/.env",
+    "content": "X=1"
+  }
+}

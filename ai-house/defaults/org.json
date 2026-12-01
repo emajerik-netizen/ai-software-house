@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "departments": [
+    {
+      "id": "board",
+      "name": "Board",
+      "labelKey": "dept.board",
+      "level": 1
+    },
+    {
+      "id": "management",
+      "name": "Management",
+      "labelKey": "dept.management",
+      "level": 2
+    },
+    {
+      "id": "business",
+      "name": "Business and processes",
+      "labelKey": "dept.business",
+      "level": 3
+    },
+    {
+      "id": "design",
+      "name": "Design",
+      "labelKey": "dept.design",
+      "level": 3
+    },
+    {
+      "id": "engineering",
+      "name": "Engineering",
+      "labelKey": "dept.engineering",
+      "level": 3
+    },
+    {
+      "id": "quality",
+      "name": "Quality",
+      "labelKey": "dept.quality",
+      "level": 3
+    },
+    {
+      "id": "security",
+      "name": "Security",
+      "labelKey": "dept.security",
+      "level": 3
+    },
+    {
+      "id": "operations",
+      "name": "Operations and release",
+      "labelKey": "dept.operations",
+      "level": 3
+    },
+    {
+      "id": "knowledge",
+      "name": "Knowledge and documentation",
+      "labelKey": "dept.knowledge",
+      "level": 3
+    }
+  ],
+  "nodes": [
+    {
+      "id": "owner",
+      "name": "Human Owner",
+      "kind": "human",
+      "department": "board",
+      "level": 0,
+      "roles": [
+        "Requester",
+        "Product owner",
+        "Final decisions"
+      ]
+    },
+    {
+      "id": "ceo",
+      "name": "CEO / Chief Orchestrator",
+      "kind": "main-session",
+      "department": "board",
+      "level": 1,
+      "reportsTo": "owner",
+      "model": "inherit (main session)",
+      "roles": [
+        "Orchestration",
+        "Routing L0–L4",
+        "Product/Project Manager",
+        "Consolidation"
+      ]
+    },
+    {
+      "id": "cto-advisor",
+      "name": "CTO / Critical Problem Solver",
+      "kind": "agent",
+      "department": "board",
+      "level": 1,
+      "reportsTo": "ceo",
+      "roles": [
+        "Chairman/CTO",
+        "Strategic Advisor",
+        "Critical Problem Solver"
+      ],
+      "approval": true
+    },
+    {
+      "id": "solution-architect",
+      "kind": "agent",
+      "department": "management",
+      "level": 2,
+      "reportsTo": "ceo",
+      "roles": [
+        "Solution Architect",
+        "Engineering Lead",
+        "Data Architect",
+        "SharePoint Architect"
+      ]
+    },
+    {
+      "id": "code-reviewer",
+      "kind": "agent",
+      "department": "management",
+      "level": 2,
+      "reportsTo": "ceo",
+      "roles": [
+        "Senior Code Reviewer",
+        "Performance review"
+      ]
+    },
+    {
+      "id": "security-reviewer",
+      "kind": "agent",
+      "department": "security",
+      "level": 2,
+      "reportsTo": "ceo",
+      "roles": [
+        "Security Architect",
+        "Security Engineer",
+        "Red Team",
+        "Compliance/GDPR"
+      ]
+    },
+    {
+      "id": "business-analyst",
+      "kind": "agent",
+      "department": "business",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "Product Owner support",
+        "Business/Process Analyst",
+        "BPMN",
+        "Requirements",
+        "Cost & Licensing",
+        "Requester view"
+      ]
+    },
+    {
+      "id": "m365-developer",
+      "kind": "agent",
+      "department": "engineering",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "SharePoint/SPFx Developer",
+        "Frontend",
+        "Graph",
+        "Integration"
+      ]
+    },
+    {
+      "id": "power-automate-specialist",
+      "kind": "agent",
+      "department": "engineering",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "Power Automate",
+        "Power Platform"
+      ]
+    },
+    {
+      "id": "backend-developer",
+      "kind": "agent",
+      "department": "engineering",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "Backend",
+        "DevOps",
+        "Data/Performance"
+      ]
+    },
+    {
+      "id": "windows-developer",
+      "kind": "agent",
+      "department": "engineering",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "Windows Developer",
+        ".NET/WinUI/WPF",
+        "Electron/Tauri",
+        "MSIX/installers"
+      ]
+    },
+    {
+      "id": "android-developer",
+      "kind": "agent",
+      "department": "engineering",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "Android Developer",
+        "Kotlin/Jetpack",
+        "WebView/hybrid",
+        "adb testing"
+      ]
+    },
+    {
+      "id": "ios-developer",
+      "kind": "agent",
+      "department": "engineering",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "iOS & macOS Developer",
+        "Swift/SwiftUI/AppKit",
+        "Menu-bar apps",
+        "WKWebView"
+      ]
+    },
+    {
+      "id": "qa-tester",
+      "kind": "agent",
+      "department": "quality",
+      "level": 3,
+      "reportsTo": "code-reviewer",
+      "roles": [
+        "QA",
+        "Unit/Integration/E2E/Regression",
+        "End User Simulator"
+      ]
+    },
+    {
+      "id": "graphify-knowledge-manager",
+      "kind": "agent",
+      "department": "knowledge",
+      "level": 3,
+      "reportsTo": "ceo",
+      "roles": [
+        "Graphify Knowledge Manager",
+        "Impact analysis"
+      ]
+    },
+    {
+      "id": "tech-writer",
+      "kind": "agent",
+      "department": "knowledge",
+      "level": 3,
+      "reportsTo": "ceo",
+      "roles": [
+        "Technical Writer",
+        "User Docs",
+        "Knowledge Manager"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "guard.prefix": "[AI House guard] ",
+  "guard.deny.rm_home": "Mazanie domovského alebo koreňového priečinka je zakázané.",
+  "guard.deny.pipe_shell": "Spúšťanie skriptov stiahnutých z internetu je zakázané.",
+  "guard.deny.dashboard_api": "Subagent nesmie volať ovládanie agentov (API dashboardu).",
+  "guard.deny.agent_config_shell": "Subagent nesmie meniť konfiguráciu agentov / AI House cez shell.",
+  "guard.ask.deploy": "Nasadenie / publikovanie do produkcie – vyžaduje schválenie vlastníka.",
+  "guard.ask.permissions": "Udeľovanie oprávnení – vyžaduje schválenie vlastníka.",
+  "guard.ask.sharepoint_delete": "Mazanie v SharePointe – vyžaduje schválenie vlastníka.",
+  "guard.ask.db_destructive": "Deštruktívna databázová operácia – vyžaduje schválenie vlastníka.",
+  "guard.ask.git_irreversible": "Nevratná git operácia – vyžaduje schválenie.",
+  "guard.ask.http_delete": "HTTP DELETE na vzdialené API – vyžaduje schválenie.",
+  "guard.ask.rm_outside": "Rekurzívne mazanie mimo projektu – vyžaduje schválenie.",
+  "guard.deny.docs_only": "Tento agent smie zapisovať len dokumentáciu (.md alebo docs/). Implementáciu odovzdaj vývojárovi.",
+  "guard.deny.settings": "Subagent nesmie meniť konfiguráciu Claude Code ani bezpečnostné hooky.",
+  "guard.deny.agent_files": "Subagent nesmie meniť agentov, režim, schválenia ani audit.",
+  "guard.ask.env_write": "Zápis do .env súboru (tajomstvá) – vyžaduje schválenie."
+}

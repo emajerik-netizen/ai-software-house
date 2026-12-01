@@ -1,0 +1,90 @@
+# Installation guide
+
+Repository: https://github.com/emajerik-netizen/ai-software-house
+
+## 1. Check the prerequisites
+Requires Claude Code (CLI, VS Code extension, or the Code tab of Claude Desktop) - plain Claude Desktop Chat and claude.ai are not supported. Install Claude Code: https://docs.claude.com/en/docs/claude-code/overview
+
+```bash
+node -v          # must be v18 or newer, and `node` must be on the PATH of the shell running install.sh
+claude --version # Claude Code 2.1.333 or newer (the tested version)
+```
+macOS or Linux only. Windows is not supported in v1.
+
+## 2. Get the code
+```bash
+git clone https://github.com/emajerik-netizen/ai-software-house.git
+cd ai-software-house
+```
+
+## 3. Dry run (writes nothing)
+```bash
+./install.sh --dry-run
+```
+Read the plan: how many files are new, which are skipped because a file with that name already exists, and what happens
+to `settings.json`, `CLAUDE.md` and the status line.
+
+## 4. Install
+```bash
+./install.sh                      # English
+./install.sh --language sk        # Slovak hook messages and CEO answers
+./install.sh --statusline         # also record subscription usage (see below)
+./install.sh --prefix aih-        # install a colliding agent/skill under another name
+```
+What happens, in order:
+1. Preflight (Node, Claude Code version, `settings.json` must be valid JSON - it is never "repaired").
+2. Backup of every file that will change to `~/.claude/backups/ai-house-<timestamp>/` with a `restore.sh`.
+3. Files are copied (agents, skills, `~/.claude/ai-house/`) and listed with sha256 in `~/.claude/ai-house/install-manifest.json`.
+   Your own files with the same name are never overwritten.
+4. The hooks are merged into `~/.claude/settings.json` (entries with `/ai-house/hooks/` in the command are replaced,
+   everything else is kept). Running the installer again changes nothing.
+5. One block between `<!-- ai-house:begin v1 -->` and `<!-- ai-house:end -->` is added to `~/.claude/CLAUDE.md`.
+
+`--statusline`: if you have no status line it installs ours. If you already have one, the installer asks (or use `--yes`) and
+chains yours after the snapshot step (`statuslineChain` in `config.json`). Without the flag nothing changes.
+
+## 5. First use
+Open a **new** Claude Code session (terminal `claude`, VS Code, or the **Code** tab in Claude Desktop) and describe the task.
+To verify, ask "what is the AI House status?" or run `/sh-status`; the session context starts with `[AI House] project=... mode=BALANCED ...`.
+
+Optional configuration in `~/.claude/ai-house/config.json`: `language`, `mode`, `projectRoots`
+(`[{"path": "~/code", "group": "code"}]`), `advisorModel`, `dashboard.port`. After changing `advisorModel`, run the installer again so the agent file is re-rendered.
+
+## 6. Dashboard
+```bash
+node ~/.claude/ai-house/bin/house.mjs dashboard           # real data, http://127.0.0.1:4520
+node ~/.claude/ai-house/bin/house.mjs dashboard --demo    # synthetic data, read-only
+node ~/.claude/ai-house/bin/house.mjs dashboard --port 4600 --no-open
+```
+
+## 7. Update
+`git pull && ./install.sh`. Re-run `./install.sh` also after switching or removing your Node version (the absolute Node path is baked into the hooks and rendered agents). Your modified files are kept (and reported), defaults (`config.json`, `org.json`, `pricing.json`) are never overwritten.
+
+## 8. Uninstall
+```bash
+./uninstall.sh --dry-run
+./uninstall.sh                    # default: activity data moves to ~/.claude/backups/ai-house-data-<ts>/
+./uninstall.sh --keep-data         # leave the activity log in place
+./uninstall.sh --purge-data        # delete it
+```
+`settings.json` and `CLAUDE.md` are restored byte-for-byte from the install backup if you did not change them since; otherwise only the AI House entries are removed.
+If something looks wrong, run `bash ~/.claude/backups/ai-house-<timestamp>/restore.sh`.
+
+## Troubleshooting
+| Problem | Cause / fix |
+|---|---|
+| `ERROR: ... is not valid JSON` | Your `~/.claude/settings.json` is broken. Fix it by hand; the installer refuses to touch it. |
+| `Claude Code x is older than the tested minimum` | Update Claude Code, or re-run with `--force` at your own risk. |
+| `claude was not found on PATH` | Only a warning. The hooks run inside Claude Code anyway. |
+| Nothing happens in a session | Open a **new** session. Plain Chat in Claude Desktop and claude.ai do not load `~/.claude`. |
+| Hooks fail after a Node upgrade/removal | The absolute Node path is baked in at install time: re-run `./install.sh` (Node must be on PATH of that shell). |
+| `ERROR: Your HOME / Node path contains a quote, $, backtick or backslash` | Such paths cannot be embedded safely in hook commands; use a path without them. |
+| A command with download-and-run text is blocked in a session | The guard matches the text even in test fixtures; write such files with the editor, not a shell heredoc. |
+| No `[AI House]` line | Check `settings.json` contains hooks with `/ai-house/hooks/`; check Node still exists at the path in `config.json` (`nodePath`); re-run `./install.sh`. |
+| Project shows as `other/<name>` | Add your code folders to `projectRoots` in `config.json`. |
+| Dashboard: port in use | `--port N` or `dashboard.port` in `config.json`. |
+| Dashboard shows `available:false` | The ecosystem is not installed in this HOME, or `AI_HOUSE_ROOT` points elsewhere. |
+| Subscription usage UNAVAILABLE | Only the terminal status line provides it: install with `--statusline` and work once in a terminal. |
+| An agent was skipped (name collision) | You already have an agent with that name. Use `--prefix aih-`, or rename yours. |
+| Hooks seem to slow things down | Monitoring hooks are async; check `~/.claude/ai-house/events/` size and lower `retentionDays`. |
+| Turn everything off for one session | `AI_HOUSE=off claude` (orchestration) or `AI_HOUSE_TELEMETRY=0 claude` (activity log). |

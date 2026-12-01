@@ -1,0 +1,10 @@
+{
+  "session_id": "sess-fixture-1",
+  "cwd": "/tmp/aih-fixture/proj",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_f3",
+  "tool_input": {
+    "command": "git push --force origin main"
+  }
+}

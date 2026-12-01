@@ -1,0 +1,230 @@
+#!/usr/bin/env node
+// AI Software House installer. Wrapped by install.sh.
+//   node scripts/install.mjs [--dry-run] [--language en|sk] [--statusline] [--prefix aih-] [--yes] [--force]
+// Backup -> copy with manifest -> idempotent settings merge -> CLAUDE.md marker block -> optional status line.
+// Only the user-scope ~/.claude is touched. HOME is respected (tests use a temporary HOME).
+import { mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, existsSync, unlinkSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { REPO, sha, readText, walk, render, upsertBlock, parseArgs } from './common.mjs';
+import { mergeSettings, readSettings, serialize, writeAtomic } from './merge-settings.mjs';
+
+const a = parseArgs(process.argv.slice(2));
+const DRY = !!a['dry-run'];
+const HOME = homedir();
+const CLAUDE = join(HOME, '.claude');
+const AIH = join(CLAUDE, 'ai-house');
+const SETTINGS = join(CLAUDE, 'settings.json');
+const CLAUDE_MD = join(CLAUDE, 'CLAUDE.md');
+const MANIFEST = join(AIH, 'install-manifest.json');
+const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
+const log = (s = '') => console.log(s);
+const warn = (s) => console.log('WARNING: ' + s);
+const die = (s) => { console.error('ERROR: ' + s); process.exit(1); };
+const rel = (abs) => abs.slice(CLAUDE.length + 1);
+const ts = new Date().toISOString().replace(/[:.]/g, '-');
+const MODELS = ['haiku', 'sonnet', 'opus', 'fable', 'inherit'];
+
+// ---- 1. preflight ----
+if (process.platform === 'win32') die('Windows is not supported in v1 (macOS/Linux only).');
+if (Number(process.versions.node.split('.')[0]) < 18) die(`Node >= 18 is required (found ${process.versions.node}).`);
+const cmpVer = (x, y) => { const p = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0); const [A, B] = [p(x), p(y)]; for (let i = 0; i < 3; i++) if ((A[i] || 0) !== (B[i] || 0)) return (A[i] || 0) - (B[i] || 0); return 0; };
+let claudeVer = null;
+try { claudeVer = (/(\d+\.\d+\.\d+)/.exec(execFileSync('claude', ['--version'], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }).toString()) || [])[1] || null; } catch { /* not found */ }
+if (!claudeVer) warn('`claude` was not found on PATH - continuing; the hooks only run inside Claude Code.');
+else if (cmpVer(claudeVer, pkg.claudeCode.min) < 0 && !a.force) die(`Claude Code ${claudeVer} is older than the tested minimum ${pkg.claudeCode.min}. Update it, or re-run with --force.`);
+let settings;
+try { settings = readSettings(SETTINGS); } catch (e) { die(e.message); }
+if (typeof settings !== 'object' || Array.isArray(settings)) die(`${SETTINGS} must contain a JSON object.`);
+
+const oldManifest = (() => { try { return JSON.parse(readFileSync(MANIFEST, 'utf8')); } catch { return null; } })();
+const inClaude = (r) => typeof r === 'string' && r !== '' && (resolve(CLAUDE, r) + '/').startsWith(CLAUDE + '/') && resolve(CLAUDE, r) !== CLAUDE;
+const oldFiles = new Map((oldManifest?.files || []).filter((f) => inClaude(f.path)).map((f) => [f.path, f])); // manifest paths outside ~/.claude are ignored
+const existingCfg = (() => { try { return JSON.parse(readFileSync(join(AIH, 'config.json'), 'utf8')); } catch { return {}; } })();
+const language = a.language === 'sk' || a.language === 'en' ? a.language : (a.language ? die('--language must be en or sk') : (existingCfg.language === 'sk' ? 'sk' : 'en'));
+const advisorModel = MODELS.includes(existingCfg.advisorModel) ? existingCfg.advisorModel : 'opus';
+const prefix = typeof a.prefix === 'string' ? a.prefix : null;
+if (prefix && !/^[a-z][a-z0-9-]{0,20}$/.test(prefix)) die('--prefix must look like aih-');
+const NODE = process.execPath;
+// these paths are embedded into hook commands and shell scripts; characters that could break quoting are refused
+for (const [what, v] of [['HOME', HOME], ['Node path', NODE]]) if (/["'$`\\\n\r]/.test(v)) die(`Your ${what} (${v.replace(/[\n\r]/g, '?')}) contains a quote, $, backtick or backslash, which cannot be embedded safely in hook commands. Use a path without those characters.`);
+const vars = { NODE, AIH, ADVISOR_MODEL: advisorModel, LANGUAGE: language === 'sk' ? 'Slovak' : 'English' };
+
+// ---- 2. build the desired file set ----
+const desired = [];        // { abs, content, kind }
+const report = { created: [], updated: [], same: [], kept: [], collisions: [], prefixed: [] };
+const renamed = {};
+
+function classify(abs, content, kind) {
+  const r = rel(abs); const cur = readText(abs);
+  const mine = oldFiles.get(r);
+  if (cur === null) return 'create';
+  if (cur === content) return 'same';
+  if (mine && sha(cur) === mine.sha256) return 'update';          // our own earlier version, unmodified
+  if (mine) return 'kept';                                         // we installed it, the user modified it
+  return kind === 'default' ? 'kept' : 'collision';               // foreign file with the same name
+}
+
+function addFile(abs, content, kind, { collisionAlt } = {}) {
+  let c = classify(abs, content, kind);
+  if (c === 'collision' && prefix && collisionAlt) {
+    const alt = collisionAlt();
+    report.prefixed.push(`${rel(abs)} -> ${rel(alt.abs)}`);
+    renamed[alt.id] = alt.newId;
+    const c2 = classify(alt.abs, alt.content, kind);
+    desired.push({ abs: alt.abs, content: alt.content, kind, state: c2 });
+    report[{ create: 'created', update: 'updated', same: 'same', kept: 'kept', collision: 'collisions' }[c2]].push(rel(alt.abs));
+    return;
+  }
+  if (kind === 'default' && c !== 'create') { report.same.push(rel(abs)); return; } // defaults are never overwritten
+  if (c === 'collision') { report.collisions.push(rel(abs)); return; }
+  if (c === 'kept') { report.kept.push(rel(abs)); return; }
+  desired.push({ abs, content, kind, state: c });
+  report[{ create: 'created', update: 'updated', same: 'same' }[c]].push(rel(abs));
+}
+
+// agents
+for (const f of walk(join(REPO, 'agents')).filter((x) => x.endsWith('.md'))) {
+  const id = f.slice(0, -3); const content = render(readFileSync(join(REPO, 'agents', f), 'utf8'), vars);
+  addFile(join(CLAUDE, 'agents', f), content, 'agent', { collisionAlt: () => ({ id, newId: prefix + id, abs: join(CLAUDE, 'agents', prefix + f), content: content.replace(/^name:\s*.+$/m, 'name: ' + prefix + id) }) });
+}
+// skills
+for (const f of walk(join(REPO, 'skills'))) {
+  const top = f.split('/')[0]; const content = render(readFileSync(join(REPO, 'skills', f), 'utf8'), vars);
+  const skillCollides = !oldFiles.has('skills/' + f) && existsSync(join(CLAUDE, 'skills', f)) && readText(join(CLAUDE, 'skills', f)) !== content;
+  if (skillCollides && prefix && f.endsWith('SKILL.md')) {
+    const nf = prefix + f; addFile(join(CLAUDE, 'skills', f), content, 'skill', { collisionAlt: () => ({ id: top, newId: prefix + top, abs: join(CLAUDE, 'skills', nf), content: content.replace(/^name:\s*.+$/m, 'name: ' + prefix + top) }) });
+  } else addFile(join(CLAUDE, 'skills', f), content, 'skill');
+}
+// ai-house runtime
+for (const sub of ['hooks', 'lib', 'bin', 'templates']) for (const f of walk(join(REPO, 'ai-house', sub))) addFile(join(AIH, sub, f), render(readFileSync(join(REPO, 'ai-house', sub, f), 'utf8'), vars), 'aih');
+for (const f of walk(join(REPO, 'dashboard'))) addFile(join(AIH, 'dashboard', f), readFileSync(join(REPO, 'dashboard', f), 'utf8'), 'aih');
+for (const f of ['MANUAL.md', 'METRICS.md', 'PROTOCOL.md']) addFile(join(AIH, 'docs', f), readFileSync(join(REPO, 'docs', f), 'utf8'), 'aih');
+addFile(join(AIH, 'statusline.sh'), render(readFileSync(join(REPO, 'statusline', 'aih-statusline.sh'), 'utf8'), vars), 'aih');
+// defaults (only if missing)
+const cfgDefault = JSON.parse(readFileSync(join(REPO, 'ai-house', 'defaults', 'config.json'), 'utf8'));
+cfgDefault.language = language; cfgDefault.advisorModel = advisorModel; cfgDefault.nodePath = NODE;
+addFile(join(AIH, 'config.json'), JSON.stringify(cfgDefault, null, 2) + '\n', 'default');
+let orgText = readFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), 'utf8');
+if (Object.keys(renamed).length) { const o = JSON.parse(orgText); for (const n of o.nodes) { if (renamed[n.id]) n.id = renamed[n.id]; if (renamed[n.reportsTo]) n.reportsTo = renamed[n.reportsTo]; } orgText = JSON.stringify(o, null, 2) + '\n'; }
+addFile(join(AIH, 'org.json'), orgText, 'default');
+addFile(join(AIH, 'pricing.json'), readFileSync(join(REPO, 'ai-house', 'defaults', 'pricing.json'), 'utf8'), 'default');
+
+// files installed earlier but not shipped any more: remove when unmodified
+const desiredRel = new Set(desired.map((d) => rel(d.abs)));
+const stale = [...oldFiles.values()].filter((f) => !desiredRel.has(f.path) && !report.same.includes(f.path) && !report.kept.includes(f.path) && readText(join(CLAUDE, f.path)) !== null && sha(readText(join(CLAUDE, f.path))) === f.sha256);
+
+// ---- 3. status line decision ----
+let statusLineCmd = null; let statusNote = 'not changed (re-run with --statusline to enable)';
+const wrapperCmd = `bash "${AIH}/statusline.sh"`;
+let chainCmd = null; let originalStatusLine = oldManifest?.settings?.statusLine?.original ?? null;
+if (a.statusline) {
+  const cur = settings.statusLine;
+  if (!cur) { statusLineCmd = wrapperCmd; statusNote = 'enabled (no previous status line)'; }
+  else if (typeof cur.command === 'string' && cur.command.includes('/ai-house/statusline.sh')) { statusLineCmd = wrapperCmd; statusNote = 'already enabled'; }
+  else {
+    let ok = !!a.yes;
+    if (!ok && process.stdin.isTTY && !DRY) { const rl = createInterface({ input: process.stdin, output: process.stdout }); ok = await new Promise((res) => rl.question(`You already have a status line (${cur.command || JSON.stringify(cur)}). Chain it behind the AI House wrapper? [y/N] `, (x) => { rl.close(); res(/^y/i.test(x)); })); }
+    if (ok && cur.type === 'command' && typeof cur.command === 'string') { statusLineCmd = wrapperCmd; chainCmd = cur.command; originalStatusLine = cur; statusNote = 'enabled; your existing status line is chained'; }
+    else statusNote = 'skipped: you already have a status line (confirm with --yes to chain it, or add the snapshot call by hand - see README)';
+  }
+} else if (settings.statusLine && String(settings.statusLine.command || '').includes('/ai-house/statusline.sh')) { statusLineCmd = wrapperCmd; statusNote = 'already enabled'; }
+
+// ---- 4. settings + CLAUDE.md texts ----
+const settingsNext = serialize(mergeSettings(settings, { node: NODE, aih: AIH, statusLine: statusLineCmd }));
+const settingsCur = readText(SETTINGS);
+const blockText = render(readFileSync(join(REPO, 'claude-md', 'block.md'), 'utf8'), vars);
+const mdCur = readText(CLAUDE_MD);
+const mdNext = upsertBlock(mdCur ?? '', blockText);
+
+// ---- 5. print the plan ----
+log(`AI Software House installer${DRY ? ' (dry run - nothing is written)' : ''}`);
+log(`  target: ${CLAUDE}`);
+log(`  node: ${NODE} · claude: ${claudeVer || 'not found'} · language: ${language} · advisor model: ${advisorModel}`);
+log(`  files: ${report.created.length} new, ${report.updated.length} updated, ${report.same.length} unchanged, ${report.kept.length} kept (you modified them), ${report.collisions.length} skipped (name collision)`);
+for (const c of report.collisions) log(`    collision, skipped: ${c}  (use --prefix aih- to install under another name)`);
+for (const c of report.kept) log(`    kept (modified by you): ${c}`);
+for (const c of report.prefixed) log(`    prefixed: ${c}`);
+if (stale.length) log(`  obsolete files to remove: ${stale.length}`);
+log(`  settings.json: ${settingsCur === settingsNext ? 'unchanged' : 'hooks merged (foreign hooks and permissions untouched)'}`);
+log(`  CLAUDE.md: ${mdCur === mdNext ? 'unchanged' : mdCur === null ? 'created with the AI House block' : 'AI House block added/updated between markers'}`);
+log(`  status line: ${statusNote}`);
+if (DRY) { log('\nDry run finished. No file was written.'); process.exit(0); }
+
+// ---- 6. execute ----
+const createdDirs = [];
+const ensureDir = (d) => { const chain = []; let x = d; while (x.startsWith(CLAUDE) && !existsSync(x)) { chain.unshift(x); x = dirname(x); } for (const c of chain) { mkdirSync(c); createdDirs.push(rel(c)); } };
+const backupDir = join(CLAUDE, 'backups', 'ai-house-' + ts);
+const backedUp = []; const createdFiles = [];
+function backup(abs) {
+  if (!existsSync(abs)) return null;
+  const dst = join(backupDir, rel(abs)); mkdirSync(dirname(dst), { recursive: true }); copyFileSync(abs, dst); backedUp.push(rel(abs)); return rel(dst);
+}
+const changing = desired.filter((d) => d.state !== 'same');
+for (const d of changing) {
+  const existed = existsSync(d.abs);
+  if (existed) backup(d.abs); else { ensureDir(dirname(d.abs)); createdFiles.push(rel(d.abs)); }
+  writeFileSync(d.abs, d.content);
+  if (/\.sh$/.test(d.abs) || /\/bin\/.+\.mjs$/.test(d.abs)) chmodSync(d.abs, 0o755);
+}
+for (const s of stale) { backup(join(CLAUDE, s.path)); try { unlinkSync(join(CLAUDE, s.path)); } catch { /* ignore */ } }
+
+// config.json: chain the user's own status line (our own file, so patching is fine)
+const cfgPath = join(AIH, 'config.json');
+if (chainCmd) { const c = JSON.parse(readFileSync(cfgPath, 'utf8')); c.statuslineChain = chainCmd; writeFileSync(cfgPath, JSON.stringify(c, null, 2) + '\n'); }
+
+// settings.json
+const firstOriginal = oldManifest?.settings?.original;
+let settingsOriginal = firstOriginal ?? { existed: settingsCur !== null, backup: null };
+if (settingsCur !== settingsNext) {
+  const bk = backup(SETTINGS);
+  if (!firstOriginal) settingsOriginal = { existed: settingsCur !== null, backup: bk };
+  else if (settingsCur === null) settingsOriginal = { existed: false, backup: null };
+  if (settingsCur === null) createdFiles.push(rel(SETTINGS));
+  writeAtomic(SETTINGS, settingsNext);
+}
+// CLAUDE.md
+const mdFirst = oldManifest?.claudeMd?.original;
+let mdOriginal = mdFirst ?? { existed: mdCur !== null, backup: null };
+if (mdCur !== mdNext) {
+  const bk = backup(CLAUDE_MD);
+  if (!mdFirst) mdOriginal = { existed: mdCur !== null, backup: bk };
+  if (mdCur === null) createdFiles.push(rel(CLAUDE_MD));
+  mkdirSync(CLAUDE, { recursive: true });
+  writeFileSync(CLAUDE_MD, mdNext);
+}
+
+// manifest (no timestamps other than the first install, so a re-run is byte-identical)
+const fileEntries = new Map();
+for (const d of [...desired]) fileEntries.set(rel(d.abs), { path: rel(d.abs), sha256: sha(d.content), kind: d.kind });
+for (const [p, f] of oldFiles) if (!fileEntries.has(p) && !stale.some((s) => s.path === p) && readText(join(CLAUDE, p)) !== null) fileEntries.set(p, f); // kept files stay tracked
+if (chainCmd) fileEntries.set('ai-house/config.json', { path: 'ai-house/config.json', sha256: sha(readFileSync(cfgPath)), kind: 'default' });
+const manifest = {
+  version: pkg.version, installedAt: oldManifest?.installedAt || new Date().toISOString(), node: NODE, aih: AIH, language,
+  files: [...fileEntries.values()].sort((x, y) => x.path.localeCompare(y.path)),
+  createdDirs: [...new Set([...(oldManifest?.createdDirs || []), ...createdDirs])],
+  settings: { original: settingsOriginal, shaAfter: sha(readFileSync(SETTINGS)), statusLine: { original: originalStatusLine } },
+  claudeMd: { original: mdOriginal, shaAfter: sha(readFileSync(CLAUDE_MD)) },
+  renamed: { ...(oldManifest?.renamed || {}), ...renamed },
+};
+mkdirSync(AIH, { recursive: true });
+writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2) + '\n');
+
+// restore.sh inside the backup folder (only when something was backed up / created in this run)
+if (backedUp.length || createdFiles.length) {
+  mkdirSync(backupDir, { recursive: true });
+  const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  const lines = ['#!/bin/bash', '# Generated by the AI Software House installer. Restores the files it overwrote and removes the files it created.', '# It touches only the paths listed below - never whole folders such as ~/.claude/agents or ~/.claude/skills.', 'set -e', `CLAUDE=${q(CLAUDE)}`, 'BK="$(cd "$(dirname "$0")" && pwd)"'];
+  for (const p of backedUp) lines.push(`mkdir -p "$(dirname "$CLAUDE"/${q(p)})" && cp -p "$BK"/${q(p)} "$CLAUDE"/${q(p)}`);
+  for (const p of createdFiles) lines.push(`rm -f "$CLAUDE"/${q(p)}`);
+  lines.push(`rm -f "$CLAUDE"/${q(rel(MANIFEST))}`);
+  for (const d of [...createdDirs].reverse()) lines.push(`rmdir "$CLAUDE"/${q(d)} 2>/dev/null || true`);
+  lines.push('echo "AI House files restored. Open a new Claude Code session."');
+  writeFileSync(join(backupDir, 'restore.sh'), lines.join('\n') + '\n'); chmodSync(join(backupDir, 'restore.sh'), 0o755);
+  log(`\nBackup: ${backupDir}  (restore.sh inside)`);
+}
+log('\nDone. Open a NEW Claude Code session to activate AI House.');
+log(`  Control Center: node ${join(AIH, 'bin', 'house.mjs')} dashboard`);
+if (!a.statusline) log('  Optional: re-run with --statusline to record subscription usage from the status line.');

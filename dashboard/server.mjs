@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+// AI Software House - standalone Control Center server (no dependencies). Local only.
+//   node server.mjs [--port N] [--no-open]      port: --port > AIH_PORT > config.dashboard.port > 4520 (0 = random free port)
+// Security model: listens on 127.0.0.1 only; Host allowlist (DNS rebinding); POST needs a same-origin Origin (or none),
+// Content-Type application/json, body <= 64 KB and the per-start random X-AIH-Token that only the served page receives.
+// GET /api/agents/<x> (agent prompts, config export) is token-gated as well. GET /api/agents (overview) is deliberately
+// tokenless: the page polls it, it only holds aggregated metadata and is reachable from 127.0.0.1 with an allowed Host only.
+import http from 'node:http';
+import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const argv = process.argv.slice(2);
+// Demo mode: synthetic data in a throw-away folder, the real ~/.claude/ai-house data is never read, everything is read-only.
+const DEMO = argv.includes('--demo') || process.env.AIH_DEMO === '1';
+if (DEMO) {
+  const dir = mkdtempSync(join(tmpdir(), 'aih-demo-'));
+  const { buildDemo } = await import('./demo-data.mjs');
+  buildDemo(dir);
+  process.env.AI_HOUSE_ROOT = dir; process.env.AI_HOUSE_AGENTS = join(dir, 'agents'); delete process.env.AI_HOUSE_LIB;
+  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } });
+  process.on('SIGINT', () => process.exit(0)); process.on('SIGTERM', () => process.exit(0));
+}
+process.env.AI_HOUSE_ROOT ||= join(homedir(), '.claude', 'ai-house');
+process.env.AI_HOUSE_VIA = 'gui';
+const ROOT = process.env.AI_HOUSE_ROOT;
+const { agentsData, agentsAction, agentsGet } = await import('./agents-api.mjs');
+
+const argVal = (n) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : undefined; };
+let cfg = {}; try { cfg = JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')); } catch { /* defaults */ }
+const pick = [argVal('port'), process.env.AIH_PORT, cfg.dashboard?.port, 4520].find((v) => v !== undefined && v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) < 65536);
+const PORT = Number(pick);
+const LANG = cfg.language === 'sk' ? 'sk' : 'en';
+const OPEN = !argv.includes('--no-open') && cfg.dashboard?.openBrowser !== false;
+const TOKEN = randomBytes(24).toString('hex');
+const MAX_BODY = 64 * 1024;
+
+const STATIC = {
+  '/agenti.js': ['agenti.js', 'text/javascript; charset=utf-8'],
+  '/base.css': ['base.css', 'text/css; charset=utf-8'],
+  '/agenti.css': ['agenti.css', 'text/css; charset=utf-8'],
+  '/shell.js': ['shell.js', 'text/javascript; charset=utf-8'],
+};
+const readStatic = (f) => readFileSync(join(here, f));
+const dict = (lang) => { try { return JSON.parse(readFileSync(join(here, 'i18n', lang + '.json'), 'utf8')); } catch { return {}; } };
+let actualPort = PORT;
+const allowedHosts = () => new Set([`127.0.0.1:${actualPort}`, `localhost:${actualPort}`]);
+const tokenOk = (v) => { const a = Buffer.from(String(v || '')); const b = Buffer.from(TOKEN); return a.length === b.length && timingSafeEqual(a, b); };
+
+const SEC = {
+  'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+};
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let n = 0; const chunks = [];
+    req.on('data', (c) => { n += c.length; if (n > MAX_BODY) { reject(Object.assign(new Error('body too large'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { reject(Object.assign(new Error('invalid JSON'), { status: 400 })); } });
+    req.on('error', reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const send = (code, obj, type) => {
+    res.writeHead(code, { ...SEC, 'Content-Type': type || 'application/json; charset=utf-8' });
+    res.end(type ? obj : JSON.stringify(obj));
+  };
+  try {
+    if (!allowedHosts().has(req.headers.host || '')) return send(403, { error: 'forbidden' });
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    if (req.method === 'GET' && p === '/') {
+      let html = readFileSync(join(here, 'index.html'), 'utf8').replace('<head>', `<head>\n<meta name="aih-token" content="${TOKEN}">`).replace('<html lang="en">', `<html lang="${LANG}">`);
+      if (DEMO) html = html.replace('<header class="top">', '<div class="demo-banner" role="status">DEMO DATA \u2013 synthetic, not real telemetry</div>\n<header class="top">');
+      return send(200, html, 'text/html; charset=utf-8');
+    }
+    if (req.method === 'GET' && Object.hasOwn(STATIC, p)) return send(200, readStatic(STATIC[p][0]), STATIC[p][1]);
+    if (req.method === 'GET' && p === '/i18n.js') return send(200, `window.AIH_LANG=${JSON.stringify(LANG)};window.AIH_I18N=${JSON.stringify(LANG === 'en' ? {} : dict(LANG))};`, 'text/javascript; charset=utf-8');
+    const m = /^\/i18n\/(en|sk)\.json$/.exec(p);
+    if (req.method === 'GET' && m) return send(200, dict(m[1]));
+    if (req.method === 'GET' && p === '/api/agents') { const d = await agentsData({ days: url.searchParams.get('days'), fresh: url.searchParams.has('fresh') }); if (!DEMO) return send(200, d);
+      // never show the temporary demo folder: present it as the usual location
+      const masked = JSON.stringify({ ...d, demo: true }).split(join(ROOT, 'agents')).join('~/.claude/agents').split(ROOT).join('~/.claude/ai-house');
+      return send(200, masked, 'application/json; charset=utf-8'); }
+    if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/'))) return send(403, { error: 'demo mode is read-only' });
+    if (req.method === 'GET' && p.startsWith('/api/agents/')) {
+      if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: 'missing token' });
+      return send(200, await agentsGet(p.slice('/api/agents/'.length), url.searchParams));
+    }
+    if (req.method === 'POST' && p.startsWith('/api/agents/')) {
+      const origin = req.headers.origin;
+      if (origin && !allowedHosts().has(origin.replace(/^https?:\/\//, ''))) return send(403, { error: 'forbidden' });
+      if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(415, { error: 'JSON expected' });
+      if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: 'missing token' });
+      return send(200, await agentsAction(p.slice('/api/agents/'.length), await readBody(req)));
+    }
+    return send(404, { error: 'not found' });
+  } catch (e) {
+    const code = e?.status || (e?.code === 'INVALID' ? 400 : 500);
+    return send(code, { error: code === 500 ? 'server error' : String(e?.message || e) });
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  actualPort = server.address().port;
+  const url = `http://127.0.0.1:${actualPort}/`;
+  console.log(`AI Software House Control Center: ${url}  (${DEMO ? 'DEMO MODE - synthetic data, read-only' : 'data: ' + ROOT}; Ctrl+C to stop)`);
+  if (OPEN && process.stdout.isTTY) {
+    const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
+    try { spawn(opener, [url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* ignore */ }
+  }
+});
+server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Use --port N.` : String(e)); process.exit(1); });

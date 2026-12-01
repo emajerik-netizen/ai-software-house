@@ -1,0 +1,6 @@
+{
+  "session_id": "sess-fixture-1",
+  "cwd": "/tmp/aih-fixture/proj",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "please use password=hunter2 and mail me at jane.doe@example.org with my secret plan"
+}

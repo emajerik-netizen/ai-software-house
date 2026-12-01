@@ -1,0 +1,14 @@
+# runtime data is created on the user's machine, never committed
+events/
+state/
+manual.json
+audit.jsonl
+*.local.*
+backups/
+node_modules/
+.DS_Store
+# internal planning material (not part of the public repository)
+docs/internal/
+graphify-out/
+
+scripts/prepublish-scan.local.json

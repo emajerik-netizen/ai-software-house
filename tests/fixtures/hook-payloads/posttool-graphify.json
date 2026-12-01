@@ -1,0 +1,11 @@
+{
+  "session_id": "sess-fixture-1",
+  "cwd": "/tmp/aih-fixture/proj",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_f7",
+  "tool_input": {
+    "command": "graphify query \"where is login\""
+  },
+  "tool_response": {}
+}

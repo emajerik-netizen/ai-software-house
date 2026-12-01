@@ -1,0 +1,13 @@
+{
+  "session_id": "sess-fixture-1",
+  "cwd": "/tmp/aih-fixture/proj",
+  "hook_event_name": "PreToolUse",
+  "agent_id": "agent-f1",
+  "agent_type": "business-analyst",
+  "tool_name": "Write",
+  "tool_use_id": "toolu_f6",
+  "tool_input": {
+    "file_path": "/tmp/aih-fixture/proj/src/app.ts",
+    "content": "x"
+  }
+}

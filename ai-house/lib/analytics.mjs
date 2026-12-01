@@ -1,0 +1,402 @@
+// AI Software House - analytics over the normalized activity log (~/.claude/ai-house/events/*.jsonl).
+// Used by the CLI (bin/house.mjs) and the standalone Control Center dashboard. No network, no LLM.
+// Every metric carries a quality label: MEASURED | DERIVED | ESTIMATED | MANUAL | UNAVAILABLE.
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { homedir } from 'node:os';
+import { normalizeConfig, DEFAULT_CONFIG, expandRoots } from './config-core.mjs';
+
+const HOME = homedir();
+export const ROOT = process.env.AI_HOUSE_ROOT || join(HOME, '.claude', 'ai-house');
+const EVENTS = join(ROOT, 'events');
+const AGENTS_DIR = process.env.AI_HOUSE_AGENTS || join(HOME, '.claude', 'agents');
+
+const readJson = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
+export const config = () => normalizeConfig(readJson(join(ROOT, 'config.json'), {}));
+export const manual = () => ({ baselines: {}, outcomes: {}, ratings: {}, approvals: [], items: [], tasks: [], benchmarks: [], ...readJson(join(ROOT, 'manual.json'), {}) });
+let pricingMemo = { mtime: -1, data: null };
+const pricing = () => { const f = join(ROOT, 'pricing.json'); let mt = 0; try { mt = statSync(f).mtimeMs; } catch { /* */ } if (pricingMemo.mtime !== mt) pricingMemo = { mtime: mt, data: readJson(f, { models: {} }) }; return pricingMemo.data; };
+
+const RUN_STALE_MS = 60 * 60e3;      // agent without session activity > 60 min -> STALE
+const SESSION_ACTIVE_MS = 15 * 60e3; // session active < 15 min -> RUNNING/WAITING
+const TELEMETRY_STALE_MS = 24 * 3600e3;
+
+export const family = (model = '') => /fable/i.test(model) ? 'Fable' : /opus/i.test(model) ? 'Opus' : /sonnet/i.test(model) ? 'Sonnet' : /haiku/i.test(model) ? 'Haiku' : model ? 'Other' : 'N/A';
+export const localDay = (d = new Date()) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const day = (ts) => localDay(ts);
+const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const zeroU = () => ({ input: 0, output: 0, cache_read: 0, cache_creation: 0, thinking: 0, requests: 0, total: 0 });
+const addU = (a, u) => { for (const k of Object.keys(zeroU())) a[k] += u[k] || 0; return a; };
+
+export function apiEquivalentUsd(model, u) {
+  const P = pricing(); const p = P.models?.[model];
+  if (!p) return null;
+  const cr = p.cache_read ?? p.input * (P.cache_read_default_multiplier ?? 0.1);
+  const cw = p.input * (P.cache_write_multiplier ?? 1.25);
+  return (u.input * p.input + u.output * p.output + u.cache_read * cr + u.cache_creation * cw) / 1e6;
+}
+
+// ---- load events (deduplicated by id) ----
+export function loadEvents({ days = 30, since } = {}) {
+  const from = since ? new Date(since) : new Date(Date.now() - days * 864e5);
+  const fromMonth = from.toISOString().slice(0, 7);
+  const seen = new Set(); const out = [];
+  let files = [];
+  try { files = readdirSync(EVENTS).filter((f) => /^\d{4}-\d{2}\.jsonl$/.test(f) && f.slice(0, 7) >= fromMonth).sort(); } catch { return out; }
+  const fromIso = from.toISOString();
+  for (const f of files) {
+    let text = ''; try { text = readFileSync(join(EVENTS, f), 'utf8'); } catch { continue; }
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      if (!e.ts || e.ts < fromIso) continue;
+      if (e.id) { if (seen.has(e.id)) continue; seen.add(e.id); }
+      out.push(e);
+    }
+  }
+  return out.sort((a, b) => (a.ts < b.ts ? -1 : 1));
+}
+
+// ---- agent configuration (frontmatter) + organization (org.json merged with org.custom.json) ----
+export function agentConfigs() {
+  const org = readJson(join(ROOT, 'org.json'), { nodes: [], departments: [] });
+  const custom = readJson(join(ROOT, 'org.custom.json'), { nodes: [], departments: [] });
+  const orgNodes = [...(Array.isArray(org.nodes) ? org.nodes : []), ...(Array.isArray(custom.nodes) ? custom.nodes : [])];
+  const deptList = [...(org.departments || []), ...(custom.departments || []).filter((d) => !(org.departments || []).some((x) => x.id === d.id))];
+  const byId = Object.fromEntries(orgNodes.map((n) => [n.id, n]));
+  const list = [];
+  let files = []; try { files = readdirSync(AGENTS_DIR).filter((f) => f.endsWith('.md')); } catch { /* */ }
+  for (const f of files) {
+    const p = join(AGENTS_DIR, f); let s, st; try { s = readFileSync(p, 'utf8'); st = statSync(p); } catch { continue; }
+    const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(s); if (!m) continue;
+    const fm = m[1]; const get = (k) => (new RegExp(`^${k}:\\s*(.+)$`, 'm').exec(fm) || [])[1]?.trim();
+    const name = get('name') || basename(f, '.md'); const o = byId[name] || {};
+    list.push({
+      id: name, name: o.name || name, file: p, description: get('description'), model: get('model') || 'inherit',
+      effort: get('effort'), tools: get('tools') || 'all (inherited)', disallowedTools: get('disallowedTools'),
+      docsOnly: /docs-only/.test(fm), department: o.department || 'unassigned', level: o.level ?? 3, reportsTo: o.reportsTo || 'ceo',
+      roles: o.roles || [], approval: !!o.approval, graphify: /Graphify-first/.test(m[2]), protocol: /ai-house:protocol/.test(m[2]),
+      promptChars: m[2].length, modified: st.mtime.toISOString(),
+    });
+  }
+  const nodes = orgNodes.filter((n) => n.kind !== 'agent');
+  return { departments: deptList, people: nodes, agents: list.sort((a, b) => a.level - b.level || a.id.localeCompare(b.id)) };
+}
+
+// ---- Graphify: graphs in projects (one level below each configured project root) ----
+const graphMemo = new Map();
+export function graphs() {
+  const out = [];
+  for (const root of expandRoots(config().projectRoots)) {
+    const g = root.group;
+    let dirs = []; try { dirs = readdirSync(root.abs).slice(0, 200); } catch { continue; }
+    for (const d of dirs) {
+      const gj = join(root.abs, d, 'graphify-out', 'graph.json');
+      if (!existsSync(gj)) continue;
+      const st = statSync(gj); const memo = graphMemo.get(gj);
+      if (memo && memo.mtime === st.mtimeMs) { out.push({ ...memo.data, ageHours: Math.round((Date.now() - st.mtimeMs) / 36e5) }); continue; }
+      let nodes = null, edges = null, files = null;
+      try { const j = JSON.parse(readFileSync(gj, 'utf8')); nodes = (j.nodes || []).length; edges = (j.links || j.edges || []).length; files = new Set((j.nodes || []).map((n) => n.source_file).filter(Boolean)).size || null; } catch { /* */ }
+      const data = { project: `${g}/${d}`, nodes, edges, files, updated: st.mtime.toISOString(), ageHours: Math.round((Date.now() - st.mtimeMs) / 36e5), quality: 'MEASURED' };
+      graphMemo.set(gj, { mtime: st.mtimeMs, data }); out.push(data);
+    }
+  }
+  return out.sort((a, b) => a.project.localeCompare(b.project));
+}
+
+// ---- main model ----
+export function build({ days = 30, now = Date.now() } = {}) {
+  const ev = loadEvents({ days });
+  const cfg = config(); const man = manual();
+  const sessions = new Map(); const runs = new Map(); const tasks = new Map();
+  const usage = []; const graphEv = []; const tests = []; const approvals = []; const escalations = []; const skills = {}; const snaps = [];
+  const sess = (id, e) => { if (!id) return null; let s = sessions.get(id); if (!s) { s = { session_id: id, project: e.project, started: e.ts, lastActivity: e.ts, model: null, mode: null, prompts: 0, turns: 0, agents: 0, compactions: 0, status: 'UNKNOWN', usage: zeroU(), usd: 0, usdKnown: true }; sessions.set(id, s); } if (e.ts > s.lastActivity) s.lastActivity = e.ts; if (e.project && !s.project) s.project = e.project; return s; };
+
+  for (const e of ev) {
+    const s = sess(e.session_id, e);
+    switch (e.type) {
+      case 'session.started': if (s) { s.started = s.started < e.ts ? s.started : e.ts; s.model = e.model || s.model; s.mode = e.meta?.mode; s.status = 'RUNNING'; s.ended = null; } break;
+      case 'session.completed': if (s) { s.status = 'COMPLETED'; s.ended = e.ts; s.endReason = e.meta?.reason; s.reads = e.meta?.reads; } break;
+      case 'session.error': if (s) s.lastError = e.meta?.error; break;
+      case 'prompt.submitted': if (s) s.prompts++; break;
+      case 'turn.completed': if (s) { s.turns++; s.lastTurnEnd = e.ts; } break;
+      case 'context.compacted': if (s) s.compactions++; break;
+      case 'task.assigned': {
+        tasks.set(e.task_id, { task_id: e.task_id, session_id: e.session_id, project: e.project, parent_agent: e.agent_type || 'ceo', agent: e.meta?.subagent, description: e.meta?.description, model_requested: e.meta?.model_requested, background: e.meta?.background, created: e.ts, started: e.ts, status: 'IN_PROGRESS', attempts: 1, usage: zeroU(), usd: 0, usdKnown: true });
+        break;
+      }
+      case 'task.completed': case 'task.failed': {
+        const t = tasks.get(e.task_id); if (!t) break;
+        // PostToolUse for a background agent arrives right after launch - the task ends with agent.completed (SubagentStop)
+        if (e.type === 'task.failed') { t.status = 'FAILED'; t.finished = e.ts; }
+        else { t.toolCompleted = e.ts; t.toolDuration = e.duration_ms; }
+        if (e.model) t.model = e.model;
+        break;
+      }
+      case 'agent.started': {
+        runs.set(e.agent_id, { agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, project: e.project, started: e.ts, status: 'RUNNING', usage: zeroU(), usd: 0, usdKnown: true });
+        if (s) s.agents++;
+        break;
+      }
+      case 'agent.completed': {
+        const r = runs.get(e.agent_id) || { agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, project: e.project, started: null, usage: zeroU(), usd: 0, usdKnown: true };
+        if (!r.started && !r.agent_type) r.agent_type = 'internal (Claude Code)';
+        Object.assign(r, { status: 'COMPLETED', finished: e.ts, duration_ms: e.duration_ms, model: e.model, task_id: e.task_id, description: e.meta?.description, background: e.meta?.background, reads: e.meta?.reads });
+        runs.set(e.agent_id, r);
+        const t = e.task_id && tasks.get(e.task_id);
+        if (t) { t.agent_id = e.agent_id; t.model = e.model || t.model; if (r.background != null) t.background = r.background; if (t.status === 'IN_PROGRESS') { t.status = 'DONE'; t.finished = e.ts; t.duration_ms = e.duration_ms ?? (Date.parse(e.ts) - Date.parse(t.started)); } }
+        break;
+      }
+      case 'model.usage': {
+        const u = e.usage || {}; const usd = apiEquivalentUsd(e.model, u);
+        const rec = { ts: e.ts, day: day(e.ts), session_id: e.session_id, project: e.project, scope: e.scope, agent: e.scope === 'agent' ? (e.agent_type || 'unknown') : 'ceo (main session)', agent_id: e.agent_id, task_id: e.task_id, model: e.model, family: family(e.model), usage: u, usd, mode: s?.mode || 'N/A' };
+        usage.push(rec);
+        const acc = (o) => { addU(o.usage, u); if (usd == null) o.usdKnown = false; else o.usd += usd; };
+        if (s) { acc(s); if (e.scope === 'main' && e.model) s.model = e.model; }
+        const r = e.agent_id && runs.get(e.agent_id); if (r) { acc(r); r.model = r.model || e.model; }
+        const t = e.task_id && tasks.get(e.task_id); if (t) acc(t);
+        break;
+      }
+      case 'graph.query': case 'graph.updated': graphEv.push(e); break;
+      case 'test.completed': tests.push(e); break;
+      case 'approval.requested': case 'approval.denied': approvals.push(e); break;
+      case 'escalation.requested': escalations.push(e); break;
+      case 'skill.invoked': { const k = e.meta?.skill || '?'; skills[k] = (skills[k] || 0) + 1; break; }
+      case 'subscription.snapshot': snaps.push(e); break;
+    }
+  }
+
+  // ---- states (no fictitious progress) ----
+  for (const s of sessions.values()) {
+    if (s.status === 'COMPLETED') continue;
+    const idle = now - Date.parse(s.lastActivity);
+    if (idle > RUN_STALE_MS) s.status = 'STALE';
+    else if (idle > SESSION_ACTIVE_MS) s.status = 'IDLE';
+    else s.status = s.lastTurnEnd && s.lastTurnEnd >= s.lastActivity ? 'WAITING' : 'RUNNING';
+  }
+  for (const r of runs.values()) {
+    if (r.status !== 'RUNNING') continue;
+    const s = sessions.get(r.session_id);
+    if (s?.status === 'COMPLETED') { r.status = 'UNKNOWN'; r.duration_ms = null; }  // session ended without SubagentStop - duration unknown
+    else if (now - Date.parse(s?.lastActivity || r.started) > RUN_STALE_MS) { r.status = 'STALE'; r.duration_ms = null; }
+    else r.duration_ms = null; // running: the client computes duration from `started` (stable data for change comparison)
+  }
+  for (const t of tasks.values()) {
+    if (t.status === 'IN_PROGRESS') {
+      const s = sessions.get(t.session_id);
+      const linkedRun = [...runs.values()].some((r) => r.task_id === t.task_id);
+      // Agent without SubagentStop (older versions / built-in) - if the tool finished and no separate agent ever ran, use the tool result
+      if (t.toolCompleted && !linkedRun && !t.background && now - Date.parse(t.toolCompleted) > 120e3) { t.status = 'DONE'; t.finished = t.toolCompleted; t.duration_ms = t.toolDuration; }
+      else if (s?.status === 'COMPLETED' || s?.status === 'STALE') t.status = 'UNKNOWN';
+    }
+    t.level = man.tasks.find((m) => m.task_id === t.task_id)?.level;
+    const b = man.baselines[t.task_id]; if (b) t.baseline = b;
+    const o = man.outcomes[t.task_id]; if (o) t.outcome = o;
+  }
+
+  return { generated: new Date(now).toISOString(), days, config: cfg, sessions: [...sessions.values()], runs: [...runs.values()], tasks: [...tasks.values()], usage, graphEv, tests, approvals, escalations, skills, snaps, eventCount: ev.length, lastEvent: ev[ev.length - 1]?.ts || null, manual: man };
+}
+
+// ---- views for GUI / CLI ----
+export function telemetryStatus(m) {
+  const hb = (() => { try { return statSync(join(ROOT, 'state', 'telemetry.heartbeat')).mtime.toISOString(); } catch { return null; } })();
+  const last = m.lastEvent || hb;
+  let status = 'OK', reason = '';
+  if (!m.config.telemetry) { status = 'OFF'; reason = 'The activity log is turned off in ~/.claude/ai-house/config.json (activityLog: false).'; }
+  else if (!last) { status = 'NO_DATA'; reason = 'No events yet - hooks take effect in a new Claude Code session.'; }
+  else if (Date.now() - Date.parse(last) > TELEMETRY_STALE_MS) { status = 'STALE'; reason = 'The last event is older than 24 h (no session, or hooks are not running).'; }
+  return { status, reason, lastEvent: last, heartbeat: hb, events: m.eventCount };
+}
+
+export function usageBy(m, key, filter = () => true) {
+  const out = {};
+  for (const r of m.usage) { if (!filter(r)) continue; const k = typeof key === 'function' ? key(r) : r[key]; const o = (out[k] ||= { key: k, usage: zeroU(), usd: 0, usdKnown: true }); addU(o.usage, r.usage); if (r.usd == null) o.usdKnown = false; else o.usd += r.usd; }
+  return Object.values(out).sort((a, b) => b.usage.total - a.usage.total);
+}
+
+export function agentStats(m) {
+  const cfgs = agentConfigs();
+  const by = {};
+  for (const a of cfgs.agents) by[a.id] = { id: a.id, usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null };
+  const get = (id) => (by[id] ||= { id, builtIn: !/^internal/.test(id), internal: /^internal/.test(id), usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null });
+  for (const r of m.runs) {
+    const a = get(r.agent_type || 'unknown'); a.runs++;
+    if (r.status === 'COMPLETED') a.done++; else if (r.status === 'FAILED') a.failed++; else if (r.status === 'RUNNING') a.running++; else a.unknown++;
+    if (r.status === 'COMPLETED' && r.duration_ms) a.durations.push(r.duration_ms);
+    addU(a.usage, r.usage); a.usd += r.usd || 0; if (r.usdKnown === false) a.usdKnown = false; a.projects[r.project] = (a.projects[r.project] || 0) + 1;
+    if (!a.lastRun || r.started > a.lastRun) { a.lastRun = r.started || r.finished; a.lastResult = r.status; }
+  }
+  for (const e of m.escalations) get('cto-advisor').escalations++;
+  for (const a of Object.values(by)) {
+    a.avg_ms = a.durations.length ? Math.round(a.durations.reduce((x, y) => x + y, 0) / a.durations.length) : null;
+    a.median_ms = median(a.durations); delete a.durations;
+    a.tokensPerDone = a.done ? Math.round(a.usage.total / a.done) : null;
+    a.firstPassRate = null; // UNAVAILABLE until the CEO records repeated attempts (manual.outcomes)
+  }
+  return { configs: cfgs, stats: by };
+}
+
+export function subscription(m) {
+  const s = [...m.snaps].reverse().find((x) => x.meta?.five_hour_pct != null);
+  return s ? { quality: 'MEASURED', at: s.ts, five_hour_pct: s.meta.five_hour_pct, five_hour_resets: s.meta.five_hour_resets, seven_day_pct: s.meta.seven_day_pct, seven_day_resets: s.meta.seven_day_resets, source: 'statusline rate_limits' }
+    : { quality: 'UNAVAILABLE', reason: 'No data yet - rate_limits are only sent by the terminal status line (the claude command), not by VS Code or Claude Desktop. Work once in a terminal.' };
+}
+
+export function graphStats(m) {
+  const q = m.graphEv.filter((e) => e.type === 'graph.query'); const u = m.graphEv.filter((e) => e.type === 'graph.updated');
+  const byAgent = {}, byProject = {}, byCmd = {};
+  for (const e of q) { byAgent[e.agent_type || 'ceo'] = (byAgent[e.agent_type || 'ceo'] || 0) + 1; byProject[e.project] = (byProject[e.project] || 0) + 1; byCmd[e.meta?.command] = (byCmd[e.meta?.command] || 0) + 1; }
+  const durs = q.map((e) => e.duration_ms).filter(Boolean);
+  return { queries: q.length, failed: q.filter((e) => e.status === 'failed').length, updates: u.length, median_ms: median(durs), byAgent, byProject, byCmd, graphs: graphs(), benchmarks: m.manual.benchmarks };
+}
+
+export function fableStats(m) {
+  // usd null = model not in the price table -> N/A
+  const fableUsage = m.usage.filter((r) => r.family === 'Fable');
+  const total = m.usage.reduce((a, r) => a + (r.usage.total || 0), 0);
+  const fTotal = fableUsage.reduce((a, r) => a + (r.usage.total || 0), 0);
+  const acts = m.runs.filter((r) => family(r.model) === 'Fable' || r.agent_type === 'cto-advisor').map((r) => ({
+    agent_id: r.agent_id, task_id: r.task_id, agent: r.agent_type, project: r.project, started: r.started, duration_ms: r.duration_ms, model: r.model, tokens: r.usage.total, usd: r.usd,
+    usdKnown: r.usdKnown, description: r.description, requestedBy: 'ceo', outcome: m.manual.outcomes[r.task_id] || null, viaEscalation: r.agent_type === 'cto-advisor',
+  }));
+  return { activations: acts.length, viaEscalation: acts.filter((a) => a.viaEscalation).length, unplanned: acts.filter((a) => !a.viaEscalation).length, share: total ? fTotal / total : null, tokens: fTotal, list: acts.reverse() };
+}
+
+// Recommendations (continuous improvement) - suggestions only, nothing is changed
+export function improvements(m, pre) {
+  const { stats } = pre || agentStats(m); const recs = [];
+  for (const a of Object.values(stats)) {
+    if (!a.builtIn && a.runs === 0) recs.push({ kind: 'unused', agent: a.id, text: `Agent ${a.id} was not used in ${m.days} days - consider merging it or sharpening its description.` });
+    if (a.builtIn && a.runs > 0 && a.usage.total > 0) recs.push({ kind: 'builtin', agent: a.id, text: `Built-in agent ${a.id}: ${a.runs}x (${Math.round(a.usage.total / 1e3)}k tokens). Prefer named agents with a cheaper model.` });
+  }
+  const fs = fableStats(m); if (fs.unplanned) recs.push({ kind: 'fable', text: `${fs.unplanned}x Fable outside cto-advisor (e.g. a built-in agent inherited Fable) - check it.` });
+  const heavy = m.runs.filter((r) => (r.reads || 0) > 60); if (heavy.length) recs.push({ kind: 'reads', text: `${heavy.length} agent runs read > 60 files/searches - check Graphify-first.` });
+  return recs;
+}
+
+// ---- Time savings ----
+// Work item (manual.items) = an owner task that the CEO opens for L2+ work (house.mjs item start/done).
+// Baseline: MANUAL (owner) > ESTIMATED (AI estimate). Human time: MANUAL, otherwise DERIVED from the gaps between the end
+// of a response and the next prompt in the same session (max 10 min per interaction). Agent time is NOT added to delivery time.
+const HUMAN_GAP_CAP = 10 * 60e3;
+function unionMs(intervals) {
+  const s = intervals.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]); let tot = 0, cs = null, ce = null;
+  for (const [a, b] of s) { if (cs == null || a > ce) { if (cs != null) tot += ce - cs; cs = a; ce = b; } else ce = Math.max(ce, b); }
+  return cs == null ? 0 : tot + (ce - cs);
+}
+export function timeSavings(m, rawEvents) {
+  const ev = rawEvents || loadEvents({ days: m.days });
+  const items = (m.manual.items || []).map((it) => {
+    const t0 = Date.parse(it.started), t1 = it.finished ? Date.parse(it.finished) : null;
+    const inWin = (ts) => { const t = Date.parse(ts); return t >= t0 && (t1 == null || t <= t1); };
+    const sid = it.session_id;
+    const sev = ev.filter((e) => (!sid || e.session_id === sid) && (sid || e.project === it.project) && inWin(e.ts));
+    // human time from interactions
+    let human = 0, lastTurn = null, prompts = 0;
+    for (const e of sev) { if (e.type === 'turn.completed') lastTurn = Date.parse(e.ts); if (e.type === 'prompt.submitted') { prompts++; if (lastTurn != null) human += Math.min(Date.parse(e.ts) - lastTurn, HUMAN_GAP_CAP); lastTurn = null; } }
+    const runs = m.runs.filter((r) => (!sid || r.session_id === sid) && r.started && inWin(r.started) && r.finished);
+    const iv = runs.map((r) => [Date.parse(r.started), Date.parse(r.finished)]);
+    const agentSum = iv.reduce((a, [x, y]) => a + (y - x), 0), agentWall = unionMs(iv);
+    const elapsed = t1 ? t1 - t0 : null;
+    const humanMs = it.humanMin ? it.humanMin.minutes * 60e3 : prompts ? human : null;
+    const humanQ = it.humanMin ? 'MANUAL' : prompts ? 'DERIVED' : 'UNAVAILABLE';
+    const base = it.baseline ? it.baseline.minutes * 60e3 : null;
+    const saved = base != null && humanMs != null ? base - humanMs : null;
+    return { ...it, elapsed_ms: elapsed, elapsedQ: elapsed != null ? 'MEASURED' : 'UNAVAILABLE', human_ms: humanMs, humanQ, prompts,
+      agent_sum_ms: agentSum, agent_wall_ms: agentWall, parallel_saved_ms: agentSum - agentWall, agents: runs.length,
+      baseline_ms: base, baselineQ: it.baseline ? it.baseline.source : 'UNAVAILABLE',
+      saved_ms: saved, savedQ: saved == null ? 'UNAVAILABLE' : 'ESTIMATED', speedup: base != null && elapsed ? base / elapsed : null };
+  });
+  const done = items.filter((x) => x.finished && x.saved_ms != null);
+  const auto = autoTasks(m, ev);
+  const autoDone = auto.filter((t) => t.saved_ms != null);
+  return { auto: auto.slice(0, 300), autoTotals: { tasks: auto.length, withBaseline: auto.filter((t) => t.baseline_ms != null).length, elapsed_ms: auto.reduce((a, t) => a + (t.elapsed_ms || 0), 0), elapsedQ: 'MEASURED' }, items: items.reverse(), totals: { items: items.length + autoDone.length, withData: done.length + autoDone.length, saved_ms: done.reduce((a, x) => a + x.saved_ms, 0) + autoDone.reduce((a, t) => a + t.saved_ms, 0), quality: done.length + autoDone.length ? 'ESTIMATED' : 'UNAVAILABLE',
+    note: 'Saving = baseline (manual effort without AI) - human time with AI (including checks and fixes). Delivery speed-up = baseline / actual delivery time. Parallel agents are not added to delivery time.' } };
+}
+
+// ---- Agent Effectiveness Score ----
+// Transparent, configurable weights (config.scoreWeights). Components 0-1; missing ones are left out.
+// Success and quality deliberately weigh more than speed and tokens - the score must not reward skipping tests.
+// The score is informational: routing does not use it. Compare only within the same model class.
+export const DEFAULT_WEIGHTS = { success: 3, quality: 3, efficiency: 2, speed: 1, escalation: 1 };
+export function effectiveness(m, pre) {
+  const { stats, configs } = pre || agentStats(m);
+  const W = { ...DEFAULT_WEIGHTS, ...(m.config.scoreWeights || {}) }; const minRuns = m.config.minRunsForScore || 5;
+  const famOf = {}; for (const a of configs.agents) famOf[a.id] = family(a.model === 'inherit' ? 'opus' : a.model);
+  const perRun = {}; for (const r of m.runs) { if (r.status !== 'COMPLETED') continue; const k = r.agent_type; (perRun[k] ||= []).push(r); }
+  const famMed = (fam, f) => median(Object.entries(perRun).filter(([k]) => (famOf[k] || family(perRun[k][0]?.model)) === fam).flatMap(([, rs]) => rs.map(f)).filter((x) => x > 0));
+  const ratingsBy = {}; for (const [runId, r] of Object.entries(m.manual.ratings || {})) { const run = m.runs.find((x) => x.agent_id === runId); if (run) (ratingsBy[run.agent_type] ||= []).push(r.score); }
+  const out = [];
+  for (const a of Object.values(stats)) {
+    if (a.internal) continue;
+    const fam = famOf[a.id] || family(perRun[a.id]?.[0]?.model); const rs = perRun[a.id] || [];
+    const finished = a.done + a.failed + a.unknown;
+    const c = {
+      success: finished ? a.done / finished : null,
+      quality: ratingsBy[a.id]?.length ? ratingsBy[a.id].reduce((x, y) => x + y, 0) / ratingsBy[a.id].length / 5 : null,
+      efficiency: (() => { const med = famMed(fam, (r) => r.usage.total); const mine = median(rs.map((r) => r.usage.total).filter((x) => x > 0)); return med && mine ? Math.min(1, med / mine) : null; })(),
+      speed: (() => { const med = famMed(fam, (r) => r.duration_ms || 0); const mine = median(rs.map((r) => r.duration_ms || 0).filter((x) => x > 0)); return med && mine ? Math.min(1, med / mine) : null; })(),
+      escalation: a.id === 'cto-advisor' ? (() => { const o = Object.values(m.manual.outcomes || {}); return o.length ? o.filter((x) => x.result === 'success').length / o.length : null; })() : null,
+    };
+    let num = 0, den = 0; const totalW = Object.entries(W).filter(([k]) => k !== 'escalation' || a.id === 'cto-advisor').reduce((x, [, w]) => x + w, 0);
+    for (const [k, v] of Object.entries(c)) if (v != null && W[k]) { num += v * W[k]; den += W[k]; }
+    const sufficient = a.runs >= minRuns && den >= totalW / 2;
+    out.push({ agent: a.id, family: fam, builtIn: !!a.builtIn, runs: a.runs, components: c, weights: W, coverage: totalW ? den / totalW : 0,
+      score: sufficient ? Math.round((num / den) * 100) : null, status: sufficient ? 'DERIVED' : 'INSUFFICIENT_DATA',
+      why: sufficient ? null : a.runs < minRuns ? `fewer than ${minRuns} runs (${a.runs})` : 'missing components (e.g. quality ratings)' });
+  }
+  return { weights: W, minRuns, list: out.sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || y.runs - x.runs),
+    formula: 'score = sum(weight x component) / sum(weights of available components) x 100; success = done/(done+failed+unknown); quality = mean rating/5 (MANUAL); tokens and speed = model-class median / agent median (max 1); escalation = share of successful advisor outcomes' };
+}
+
+export function approvalsView(m) {
+  const reqs = (m.manual.approvals || []).slice().reverse();
+  const guard = m.approvals.map((e) => ({ ts: e.ts, kind: e.type === 'approval.denied' ? 'deny' : 'ask', tool: e.meta?.tool, reason: e.meta?.reason, agent: e.agent_type || 'ceo', project: e.project, session_id: e.session_id })).reverse();
+  return { pending: reqs.filter((a) => a.status === 'PENDING').length, requests: reqs, guard,
+    note: 'A decision in the GUI is a recorded owner consent. Native Claude Code confirmations stay in force - the GUI does not bypass them. The CEO checks the state with house.mjs approval get <id>.' };
+}
+
+// ---- Automatic tasks from the activity log (independent of whether the CEO recorded an item) ----
+// Task = your prompt in a session -> end of the response (turn.completed), or the next prompt / end of session.
+// Delivery time, agents and tokens are MEASURED/DERIVED from events; the level is only a DERIVED estimate from the agent count.
+// The baseline (effort without AI) is entered by the owner (MANUAL) in the GUI or via house.mjs baseline <auto-id> <min>.
+export function autoTasks(m, rawEvents) {
+  const ev = rawEvents || loadEvents({ days: m.days });
+  const bySess = new Map();
+  for (const e of ev) { if (!e.session_id) continue; (bySess.get(e.session_id) || bySess.set(e.session_id, []).get(e.session_id)).push(e); }
+  const out = [];
+  for (const [sid, list] of bySess) {
+    let cur = null, lastTurn = null;
+    const close = (endTs, reason) => { if (!cur) return; cur.finished = endTs; cur.end = reason; out.push(cur); cur = null; };
+    for (const e of list) {
+      if (e.type === 'prompt.submitted') {
+        if (cur) close(e.ts, 'next-prompt');
+        cur = { id: `auto:${sid.slice(0, 8)}:${e.ts}`, session_id: sid, project: e.project, started: e.ts, finished: null, end: null,
+          think_ms: lastTurn ? Math.min(Date.parse(e.ts) - lastTurn, 10 * 60e3) : null, chars: e.meta?.chars ?? null,
+          agents: [], usage: zeroU(), usd: 0, usdKnown: true, tests: { passed: 0, failed: 0 }, graph: 0, approvals: 0 };
+      } else if (cur) {
+        if (e.type === 'agent.started') cur.agents.push(e.agent_type || 'unknown');
+        else if (e.type === 'model.usage') { addU(cur.usage, e.usage || {}); const usd = apiEquivalentUsd(e.model, e.usage || {}); if (usd == null) cur.usdKnown = false; else cur.usd += usd; }
+        else if (e.type === 'test.completed') cur.tests[e.status === 'passed' ? 'passed' : 'failed']++;
+        else if (e.type === 'graph.query') cur.graph++;
+        else if (e.type === 'approval.requested') cur.approvals++;
+        else if (e.type === 'turn.completed') { lastTurn = Date.parse(e.ts); close(e.ts, 'turn'); }
+        else if (e.type === 'session.completed') close(e.ts, 'session-end');
+      }
+      if (e.type === 'turn.completed') lastTurn = Date.parse(e.ts);
+    }
+    if (cur) out.push(cur); // still running
+  }
+  const base = m.manual.baselines || {};
+  for (const t of out) {
+    t.elapsed_ms = t.finished ? Date.parse(t.finished) - Date.parse(t.started) : null;
+    t.level = t.agents.length >= 3 ? 'L3' : t.agents.length >= 1 ? 'L2' : 'L0/L1'; t.levelQ = 'DERIVED';
+    const b = base[t.id]; t.baseline_ms = b ? b.minutes * 60e3 : null; t.baselineQ = b ? 'MANUAL' : 'UNAVAILABLE';
+    const review = (m.manual.baselines[t.id] && m.manual.baselines[t.id].reviewMin) ? m.manual.baselines[t.id].reviewMin * 60e3 : 0;
+    t.human_ms = (t.think_ms || 0) + review; t.humanQ = review ? 'MANUAL+DERIVED' : 'DERIVED';
+    t.saved_ms = t.baseline_ms != null && t.elapsed_ms != null ? t.baseline_ms - t.human_ms : null; // human time = prompt preparation (DERIVED) + result review (MANUAL, if entered)
+    t.savedQ = t.saved_ms == null ? 'UNAVAILABLE' : 'ESTIMATED';
+    t.status = t.finished ? 'DONE' : 'RUNNING';
+  }
+  return out.sort((a, b) => (a.started < b.started ? 1 : -1));
+}

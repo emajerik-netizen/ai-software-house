@@ -1,0 +1,7 @@
+{
+  "session_id": "sess-fixture-1",
+  "cwd": "/tmp/aih-fixture/proj",
+  "hook_event_name": "SubagentStart",
+  "agent_id": "agent-f1",
+  "agent_type": "qa-tester"
+}

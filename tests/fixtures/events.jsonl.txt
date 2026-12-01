@@ -1,0 +1,11 @@
+{"v":1,"id":"e0","type":"session.started","ts":"2026-12-01T00:43:23.396Z","session_id":"s1","project":"code/demo","model":"claude-opus-4-8","status":"RUNNING","meta":{"mode":"BALANCED"}}
+{"v":1,"id":"e1","type":"prompt.submitted","ts":"2026-12-01T00:44:23.396Z","session_id":"s1","project":"code/demo","meta":{"chars":40}}
+{"v":1,"id":"e2","type":"task.assigned","ts":"2026-12-01T00:45:23.396Z","session_id":"s1","project":"code/demo","task_id":"toolu_a","tool_use_id":"toolu_a","meta":{"subagent":"qa-tester","description":"run tests"}}
+{"v":1,"id":"e3","type":"agent.started","ts":"2026-12-01T00:45:23.396Z","session_id":"s1","project":"code/demo","agent_id":"a1","agent_type":"qa-tester","status":"RUNNING"}
+{"v":1,"id":"e4","type":"agent.completed","ts":"2026-12-01T00:50:23.396Z","session_id":"s1","project":"code/demo","agent_id":"a1","agent_type":"qa-tester","status":"COMPLETED","duration_ms":300000,"task_id":"toolu_a","tool_use_id":"toolu_a","model":"claude-sonnet-5-5"}
+{"v":1,"id":"u1","type":"model.usage","ts":"2026-12-01T00:50:23.396Z","session_id":"s1","project":"code/demo","scope":"agent","agent_id":"a1","agent_type":"qa-tester","task_id":"toolu_a","model":"claude-sonnet-5-5","usage":{"input":1000000,"output":100000,"cache_read":0,"cache_creation":0,"thinking":0,"requests":3,"total":1100000}}
+{"v":1,"id":"u2","type":"model.usage","ts":"2026-12-01T00:51:23.396Z","session_id":"s1","project":"code/demo","scope":"main","model":"claude-opus-4-8","usage":{"input":200000,"output":20000,"cache_read":0,"cache_creation":0,"thinking":0,"requests":2,"total":220000}}
+{"v":1,"id":"e7","type":"turn.completed","ts":"2026-12-01T00:52:23.396Z","session_id":"s1","project":"code/demo"}
+{"v":1,"id":"e8","type":"escalation.requested","ts":"2026-12-01T00:53:23.396Z","session_id":"s1","project":"code/demo","task_id":"toolu_b","model":"opus","meta":{}}
+{"v":1,"id":"e9","type":"graph.query","ts":"2026-12-01T00:54:23.396Z","session_id":"s1","project":"code/demo","status":"ok","duration_ms":400,"meta":{"command":"query"}}
+{"v":1,"id":"e10","type":"test.completed","ts":"2026-12-01T00:55:23.396Z","session_id":"s1","project":"code/demo","status":"passed","meta":{"runner":"node --test"}}

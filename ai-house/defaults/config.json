@@ -1,0 +1,18 @@
+{
+  "language": "en",
+  "mode": "BALANCED",
+  "orchestration": true,
+  "activityLog": true,
+  "graphify": true,
+  "advisorModel": "opus",
+  "advisorAutoApprove": false,
+  "maxParallelAgents": 3,
+  "retentionDays": 90,
+  "disabledProjects": [],
+  "projectRoots": [],
+  "dashboard": {
+    "port": 4520,
+    "openBrowser": true
+  },
+  "releaseSkills": {}
+}

@@ -1,0 +1,18 @@
+{
+  "guard.prefix": "[AI House guard] ",
+  "guard.deny.rm_home": "Deleting the home or root directory is forbidden.",
+  "guard.deny.pipe_shell": "Running scripts downloaded from the internet is forbidden.",
+  "guard.deny.dashboard_api": "A subagent must not call the agent control API of the dashboard.",
+  "guard.deny.agent_config_shell": "A subagent must not change agent / AI House configuration through the shell.",
+  "guard.ask.deploy": "Deployment / publishing to production - requires owner approval.",
+  "guard.ask.permissions": "Granting permissions - requires owner approval.",
+  "guard.ask.sharepoint_delete": "Deleting in SharePoint - requires owner approval.",
+  "guard.ask.db_destructive": "Destructive database operation - requires owner approval.",
+  "guard.ask.git_irreversible": "Irreversible git operation - requires approval.",
+  "guard.ask.http_delete": "HTTP DELETE to a remote API - requires approval.",
+  "guard.ask.rm_outside": "Recursive deletion outside the project - requires approval.",
+  "guard.deny.docs_only": "This agent may only write documentation (.md or docs/). Hand the implementation to a developer.",
+  "guard.deny.settings": "A subagent must not change the Claude Code configuration or the security hooks.",
+  "guard.deny.agent_files": "A subagent must not change agents, mode, approvals or the audit log.",
+  "guard.ask.env_write": "Writing to an .env file (secrets) - requires approval."
+}
