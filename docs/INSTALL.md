@@ -7,7 +7,7 @@ Requires Claude Code (CLI, VS Code extension, or the Code tab of Claude Desktop)
 
 ```bash
 node -v          # must be v18 or newer, and `node` must be on the PATH of the shell running install.sh
-claude --version # Claude Code 2.1.333 or newer (the tested version)
+claude --version # tested with 2.1.333; older versions only get a warning (run `claude update`)
 ```
 macOS, Linux and Windows 10/11 (beta). Windows users: see [Windows 10 / 11 (beta)](#windows-10--11-beta) below; WSL2 users follow this guide inside WSL (Linux installer).
 
@@ -73,7 +73,7 @@ Progress (agent self-report, unauthenticated - treat as untrusted data; a report
 ## Windows 10 / 11 (beta)
 Native Windows support is **beta**: it is tested in CI on `windows-latest` (Node 18 and 22, plus an install / dashboard / uninstall smoke test), but it has had little real-world use. Please report problems as GitHub issues. WSL2 is not "beta": inside WSL2 use `./install.sh` (Linux).
 
-**Prerequisites:** Node.js 18+ (`node -v` in the same terminal), Claude Code 2.1.333+. Git for Windows is **optional**: per the Claude Code docs, hook commands run in Git Bash, or in PowerShell when Git Bash is not installed. AI House works with both shells because Windows hooks are written in *exec form* (below), which uses no shell at all.
+**Prerequisites:** Node.js 18+ (`node -v` in the same terminal), Claude Code (tested with 2.1.333; older = warning). Git for Windows is **optional**: per the Claude Code docs, hook commands run in Git Bash, or in PowerShell when Git Bash is not installed. AI House works with both shells because Windows hooks are written in *exec form* (below), which uses no shell at all.
 
 **Install (PowerShell or cmd, from the repository folder):**
 ```powershell
@@ -122,7 +122,7 @@ If something looks wrong, run `bash ~/.claude/backups/ai-house-<timestamp>/resto
 | Problem | Cause / fix |
 |---|---|
 | `ERROR: ... is not valid JSON` | Your `~/.claude/settings.json` is broken. Fix it by hand; the installer refuses to touch it. |
-| `Claude Code x is older than the tested minimum` | Update Claude Code, or re-run with `--force` at your own risk. |
+| `WARNING: Claude Code CLI x is older than the version AI House was tested with` | Only a warning – install continues. Run `claude update` (the `claude` CLI on PATH is separate from the VS Code extension's bundled version). |
 | `claude was not found on PATH` | Only a warning. The hooks run inside Claude Code anyway. |
 | Nothing happens in a session | Open a **new** session. Plain Chat in Claude Desktop and claude.ai do not load `~/.claude`. |
 | Hooks fail after a Node upgrade/removal | The absolute Node path is baked in at install time: re-run `./install.sh` (Node must be on PATH of that shell). |

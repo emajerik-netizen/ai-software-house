@@ -43,7 +43,7 @@ const cmpVer = (x, y) => { const p = (v) => String(v).split('.').map((n) => pars
 let claudeVer = null;
 try { claudeVer = (/(\d+\.\d+\.\d+)/.exec((IS_WIN ? execSync('claude --version', { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) : execFileSync('claude', ['--version'], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] })).toString()) || [])[1] || null; } catch { /* not found */ }
 if (!claudeVer) warn('`claude` was not found on PATH - continuing; the hooks only run inside Claude Code.');
-else if (cmpVer(claudeVer, pkg.claudeCode.min) < 0 && !a.force) die(`Claude Code ${claudeVer} is older than the tested minimum ${pkg.claudeCode.min}. Update it, or re-run with --force.`);
+else if (cmpVer(claudeVer, pkg.claudeCode.min) < 0 && !a.force) console.warn(`WARNING: Claude Code CLI ${claudeVer} is older than the version AI House was tested with (${pkg.claudeCode.min}). Installing anyway; if hooks misbehave run \`claude update\`. Note: the VS Code extension bundles its own Claude Code – this check looks at the \`claude\` command on PATH.`);
 let settings;
 try { settings = readSettings(SETTINGS); } catch (e) { die(e.message); }
 if (typeof settings !== 'object' || Array.isArray(settings)) die(`${SETTINGS} must contain a JSON object.`);
