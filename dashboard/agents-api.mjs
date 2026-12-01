@@ -14,6 +14,12 @@ const LIB = process.env.AI_HOUSE_LIB || [join(here, '..', 'lib', 'analytics.mjs'
 const MANAGE = LIB.replace(/analytics\.mjs$/, 'manage.mjs');
 let M = null;
 const mg = async () => (M ||= await import(pathToFileURL(MANAGE).href));
+// server texts: ai-house/lib/messages/{en,sk}.json through lib/i18n.mjs (falls back to English keys when the library is not installed)
+let I18N = null;
+export async function i18n() {
+  if (!I18N) { const f = LIB.replace(/analytics\.mjs$/, 'i18n.mjs'); try { const m = existsSync(f) ? await import(pathToFileURL(f).href) : null; I18N = m ? { t: m.t, lang: m.currentLanguage } : { t: (k) => k, lang: () => 'en' }; } catch { I18N = { t: (k) => k, lang: () => 'en' }; } }
+  return I18N;
+}
 let cache = { at: 0, key: '', data: null };
 let lastFresh = 0;
 let A = null;
@@ -22,8 +28,10 @@ const TTL = 8000;
 export async function agentsData({ days = 30, fresh = false } = {}) {
   days = Math.min(Math.max(Number(days) || 30, 1), 365);
   if (fresh && Date.now() - lastFresh < 3000) fresh = false; if (fresh) lastFresh = Date.now();
-  if (!fresh && cache.data && cache.key === String(days) && Date.now() - cache.at < TTL) return cache.data;
-  if (!existsSync(LIB)) return { available: false, reason: 'AI Software House is not installed (~/.claude/ai-house/lib/analytics.mjs is missing).' };
+  const tt = await i18n(); const lang = tt.lang(); // the language is read per request: changing config.language takes effect without a restart
+  const ckey = days + ':' + lang;
+  if (!fresh && cache.data && cache.key === ckey && Date.now() - cache.at < TTL) return cache.data;
+  if (!existsSync(LIB)) return { available: false, reason: tt.t('dash.notInstalled') };
   A ||= await import(pathToFileURL(LIB).href);
   const m = A.build({ days });
   const today = A.localDay();
@@ -45,7 +53,7 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
       activeSessions: m.sessions.filter((s) => s.status === 'RUNNING' || s.status === 'WAITING').length,
       runningAgents: m.runs.filter((r) => r.status === 'RUNNING').length,
       tokensToday: { value: sum(m.usage.filter((r) => r.day === today)), quality: 'MEASURED' },
-      tokens7d: days >= 7 ? { value: sum(m.usage.filter((r) => r.day >= weekAgo)), quality: 'MEASURED' } : { value: null, quality: 'UNAVAILABLE', reason: 'Choose a period of at least 7 days.' },
+      tokens7d: days >= 7 ? { value: sum(m.usage.filter((r) => r.day >= weekAgo)), quality: 'MEASURED' } : { value: null, quality: 'UNAVAILABLE', reason: tt.t('dash.tokens7d') },
       tasksDone: m.tasks.filter((t) => t.status === 'DONE').length,
       tasksOpen: m.tasks.filter((t) => t.status === 'IN_PROGRESS').length,
       approvals: m.approvals.length,
@@ -56,7 +64,7 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
       sessions: m.sessions.filter((s) => s.status !== 'COMPLETED').sort((a, b) => (a.lastActivity < b.lastActivity ? 1 : -1)),
       agents: m.runs.filter((r) => ['RUNNING', 'STALE', 'UNKNOWN'].includes(r.status)).sort((a, b) => (a.started < b.started ? 1 : -1)).map((r) => {
         const st = stats[r.agent_type]; const n = st ? st.done : 0;
-        return { ...r, eta: n >= 3 && st.median_ms ? { typical_ms: st.median_ms, n, quality: 'ESTIMATED', basis: 'median duration of completed runs' } : { typical_ms: null, n, quality: 'UNAVAILABLE', reason: n ? `only ${n} completed runs (at least 3 needed)` : 'the agent has no completed run yet' } };
+        return { ...r, eta: n >= 3 && st.median_ms ? { typical_ms: st.median_ms, n, quality: 'ESTIMATED', basis: tt.t('dash.etaBasis') } : { typical_ms: null, n, quality: 'UNAVAILABLE', reason: n ? tt.t('dash.etaOnly', { n }) : tt.t('dash.etaNone') } };
       }),
       recent: m.runs.filter((r) => r.status === 'COMPLETED').sort((a, b) => (a.finished < b.finished ? 1 : -1)).slice(0, 15),
     },
@@ -64,7 +72,7 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
     tasks: m.tasks.sort((a, b) => (a.created < b.created ? 1 : -1)).slice(0, 300),
     sessions: m.sessions.sort((a, b) => (a.started < b.started ? 1 : -1)).slice(0, 200),
     usage: {
-      quality: 'MEASURED (tokens from Claude Code transcripts); USD = DERIVED API-equivalent from ~/.claude/ai-house/pricing.json - not an invoice',
+      quality: tt.t('dash.usageQuality'),
       byFamily: A.usageBy(m, 'family').map(slim),
       byModel: A.usageBy(m, 'model').map(slim),
       byAgent: A.usageBy(m, 'agent').map(slim),
@@ -88,16 +96,9 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
     approvals: A.approvalsView(m),
     manage: existsSync(MANAGE) ? { audit: (await mg()).auditLog(50), backups: (await mg()).listBackups().slice(0, 30), models: (await mg()).MODELS, modes: (await mg()).MODES, levels: (await mg()).LEVELS,
       disabledAgents: (await mg()).disabledAgents() } : null,
-    unavailable: [
-      { metric: 'Actually billed cost / extra usage', why: 'Claude Code does not provide them (a subscription is a flat fee).' },
-      { metric: 'Remaining subscription limit in tokens', why: 'Only the 5 h / 7 day percentages from the status line are available.' },
-      { metric: 'Measured percentage progress of an agent', why: 'Claude Code does not report agent steps - state and duration are measured; the Report column only shows the agent\'s own step reports (ESTIMATED), if it sent any.' },
-      { metric: 'First-pass success, effectiveness score', why: 'Needs attempt records and ratings (item done --attempts, rate).' },
-      { metric: 'Time savings', why: 'Needs a manual effort baseline (MANUAL) or the CEO estimate (ESTIMATED).' },
-      { metric: 'Agent Teams events', why: 'Agent Teams are not collected.' },
-    ],
+    unavailable: [1, 2, 3, 4, 5, 6].map((i) => ({ metric: tt.t('dash.unav.' + i + '.m'), why: tt.t('dash.unav.' + i + '.w') })),
   };
-  cache = { at: Date.now(), key: String(days), data };
+  cache = { at: Date.now(), key: ckey, data };
   return data;
 }
 

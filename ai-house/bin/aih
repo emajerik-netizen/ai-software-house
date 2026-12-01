@@ -18,14 +18,14 @@ aih - AI Software House launcher
   aih status               short status (mode, activity log, running agents)
   aih agents               running agents and their last progress report
   aih report <tokens|cost|agents|time|score|improve> [--days N]
-  aih models               model availability and map (aih models set opus=sonnet | reset | detect)
+  aih models               role tiers -> models (aih models set <tier>=<id> | reset | detect [--gateway])
   aih help                 this text
 
 Every other command is passed to house.mjs (item, approval, mode, progress, baseline, ...).
 USAGE
 }
 case "${1:-help}" in
-  help|-h|--help) usage ;;
+  help|-h|--help) if [ -f "{{AIH}}/bin/aih.mjs" ]; then exec "$NODE" "{{AIH}}/bin/aih.mjs" help; else usage; fi ;; # the Node launcher prints the help in config.language
   dashboard)
     shift; mode=bg
     for a in "$@"; do case "$a" in --foreground) mode=fg ;; --stop|--status|--background|--demo) mode=raw ;; esac; done

@@ -3,42 +3,46 @@
 //   aih models set <tier>=<model-id> [...] [--force]
 //   aih models detect [--gateway] [--choose-models] [--allow-upgrade]
 //   aih models reset                         back to the models written in the agent files (shipped defaults)
-// Changes are backed up and audited (manage.mjs) and apply to NEW Claude Code sessions.
+// Changes are backed up and audited (manage.mjs) and apply to NEW Claude Code sessions. Texts follow config.language (messages/{en,sk}.json).
 import { TIERS, ALIASES, isModelId, chooseModels, formatTierTable, makeAsk } from './models.mjs';
+import { t, currentLanguage } from './i18n.mjs';
 import * as M from './manage.mjs';
 
-export const MODELS_USAGE = 'usage: aih models | models set <tier>=<model-id> [--force] | models detect [--gateway] [--choose-models] [--allow-upgrade] | models reset   (tiers: ' + TIERS.join(', ') + ')';
+export const modelsUsage = (lang = currentLanguage()) => t('cli.mc.usage', { tiers: TIERS.join(', ') }, lang);
+export const MODELS_USAGE = modelsUsage('en');
 
-export async function modelsCommand({ sub, rest = [], out, error }) {
+export async function modelsCommand({ sub, rest = [], out, error, lang = currentLanguage() }) {
+  const L = (k, v) => t(k, v, lang);
   const has = (n) => rest.includes('--' + n);
+  const REASONS = { 'changed by hand': 'cli.mc.hand', 'not installed by AI House': 'cli.mc.notours' };
   const show = () => {
     const o = M.tierOverview();
-    out.push(`Models by role (tier) - source: ${o.source}${o.gateway ? ' (' + o.gateway + ')' : ''}${o.checked ? '' : ' - availability not checked yet (run: aih models detect)'}`);
-    for (const t of TIERS) {
-      const m = o.tierModels[t];
-      out.push(`  ${t.padEnd(9)} ${(m || '(shipped model)').padEnd(30)} ${m ? (o.availability[m] || 'not checked').padEnd(12) : ''.padEnd(12)} ${o.agents[t].join(', ')}`.trimEnd());
-      if ((o.alternatives[t] || []).length) out.push(`            alternatives (same tier): ${o.alternatives[t].join(', ')}`);
+    out.push(L('cli.mc.header', { source: o.source, gw: o.gateway ? ' (' + o.gateway + ')' : '', note: o.checked ? '' : L('cli.mc.notchecked') }));
+    for (const tier of TIERS) {
+      const m = o.tierModels[tier];
+      out.push(`  ${tier.padEnd(9)} ${(m || L('cli.m.shipped')).padEnd(30)} ${m ? (o.availability[m] || L('cli.m.notchecked')).padEnd(12) : ''.padEnd(12)} ${o.agents[tier].join(', ')}`.trimEnd());
+      if ((o.alternatives[tier] || []).length) out.push(L('cli.mc.alt', { list: o.alternatives[tier].join(', ') }));
     }
-    if (o.custom.length) out.push('Custom agents (not changed by the tool - put the model id in their file): ' + o.custom.map((c) => `${c.name}=${c.tier}`).join(', '));
-    if (o.legacy) out.push('Note: this install still has a v0.3 modelMap - it is migrated the first time you run set / detect / reset.');
-    out.push('Change: aih models set <tier>=<model-id>   (tiers: ' + TIERS.join(', ') + ')   Applies to new sessions.');
+    if (o.custom.length) out.push(L('cli.mc.custom', { list: o.custom.map((c) => `${c.name}=${c.tier}`).join(', ') }));
+    if (o.legacy) out.push(L('cli.mc.legacy'));
+    out.push(L('cli.mc.change', { tiers: TIERS.join(', ') }));
   };
   const report = (r) => {
     for (const x of r.changed) out.push(`  ${x.name}: ${x.from} -> ${x.to}`);
-    for (const x of r.skipped) out.push(`  ${x.name}: kept ${x.model} (${x.reason})`);
-    out.push(`Applies to new sessions (${r.restartNeeded}).`);
+    for (const x of r.skipped) out.push(L('cli.mc.kept', { name: x.name, model: x.model, reason: REASONS[x.reason] ? L(REASONS[x.reason]) : x.reason }));
+    out.push(L('cli.mc.applies', { when: r.restartNeeded === 'a new Claude Code session' ? L('cli.mc.newsession') : r.restartNeeded }));
   };
   if (!sub) { show(); return; }
   if (sub === 'set') {
     const pairs = rest.filter((x) => x.includes('='));
-    if (!pairs.length) { error(MODELS_USAGE); return 2; }
+    if (!pairs.length) { error(modelsUsage(lang)); return 2; }
     const o = M.tierOverview(); const next = { ...o.tierModels }; const known = new Set([...ALIASES, ...o.discovered, ...Object.keys(o.availability)]);
     for (const p of pairs) {
-      const i = p.indexOf('='); const t = p.slice(0, i), id = p.slice(i + 1);
-      if (!TIERS.includes(t)) { error(`unknown tier "${t.slice(0, 20)}" - use ${TIERS.join('|')}`); return 2; }
-      if (!isModelId(id)) { error('invalid model id (letters, digits and . _ : / @ - only, max 120)'); return 2; }
-      if (!known.has(id) && !/^claude-/.test(id) && !has('force')) { error(`"${id}" is not in the discovered model list (Anthropic aliases + the last gateway discovery). Run \`aih models detect --gateway\` or add --force to accept it.`); return 2; }
-      next[t] = id;
+      const i = p.indexOf('='); const tier = p.slice(0, i), id = p.slice(i + 1);
+      if (!TIERS.includes(tier)) { error(L('cli.mc.e.tier', { tier: tier.slice(0, 20), tiers: TIERS.join('|') })); return 2; }
+      if (!isModelId(id)) { error(L('cli.mc.e.id')); return 2; }
+      if (!known.has(id) && !/^claude-/.test(id) && !has('force')) { error(L('cli.mc.e.known', { id })); return 2; }
+      next[tier] = id;
     }
     report(M.setTierModels(next, 'cli', { modelSource: o.source }));
     return;
@@ -46,15 +50,15 @@ export async function modelsCommand({ sub, rest = [], out, error }) {
   if (sub === 'reset') { report(M.setTierModels({}, 'cli')); return; }
   if (sub === 'detect') {
     const interactive = !!process.stdin.isTTY && !!process.stdout.isTTY; const rl = interactive ? makeAsk() : null;
-    out.push('Detecting models with your own `claude` CLI (each check is one tiny request)...');
+    out.push(L('cli.mc.detecting'));
     let r;
     try {
-      r = await chooseModels({ useGateway: has('gateway') ? true : undefined, choose: has('choose-models'), allowUpgrade: has('allow-upgrade'), detect: true, interactive, ask: rl?.ask, log: (s) => out.push(s), advisor: M.readConfigAdvisor() });
+      r = await chooseModels({ useGateway: has('gateway') ? true : undefined, choose: has('choose-models'), allowUpgrade: has('allow-upgrade'), detect: true, interactive, ask: rl?.ask, log: (s) => out.push(s), advisor: M.readConfigAdvisor(), lang });
     } finally { rl?.close(); }
-    if (!r) { out.push('Nothing detected.'); return; }
-    out.push('\nRole -> model:'); out.push(formatTierTable(r.tierModels, r.availability, M.tierOverview().agents));
+    if (!r) { out.push(L('cli.mc.none')); return; }
+    out.push(L('cli.mc.table')); out.push(formatTierTable(r.tierModels, r.availability, M.tierOverview().agents, lang));
     report(M.setTierModels(r.tierModels, 'cli', { availability: r.availability, modelSource: r.modelSource, gateway: r.gateway, discovered: r.discovered, alternatives: r.alternatives }));
     return;
   }
-  error(MODELS_USAGE); return 2;
+  error(modelsUsage(lang)); return 2;
 }

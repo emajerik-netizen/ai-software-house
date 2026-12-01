@@ -5,6 +5,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeConfig, DEFAULT_CONFIG, expandRoots } from './config-core.mjs';
+import { t } from './i18n.mjs';
 
 const HOME = homedir();
 export const ROOT = process.env.AI_HOUSE_ROOT || join(HOME, '.claude', 'ai-house');
@@ -220,9 +221,9 @@ export function telemetryStatus(m) {
   const hb = (() => { try { return statSync(join(ROOT, 'state', 'telemetry.heartbeat')).mtime.toISOString(); } catch { return null; } })();
   const last = m.lastEvent || hb;
   let status = 'OK', reason = '';
-  if (!m.config.telemetry) { status = 'OFF'; reason = 'The activity log is turned off in ~/.claude/ai-house/config.json (activityLog: false).'; }
-  else if (!last) { status = 'NO_DATA'; reason = 'No events yet - hooks take effect in a new Claude Code session.'; }
-  else if (Date.now() - Date.parse(last) > TELEMETRY_STALE_MS) { status = 'STALE'; reason = 'The last event is older than 24 h (no session, or hooks are not running).'; }
+  if (!m.config.telemetry) { status = 'OFF'; reason = t('tel.off'); }
+  else if (!last) { status = 'NO_DATA'; reason = t('tel.nodata'); }
+  else if (Date.now() - Date.parse(last) > TELEMETRY_STALE_MS) { status = 'STALE'; reason = t('tel.stale'); }
   return { status, reason, lastEvent: last, heartbeat: hb, events: m.eventCount };
 }
 
@@ -257,7 +258,7 @@ export function agentStats(m) {
 export function subscription(m) {
   const s = [...m.snaps].reverse().find((x) => x.meta?.five_hour_pct != null);
   return s ? { quality: 'MEASURED', at: s.ts, five_hour_pct: s.meta.five_hour_pct, five_hour_resets: s.meta.five_hour_resets, seven_day_pct: s.meta.seven_day_pct, seven_day_resets: s.meta.seven_day_resets, source: 'statusline rate_limits' }
-    : { quality: 'UNAVAILABLE', reason: 'No data yet - rate_limits are only sent by the terminal status line (the claude command), not by VS Code or Claude Desktop. Work once in a terminal.' };
+    : { quality: 'UNAVAILABLE', reason: t('sub.nodata') };
 }
 
 export function graphStats(m) {
@@ -284,11 +285,11 @@ export function fableStats(m) {
 export function improvements(m, pre) {
   const { stats } = pre || agentStats(m); const recs = [];
   for (const a of Object.values(stats)) {
-    if (!a.builtIn && a.runs === 0) recs.push({ kind: 'unused', agent: a.id, text: `Agent ${a.id} was not used in ${m.days} days - consider merging it or sharpening its description.` });
-    if (a.builtIn && a.runs > 0 && a.usage.total > 0) recs.push({ kind: 'builtin', agent: a.id, text: `Built-in agent ${a.id}: ${a.runs}x (${Math.round(a.usage.total / 1e3)}k tokens). Prefer named agents with a cheaper model.` });
+    if (!a.builtIn && a.runs === 0) recs.push({ kind: 'unused', agent: a.id, text: t('rec.unused', { id: a.id, days: m.days }) });
+    if (a.builtIn && a.runs > 0 && a.usage.total > 0) recs.push({ kind: 'builtin', agent: a.id, text: t('rec.builtin', { id: a.id, runs: a.runs, k: Math.round(a.usage.total / 1e3) }) });
   }
-  const fs = fableStats(m); if (fs.unplanned) recs.push({ kind: 'fable', text: `${fs.unplanned}x Fable outside cto-advisor (e.g. a built-in agent inherited Fable) - check it.` });
-  const heavy = m.runs.filter((r) => (r.reads || 0) > 60); if (heavy.length) recs.push({ kind: 'reads', text: `${heavy.length} agent runs read > 60 files/searches - check Graphify-first.` });
+  const fs = fableStats(m); if (fs.unplanned) recs.push({ kind: 'fable', text: t('rec.fable', { n: fs.unplanned }) });
+  const heavy = m.runs.filter((r) => (r.reads || 0) > 60); if (heavy.length) recs.push({ kind: 'reads', text: t('rec.reads', { n: heavy.length }) });
   return recs;
 }
 
@@ -330,7 +331,7 @@ export function timeSavings(m, rawEvents) {
   const autoDone = auto.filter((t) => t.saved_ms != null);
   return { auto: auto.slice(0, 300), autoTotals: { tasks: auto.length, withBaseline: auto.filter((t) => t.baseline_ms != null).length, elapsed_ms: auto.reduce((a, t) => a + (t.elapsed_ms || 0), 0), elapsedQ: 'MEASURED' }, items: items.reverse(), totals: { items: items.length + autoDone.length, withData: done.length + autoDone.length, saved_ms: done.reduce((a, x) => a + x.saved_ms, 0) + autoDone.reduce((a, t) => a + t.saved_ms, 0), quality: done.length + autoDone.length ? 'ESTIMATED' : 'UNAVAILABLE',
       manualBaselines: [...done, ...autoDone].filter((x) => x.baselineQ === 'MANUAL').length, estimatedBaselines: [...done, ...autoDone].filter((x) => x.baselineQ === 'ESTIMATED').length, // how many saved-time numbers rest on an owner baseline vs the CEO's own estimate
-    note: 'Saving = baseline (manual effort without AI) - human time with AI (including checks and fixes). Delivery speed-up = baseline / actual delivery time. Parallel agents are not added to delivery time.' } };
+    note: t('ts.note') } };
 }
 
 // ---- Agent Effectiveness Score ----
@@ -362,16 +363,16 @@ export function effectiveness(m, pre) {
     const sufficient = a.runs >= minRuns && den >= totalW / 2;
     out.push({ agent: a.id, family: fam, builtIn: !!a.builtIn, runs: a.runs, components: c, weights: W, coverage: totalW ? den / totalW : 0,
       score: sufficient ? Math.round((num / den) * 100) : null, status: sufficient ? 'DERIVED' : 'INSUFFICIENT_DATA',
-      why: sufficient ? null : a.runs < minRuns ? `fewer than ${minRuns} runs (${a.runs})` : 'missing components (e.g. quality ratings)' });
+      why: sufficient ? null : a.runs < minRuns ? t('eff.fewer', { min: minRuns, runs: a.runs }) : t('eff.missing') });
   }
   return { weights: W, minRuns, list: out.sort((x, y) => (y.score ?? -1) - (x.score ?? -1) || y.runs - x.runs),
-    formula: 'score = sum(weight x component) / sum(weights of available components) x 100; success = done/(done+failed+unknown); quality = mean rating/5 (MANUAL); tokens and speed = model-class median / agent median (max 1); escalation = share of successful advisor outcomes' };
+    formula: t('eff.formula') };
 }
 
 // "Waiting for you": failed delegated tasks that still need a look. A failed task is NOT listed when
 //  - the owner acknowledged it (manual.acks[task_id], action `ack`),
 //  - it is older than 7 days (auto-hidden), or
-//  - a LATER task finished successfully with the same description, or with the same agent type in the same session within 30 minutes after it.
+//  - a LATER task of the SAME agent type finished successfully with the same description, or in the same session within 30 minutes after it.
 export const FAILED_MAX_AGE_MS = 7 * 864e5, RETRY_WINDOW_MS = 30 * 60e3;
 export function attention(m, now = Date.now()) {
   const acks = (m.manual && m.manual.acks) || {}; const tasks = m.tasks || [];
@@ -379,7 +380,7 @@ export function attention(m, now = Date.now()) {
   const done = tasks.filter((t) => t.status === 'DONE');
   const failed = []; let hidden = 0;
   for (const t of tasks.filter((x) => x.status === 'FAILED')) {
-    const superseded = done.some((u) => created(u) > created(t) && ((u.description && u.description === t.description) || (u.agent && u.agent === t.agent && u.session_id && u.session_id === t.session_id && created(u) - created(t) <= RETRY_WINDOW_MS)));
+    const superseded = done.some((u) => created(u) > created(t) && u.agent && u.agent === t.agent && ((u.description && u.description === t.description) || (u.session_id && u.session_id === t.session_id && created(u) - created(t) <= RETRY_WINDOW_MS)));
     if ((t.task_id && Object.hasOwn(acks, t.task_id)) || now - at(t) > FAILED_MAX_AGE_MS || superseded) { hidden++; continue; }
     failed.push({ task_id: t.task_id, description: t.description, agent: t.agent, project: t.project, created: t.created, finished: t.finished || null });
   }
@@ -391,7 +392,7 @@ export function approvalsView(m) {
   const reqs = (m.manual.approvals || []).slice().reverse();
   const guard = m.approvals.map((e) => ({ ts: e.ts, kind: e.type === 'approval.denied' ? 'deny' : 'ask', tool: e.meta?.tool, reason: e.meta?.reason, agent: e.agent_type || 'ceo', project: e.project, session_id: e.session_id })).reverse();
   return { pending: reqs.filter((a) => a.status === 'PENDING').length, requests: reqs, guard,
-    note: 'A decision in the GUI is a recorded owner consent. Native Claude Code confirmations stay in force - the GUI does not bypass them. The CEO checks the state with house.mjs approval get <id>.' };
+    note: t('appr.note') };
 }
 
 // ---- Automatic tasks from the activity log (independent of whether the CEO recorded an item) ----

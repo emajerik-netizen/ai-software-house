@@ -13,6 +13,7 @@ import {
   effectiveTierModels, probeInvocation, sanitizeBaseUrl, gatewayConfig, fetchGatewayModels, parseModelList, chooseModels, isModelId,
 } from '../ai-house/lib/models.mjs';
 
+process.env.AI_HOUSE_ROOT = join(tempHome(), 'ai-house-root'); // in-process library calls read config.language from here (never the real ~/.claude)
 const INSTALL = join(REPO, 'scripts', 'install.mjs'); const UNINSTALL = join(REPO, 'scripts', 'uninstall.mjs');
 const J = (f) => JSON.parse(readFileSync(f, 'utf8'));
 const model = (c, name) => frontmatterModel(readFileSync(join(c, 'agents', name + '.md'), 'utf8'));
@@ -22,9 +23,9 @@ const TOKEN = 'FAKETOKEN-' + 'c0ffee1234';
 // ---- fake gateway (separate process) ----
 const gateways = [];
 after(() => { for (const g of gateways) g.kill(); });
-async function startGateway(format, models, home) {
+async function startGateway(format, models, home, extraEnv = {}) {
   const log = join(home, 'gateway.log');
-  const child = spawn(process.execPath, [join(REPO, 'tests', 'fixtures', 'fake-gateway.mjs'), format, log], { env: { PATH: process.env.PATH, FAKE_MODELS: JSON.stringify(models), FAKE_TOKEN: TOKEN }, stdio: ['ignore', 'pipe', 'ignore'] });
+  const child = spawn(process.execPath, [join(REPO, 'tests', 'fixtures', 'fake-gateway.mjs'), format, log], { env: { PATH: process.env.PATH, FAKE_MODELS: JSON.stringify(models), FAKE_TOKEN: TOKEN, ...extraEnv }, stdio: ['ignore', 'pipe', 'ignore'] });
   gateways.push(child);
   const port = await new Promise((res, rej) => { let b = ''; const t = setTimeout(() => rej(new Error('gateway did not start')), 10000); child.stdout.on('data', (d) => { b += d; const m = /PORT (\d+)/.exec(b); if (m) { clearTimeout(t); res(Number(m[1])); } }); });
   return { url: `http://127.0.0.1:${port}`, port, requests: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []), stop: () => child.kill() };
@@ -122,6 +123,47 @@ console.log('A=' + probeModel('sonnet', { timeoutMs: 20000 })); console.log('B='
 setTimeout(() => {}, 150);\n`);
   const r = run(script, [], { home, env }); assert.equal(r.code, 0, r.err);
   assert.match(r.out, /A=available/); assert.match(r.out, /B=unavailable/); assert.doesNotMatch(r.out, /WARNING/); assert.doesNotMatch(r.err, /DEP0190|DeprecationWarning/);
+});
+
+test('model ids must start alphanumeric (no option-looking values) and stay within the allowed characters', () => {
+  for (const ok of ['opus', 'gpt-4o-mini', 'deepseek/deepseek-r1:free', 'a', 'llama3.1:8b', 'org/model@v1', 'claude-opus-4-8']) assert.equal(isModelId(ok), true, ok);
+  for (const bad of ['--dangerously-skip-permissions', '-', '-x', '@x', '/x', '.hidden', ':x', '', 'a b', 'a;b', 'a'.repeat(121), 'a\nb', '$(x)']) assert.equal(isModelId(bad), false, JSON.stringify(bad));
+  assert.equal(isModelId('a'.repeat(120)), true);
+  assert.equal(probeInvocation('--dangerously-skip-permissions', { platform: 'linux' }), null);
+  assert.deepEqual(parseModelList({ data: [{ id: '--bad' }, { id: '@x' }, { id: 'good-1' }] }).map((m) => m.id), ['good-1']);
+});
+
+test('gateway: a response above 2 MB is refused (content-length and chunked), a normal one still works', async () => {
+  const home = tempHome();
+  for (const mode of ['length', 'chunked']) {
+    const gw = await startGateway('openai', [], home, { FAKE_BIG: mode });
+    const r = await fetchGatewayModels(gatewayConfig({ env: { ANTHROPIC_BASE_URL: gw.url, ANTHROPIC_API_KEY: TOKEN }, settingsFile: join(home, 'none.json') }), { timeoutMs: 8000 });
+    assert.deepEqual(r, { ok: false, error: 'response too large' }, mode); gw.stop();
+  }
+  // injected fetch without a streaming body: text() is length-checked too
+  const fake = async () => ({ status: 200, headers: new Map(), text: async () => 'x'.repeat(2 * 1024 * 1024 + 1) });
+  assert.deepEqual(await fetchGatewayModels({ baseUrl: 'http://127.0.0.1:1' }, { fetchImpl: fake }), { ok: false, error: 'response too large' });
+});
+
+test('gateway credentials: URL and credentials come from the SAME source; a token alone is sent as Authorization: Bearer (no x-api-key)', async () => {
+  const home = tempHome(); const settings = join(home, 'settings.json');
+  writeFileSync(settings, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 'settings-' + TOKEN, ANTHROPIC_API_KEY: 'settings-key' } }));
+  // the environment sets another URL: the settings credentials must NOT go with it
+  const g = gatewayConfig({ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8' }, settingsFile: settings }); assert.equal(g.baseUrl, 'http://127.0.0.1:8'); assert.equal(g.authToken, null); assert.equal(g.apiKey, null);
+  const s = gatewayConfig({ env: {}, settingsFile: settings }); assert.equal(s.baseUrl, 'http://127.0.0.1:9'); assert.equal(s.authToken, 'settings-' + TOKEN);
+  const gw = await startGateway('anthropic', GW_MODELS, home);
+  const both = gatewayConfig({ env: { ANTHROPIC_BASE_URL: gw.url, ANTHROPIC_AUTH_TOKEN: TOKEN, ANTHROPIC_API_KEY: 'other-key' }, settingsFile: join(home, 'none.json') });
+  const r = await fetchGatewayModels(both); assert.equal(r.ok, true);
+  assert.deepEqual(gw.requests(), [{ method: 'GET', url: '/v1/models', auth: 'ok', viaKey: false, viaBearer: true }]);
+  gw.stop();
+});
+
+test('chooseModels warns (origin only) about plain http to a non-loopback gateway, not for localhost', async () => {
+  const logs = []; const base = { useGateway: true, detect: true, settingsFile: '/nonexistent.json', listFn: async () => ({ ok: true, models: [{ id: 'big-pro-model' }] }), probeFn: () => 'available', log: (s) => logs.push(s) };
+  await chooseModels({ ...base, env: { ANTHROPIC_BASE_URL: 'http://gw.example.com:8080/secret/path?k=' + TOKEN, ANTHROPIC_API_KEY: TOKEN } });
+  assert.ok(logs.some((l) => /plain http on a non-loopback host/.test(l) && l.includes('http://gw.example.com:8080')), logs.join('\n')); assert.ok(!logs.join('\n').includes(TOKEN) && !logs.join('\n').includes('secret/path'));
+  logs.length = 0; await chooseModels({ ...base, env: { ANTHROPIC_BASE_URL: 'http://localhost:3001' } }); await chooseModels({ ...base, env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:3001' } }); await chooseModels({ ...base, env: { ANTHROPIC_BASE_URL: 'https://gw.example.com' } });
+  assert.ok(!logs.some((l) => /plain http/.test(l)), logs.join('\n'));
 });
 
 test('gateway config: env or settings.json env; credentials, query and fragment never survive; api.anthropic.com is not a gateway', () => {

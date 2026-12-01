@@ -63,6 +63,10 @@ The Control Center opens in **simple mode** with five tabs: Overview, Tasks, Tea
 | ![Tokens and cost, detailed tables](docs/screenshots/04-tokens-cost-dark.png) | ![Time savings with baselines](docs/screenshots/05-time-savings-dark.png) |
 | ![Effectiveness score](docs/screenshots/06-effectiveness-dark.png) | ![Approvals](docs/screenshots/07-approvals-dark.png) |
 
+**Slovak UI:** set `"language": "sk"` in `~/.claude/ai-house/config.json` (or install with `--language sk`). The Control Center, the CLI (`aih`, `aih models`), the installer's model section and the server messages switch to Slovak without restarting the dashboard; ids and machine-read lines (`W-...`, `OK ...`, `Pending:`) stay English.
+
+![Overview in Slovak](docs/screenshots/14-overview-sk.png)
+
 <details><summary>Light theme, mobile</summary>
 
 ![Overview light](docs/screenshots/01-overview-light.png)

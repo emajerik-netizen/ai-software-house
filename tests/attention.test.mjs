@@ -54,7 +54,8 @@ const listed = async () => JSON.parse((await req('/api/agents?fresh')).text).att
 test('attention(): superseded, older than 7 days and acknowledged failures are not listed', () => {
   const t = (id, status, agoMin, o = {}) => ({ task_id: id, status, created: ts(agoMin), finished: ts(agoMin - 1), session_id: 'S', agent: 'a', description: id, ...o });
   const m = { tasks: [
-    t('f1', 'FAILED', 100, { description: 'same' }), t('d1', 'DONE', 50, { description: 'same', agent: 'b', session_id: 'X' }),           // same description later -> hidden
+    t('f1', 'FAILED', 100, { description: 'same' }), t('d1', 'DONE', 50, { description: 'same', agent: 'a', session_id: 'X' }),           // same description + same agent type later -> hidden
+    t('f9', 'FAILED', 100, { description: 'same9', agent: 'a9', session_id: 'S9x' }), t('d9', 'DONE', 50, { description: 'same9', agent: 'other', session_id: 'S9x' }), // same description but ANOTHER agent type -> listed
     t('f2', 'FAILED', 100, { agent: 'a2', session_id: 'S2' }), t('d2', 'DONE', 71, { description: 'other', agent: 'a2', session_id: 'S2' }),   // same agent + session, 29 min later -> hidden
     t('f3', 'FAILED', 100, { agent: 'a3', session_id: 'S3' }), t('d3', 'DONE', 60, { description: 'other2', agent: 'a3', session_id: 'S3' }), // 40 min later -> listed
     t('f4', 'FAILED', 100, { agent: 'z', session_id: 'S9' }), t('d4', 'DONE', 90, { description: 'other3', agent: 'z', session_id: 'S8' }),    // other session -> listed
@@ -62,7 +63,7 @@ test('attention(): superseded, older than 7 days and acknowledged failures are n
     t('f6', 'FAILED', 8 * 24 * 60), t('f7', 'FAILED', 10), t('f8', 'FAILED', 5 * 24 * 60),
   ], manual: { acks: { f7: { at: ts(1) } } } };
   const a = attention(m, now);
-  assert.deepEqual(a.failed.map((x) => x.task_id).sort(), ['f3', 'f4', 'f5', 'f8']); assert.equal(a.hiddenFailed, 4);
+  assert.deepEqual(a.failed.map((x) => x.task_id).sort(), ['f3', 'f4', 'f5', 'f8', 'f9']); assert.equal(a.hiddenFailed, 4);
 });
 
 test('the API lists only the failed task that still needs a look (dashboard data)', async () => {
@@ -81,6 +82,22 @@ test('ack: needs the token, validates input, is stored in manual.json and audite
   assert.match(readFileSync(join(root, 'audit.jsonl'), 'utf8'), /"task\.ack"[^\n]*f-alpha/);
   // the failed task stays visible in the Tasks view data
   assert.ok(JSON.parse((await req('/api/agents?fresh')).text).tasks.some((x) => x.task_id === 'f-alpha' && x.status === 'FAILED'));
+});
+
+test('ack: ids must match /^[\\w:-]{1,120}$/ (no __proto__, spaces, paths), at most 50 per call (sliced first), 1000 kept overall, every call audited', async () => {
+  const h = { 'Content-Type': 'application/json', 'X-AIH-Token': token };
+  const post = (ids) => req('/api/agents/ack', { method: 'POST', headers: h, body: JSON.stringify({ ids }) });
+  for (const bad of [['__proto__'], ['a b'], ['../x'], ['x'.repeat(121)], [''], [5], [null], 'not-a-list-but-a-string; rm', [{ id: 'x' }]]) assert.equal((await post(bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+  assert.equal(Object.getPrototypeOf(JSON.parse(readFileSync(join(root, 'manual.json'), 'utf8')).acks), Object.prototype, 'prototype untouched');
+  const ids = Array.from({ length: 60 }, (_, i) => 'lim:' + String(i).padStart(3, '0'));
+  assert.equal((await post(ids)).status, 200);
+  let acks = JSON.parse(readFileSync(join(root, 'manual.json'), 'utf8')).acks;
+  assert.ok(acks['lim:049'] && !acks['lim:050'], 'only the first 50 ids of a call are taken');
+  for (let c = 0; c < 21; c++) assert.equal((await post(Array.from({ length: 50 }, (_, i) => `bulk:${c}:${i}`))).status, 200);
+  acks = JSON.parse(readFileSync(join(root, 'manual.json'), 'utf8')).acks;
+  assert.equal(Object.keys(acks).length, 1000, 'the oldest acks are dropped above 1000');
+  const audit = readFileSync(join(root, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.action === 'task.ack');
+  assert.ok(audit.length >= 22 && audit.every((e) => e.by === 'owner' && Array.isArray(e.tasks) && e.tasks.length <= 50), 'audited, bounded');
 });
 
 test('the Time saved data carries the MANUAL / ESTIMATED baseline counts and the page says it is an estimate', async () => {
