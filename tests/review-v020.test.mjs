@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, readFileSync, chmodSync, existsSync, statSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { REPO, tempHome, run, seedClaude, snapshot, readEvents, IS_WIN, withFakeClaude, fakeClaude, aihRunIn } from './helpers.mjs';
 import { probeModel } from '../ai-house/lib/models.mjs';
@@ -74,7 +75,7 @@ function analyticsRuns(events) {
   for (const f of ['pricing.json', 'org.json']) copyFileSync(join(REPO, 'ai-house', 'defaults', f), join(root, f));
   writeFileSync(join(root, 'events', new Date().toISOString().slice(0, 7) + '.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
   const script = join(home, 'probe.mjs');
-  writeFileSync(script, `import * as A from ${JSON.stringify(join(REPO, 'ai-house', 'lib', 'analytics.mjs'))};\nconsole.log(JSON.stringify(A.build({ days: 30 }).runs));`);
+  writeFileSync(script, `import * as A from ${JSON.stringify(pathToFileURL(join(REPO, 'ai-house', 'lib', 'analytics.mjs')).href)};\nconsole.log(JSON.stringify(A.build({ days: 30 }).runs));`);
   const r = run(script, [], { home, env: { AI_HOUSE_ROOT: root } }); assert.equal(r.code, 0, r.err); return JSON.parse(r.out);
 }
 const ago = (m) => new Date(Date.now() - m * 60e3).toISOString();

@@ -159,7 +159,7 @@ test('install --statusline --statusline-node: Node status line wired with quoted
   const r = run(INSTALL, ['--yes', '--statusline', '--statusline-node'], { home, env: { AIH_SKIP_LAUNCHCTL: '1' } }); assert.equal(r.code, 0, r.err + r.out);
   const s = JSON.parse(readFileSync(join(c, 'settings.json'), 'utf8'));
   const aih = toFwd(join(c, 'ai-house')); const node = toFwd(process.execPath);
-  assert.equal(s.statusLine.command, `"${node}" "${aih}/statusline.mjs"`);
+  assert.equal(s.statusLine.command, statusLineCommand(process.platform, process.execPath, `${aih}/statusline.mjs`), 'Windows: bare node; elsewhere the quoted absolute node');
   assert.ok(existsSync(join(c, 'ai-house', 'statusline.mjs')) && !existsSync(join(c, 'ai-house', 'statusline.sh')));
   assert.equal(JSON.parse(readFileSync(join(c, 'ai-house', 'config.json'), 'utf8')).statuslineChain, 'echo mystatus');
   const sl = spawnSync(process.execPath, [join(c, 'ai-house', 'statusline.mjs')], { input: '{}', encoding: 'utf8', env: baseEnv(home) });
