@@ -18,7 +18,7 @@ test('scan: a seeded fixture with personal data, secrets and runtime data fails 
   const d = mkdtempSync(join(tmpdir(), 'aih-scan-'));
   // built at runtime so that this test file itself stays clean
   const seeds = {
-    'a.md': 'path ' + '/Us' + 'ers/jane/x', 'b.md': 'folder ' + 'SHP' + '_react', 'c.md': 'mail ' + 'jane@' + 'corp.test', 'd.md': 'key ' + 'ghp' + '_abcdefghijklmnop',
+    'a.md': 'path ' + '/Us' + 'ers/jane/x', 'b.md': 'nvm ' + '~/.n' + 'vm/versions/node/v22/bin/node', 'c.md': 'mail ' + 'jane@' + 'corp.test', 'd.md': 'key ' + 'ghp' + '_abcdefghijklmnop',
     'e.md': 'nvm ' + '.nvm' + '/versions/node', 'f.md': 'Desk' + 'top/projects', 'g.md': 'jwt ' + 'eyJ' + 'abcdefghijklmnopqrstuvwxyz',
   };
   for (const [f, c] of Object.entries(seeds)) writeFileSync(join(d, f), c + '\n');
