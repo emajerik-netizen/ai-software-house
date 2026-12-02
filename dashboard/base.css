@@ -1,52 +1,17 @@
-/* Theme tokens (light + dark). agenti.css uses exactly these variables. */
-:root {
-  color-scheme: light dark;
-  --bg: #f5f6fa; --ink: #14172a; --muted: #5b6078; --faint: #8a8fa6; --line: #e1e4ee; --line-2: #cdd2e2;
-  --glass: #ffffff; --glass-2: #f0f2f8; --sink: #eceef6;
-  --cyan: #0a7fa6; --green: #1c8a4a; --amber: #a86a00; --rose: #c0304a; --violet: #6a47d6; --slate: #5d6781;
-  --grad: linear-gradient(135deg, #6a47d6, #0a7fa6);
-  --display: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --sans: var(--display);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0e1020; --ink: #eceef8; --muted: #a2a8c4; --faint: #7a8099; --line: #262a44; --line-2: #34395c;
-    --glass: #171a30; --glass-2: #1e2240; --sink: #0a0c18;
-    --cyan: #4cc9f0; --green: #4ade80; --amber: #fbbf24; --rose: #fb7185; --violet: #a78bfa; --slate: #94a3b8;
-    --grad: linear-gradient(135deg, #a78bfa, #4cc9f0);
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0e1020; --ink: #eceef8; --muted: #a2a8c4; --faint: #7a8099; --line: #262a44; --line-2: #34395c;
-  --glass: #171a30; --glass-2: #1e2240; --sink: #0a0c18;
-  --cyan: #4cc9f0; --green: #4ade80; --amber: #fbbf24; --rose: #fb7185; --violet: #a78bfa; --slate: #94a3b8;
-  --grad: linear-gradient(135deg, #a78bfa, #4cc9f0);
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); }
-header.top { display: flex; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--glass); position: sticky; top: 0; z-index: 5; }
-header.top .brand { font: 700 16px var(--display); background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-header.top .sp { flex: 1; }
-main { max-width: 1280px; margin: 0 auto; padding: 24px; }
-/* base components used by agenti.js */
-.glass { background: var(--glass); border: 1px solid var(--line); border-radius: 16px; }
-.btn { font: 600 13px var(--sans); color: var(--ink); background: var(--glass-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
-.btn:hover { border-color: var(--cyan); }
-.btn.sm { padding: 5px 10px; font-size: 12.5px; }
-.btn.pri { background: var(--grad); color: #fff; border-color: transparent; }
-.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
-.seg button { font: 600 12.5px var(--sans); background: transparent; color: var(--muted); border: 0; padding: 6px 12px; cursor: pointer; }
-.seg button[aria-pressed="true"] { background: var(--glass-2); color: var(--ink); }
-.tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
-.tabs button { font: 600 13px var(--sans); background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; cursor: pointer; }
-.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--cyan); }
-.page-head h1 { margin: 0 0 4px; font: 700 24px var(--display); }
-.page-sub { margin: 0 0 12px; color: var(--muted); }
+/* Legacy component skin for the markup produced by agenti.js / preview-view.js (classes .glass .btn .seg .tabs table input ...),
+   restyled with Mission Control tokens (tokens.css) - shell and new components live in mc/mc.css. No colours of their own: tokens only. */
+.glass { background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: 8px; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--mc-border); }
+.tabs button { height: 36px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--mc-text-2); font: 500 .8125rem var(--mc-font); }
+.tabs button[aria-selected="true"] { color: var(--mc-text); font-weight: 600; border-bottom-color: var(--mc-accent); }
+.page-head h1 { margin: 0 0 4px; font: 600 1.5rem/1.2 var(--mc-font); }
+.page-sub { margin: 0 0 12px; color: var(--mc-text-2); }
 .tablewrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
-th { text-align: left; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; border-bottom: 1px solid var(--line-2); }
-input[type="text"], input[type="search"], select, textarea { font: 13px var(--sans); color: var(--ink); background: var(--sink); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 10px; width: 100%; }
-code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-h3 { color: var(--ink); }
-header.top .sub { color: var(--muted); }
-.demo-banner { position: sticky; top: 0; z-index: 20; background: #b45309; color: #fff; text-align: center; font: 700 13px var(--sans); letter-spacing: .06em; padding: 7px 12px; }
-.demo-banner + header.top { top: 31px; }
+th { text-align: left; color: var(--mc-text-2); font-size: .75rem; font-weight: 600; border-bottom: 1px solid var(--mc-border); }
+input[type="text"], input[type="search"], select, textarea { font: .8125rem var(--mc-font); color: var(--mc-text); background: var(--mc-surface); border: 1px solid var(--mc-border-strong); border-radius: 6px; padding: 6px 10px; width: 100%; }
+input::placeholder, textarea::placeholder { color: var(--mc-text-2); opacity: 1; }
+code, pre { font-family: var(--mc-mono); font-size: .75rem; }
+h3 { color: var(--mc-text); }
+input[type="checkbox"] { accent-color: var(--mc-accent); }
+@media (forced-colors: active) { .glass, input, select, textarea { border: 1px solid CanvasText; } .tabs button[aria-selected="true"] { border-bottom-color: Highlight; border-bottom-width: 3px; } }

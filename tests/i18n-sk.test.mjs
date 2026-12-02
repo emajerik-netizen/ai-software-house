@@ -13,7 +13,7 @@ import { APPROVAL_KINDS } from '../ai-house/lib/manage.mjs';
 
 const read = (f) => readFileSync(join(REPO, f), 'utf8');
 const SK = JSON.parse(read('dashboard/i18n/sk.json'));
-const JS = read('dashboard/agenti.js') + '\n' + read('dashboard/preview-view.js') + '\n' + read('dashboard/shell.js') + '\n' + read('dashboard/index.html');
+const JS = read('dashboard/agenti.js') + '\n' + read('dashboard/preview-view.js') + '\n' + read('dashboard/shell.js') + '\n' + read('dashboard/mc/nav-model.js') + '\n' + read('dashboard/index.html');
 const INSTALL = join(REPO, 'scripts', 'install.mjs');
 
 test('every T / TF / TP key and data-i18n text has a Slovak entry; TP entries carry three forms; no duplicate or unused keys', () => {
@@ -34,7 +34,7 @@ test('every T / TF / TP key and data-i18n text has a Slovak entry; TP entries ca
     'Backlog', 'Ready', 'In Progress', 'Blocked', 'Review', 'Testing', 'Approval', 'Done', 'Failed', 'Unknown', 'AI Software House - Control Center', 'DEMO DATA – synthetic, not real telemetry']);
   assert.deepEqual(Object.keys(SK).filter((k) => !used.has(k) && !dynamic.has(k)), [], 'unused Slovak entries');
   // the audited English leftovers are translated
-  for (const [k, v] of Object.entries({ Sessions: 'Relácie', Ready: 'Pripravené', 'In Progress': 'Rozpracované', Done: 'Hotové', Thinking: 'Uvažovanie', Skills: 'Zručnosti', 'Docs-only': 'Len dokumentácia', Effort: 'Úsilie', 'Graphify-first': 'Najprv Graphify', 'Human Owner': 'Ľudský vlastník', Theme: 'Téma', 'Requested by': 'Žiadateľ', 'Reports to': 'Nadriadený', 'Live agents': 'Bežiaci agenti', 'Audit log': 'Auditný záznam' })) assert.equal(SK[k], v, k);
+  for (const [k, v] of Object.entries({ Sessions: 'Relácie', Ready: 'Pripravené', 'In Progress': 'Rozpracované', Done: 'Hotové', Thinking: 'Uvažovanie', Skills: 'Zručnosti', 'Docs-only': 'Len dokumentácia', Effort: 'Úsilie', 'Graphify-first': 'Najprv Graphify', 'Human Owner': 'Ľudský vlastník', Theme: 'Téma', 'Requested by': 'Žiadateľ', 'Reports to': 'Nadriadený', 'Live agents': 'Live agenti', 'Audit log': 'Auditný záznam' })) assert.equal(SK[k], v, k);
 });
 
 // run dashboard/agenti.js in a stub DOM to reach its formatting helpers (window.AIH_TEST exposes them)

@@ -52,6 +52,11 @@ const STATIC = {
   '/agenti.css': ['agenti.css', 'text/css; charset=utf-8'],
   '/shell.js': ['shell.js', 'text/javascript; charset=utf-8'],
   '/preview-view.js': ['preview-view.js', 'text/javascript; charset=utf-8'],
+  // Mission Control (E2-1): tokens, components, icons and navigation model (shared source for both control apps)
+  '/mc/tokens.css': ['mc/tokens.css', 'text/css; charset=utf-8'],
+  '/mc/mc.css': ['mc/mc.css', 'text/css; charset=utf-8'],
+  '/mc/icons.js': ['mc/icons.js', 'text/javascript; charset=utf-8'],
+  '/mc/nav-model.js': ['mc/nav-model.js', 'text/javascript; charset=utf-8'],
 };
 const readStatic = (f) => readFileSync(join(here, f));
 const dict = (lang) => { try { return JSON.parse(readFileSync(join(here, 'i18n', lang + '.json'), 'utf8')); } catch { return {}; } };

@@ -1,25 +1,228 @@
-// Shell for the standalone Control Center: theme toggle + mount of the Agents view (no inline scripts - CSP script-src 'self').
+// Mission Control shell for the standalone Control Center (E2-1): theme, grouped sidebar from mc/nav-model.js, toolbar, routes `#<group>/<view>`,
+// drawer / icon rail, notifications, client-side search. No inline scripts (CSP script-src 'self'), no innerHTML (text nodes / DOM only).
+// Host contract (PLAN 4.7): views read host specifics from window.AIH_HOST and register into window.AIH_VIEWS[<view id>] = { show() -> Node[] }.
+// The AI-team views (agenti.js) also expose window.AIH_AGENTI = { expert, setExpert, days, setDays, projects, project, setProject, setQuery, pending, notices, subscribe }.
 (function () {
   'use strict';
-  const KEY = 'aih.theme';
+  const D = window.AIH_I18N || {};
+  const T = (s) => (Object.hasOwn(D, s) && D[s]) || s;
+  const KEY = 'aih.theme', SIDE = 'aih.side';
   const root = document.documentElement;
-  try { const t = localStorage.getItem(KEY); if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); } catch { /* no storage */ }
-  const qt = new URLSearchParams(location.search).get('theme'); if (qt === 'light' || qt === 'dark') root.setAttribute('data-theme', qt);
-  const qw = Number(new URLSearchParams(location.search).get('w')); if (qw >= 280 && qw <= 1200) { root.style.width = qw + 'px'; if (qw < 500) root.style.marginLeft = (500 - qw) / 2 + 'px'; } // narrow-width preview (used for screenshots)
-  const btn = document.getElementById('theme-toggle');
-  if (btn) btn.addEventListener('click', () => {
-    const dark = root.getAttribute('data-theme') === 'dark' || (!root.hasAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    const next = dark ? 'light' : 'dark';
-    root.setAttribute('data-theme', next);
-    try { localStorage.setItem(KEY, next); } catch { /* no storage */ }
-  });
-  if (window.AIH_LANG === 'sk') document.documentElement.lang = 'sk';
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* no storage */ } };
+  const QS = new URLSearchParams(location.search);
+
+  // ---- host contract ----
+  const sysDark = () => window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  window.AIH_HOST = { tokenMeta: 'aih-token', tokenHeader: 'X-AIH-Token', lang: window.AIH_LANG || 'en', t: T, apiBase: '', theme: () => root.getAttribute('data-theme') || (sysDark() ? 'dark' : 'light') };
+  window.AIH_VIEWS = window.AIH_VIEWS || {};
+
+  // ---- theme (set before the first paint of the body; dark is the default, light via the toggle or the system preference) ----
+  const savedTheme = (() => { const t = lsGet(KEY); return t === 'light' || t === 'dark' ? t : null; })();
+  const qt = QS.get('theme');
+  const setTheme = (t, persist) => { root.setAttribute('data-theme', t); if (persist) lsSet(KEY, t); };
+  setTheme(qt === 'light' || qt === 'dark' ? qt : savedTheme || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'), false);
+  const qw = Number(QS.get('w')); if (qw >= 280 && qw <= 1200) { root.style.width = qw + 'px'; if (qw < 500) root.style.marginLeft = (500 - qw) / 2 + 'px'; } // narrow-width preview (screenshots)
+  if (window.AIH_LANG === 'sk') root.lang = 'sk';
+  if (savedTheme == null && !qt && window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (lsGet(KEY) == null) { setTheme(sysDark() ? 'dark' : 'light', false); paintTheme(); } });
+
+  function h(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k === 'value' || k === 'id' || k === 'type' || k === 'title' || k === 'placeholder' || k === 'hidden') n[k] = v;
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    return n;
+  }
+  const ic = (name, cls) => (window.AIH_ICON ? window.AIH_ICON(name, cls) : document.createTextNode(''));
+
   // static texts of index.html: data-i18n (text), data-i18n-aria (aria-label), the page title
-  const D = window.AIH_I18N || {}, TR = (s) => (Object.hasOwn(D, s) && D[s]) || s;
-  document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = TR(n.getAttribute('data-i18n')); });
-  document.querySelectorAll('[data-i18n-aria]').forEach((n) => { n.setAttribute('aria-label', TR(n.getAttribute('data-i18n-aria'))); });
-  document.title = TR(document.title);
-  const demo = document.querySelector('.demo-banner'); if (demo) demo.textContent = TR(demo.textContent);
-  const app = document.getElementById('app');
-  if (app && typeof window.viewAgenti === 'function') app.replaceChildren(...window.viewAgenti());
+  document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = T(n.getAttribute('data-i18n')); });
+  document.querySelectorAll('[data-i18n-aria]').forEach((n) => { n.setAttribute('aria-label', T(n.getAttribute('data-i18n-aria'))); });
+  const baseTitle = T(document.title);
+  document.title = baseTitle;
+  const demo = document.querySelector('.demo-banner'); if (demo) demo.textContent = T(demo.textContent);
+
+  const NAV = window.AIH_NAV;
+  const tbl = NAV.table(T);
+  const A = () => window.AIH_AGENTI || null;
+  const sideEl = document.getElementById('mc-side'), topEl = document.querySelector('header.top'), app = document.getElementById('app');
+  const scrim = document.getElementById('mc-scrim'), tip = document.getElementById('mc-tip');
+  let cur = null, menuBtn = null, drawerOpen = false, st = { q: '' };
+  const refs = {};
+
+  // ---- sidebar ----
+  const registered = (it) => !!(it.sub && window.AIH_VIEWS[it.sub]);
+  const isSimple = (it, pending) => it.simple === true || (it.simple === 'pending' && pending > 0);
+  function visibleItems(g) {
+    const a = A(), expert = a ? a.expert() : false, pending = a ? a.pending() : 0;
+    return g.items.filter((it) => it.host !== 'prehlad' && registered(it) && (expert || isSimple(it, pending) || (cur && it.route === cur)));
+  }
+  const labelOf = (it) => (!(A() && A().expert()) && it.simpleLabel) || it.label;
+  let sideKey = '';
+  function renderSide() {
+    const a = A(), pending = a ? a.pending() : 0;
+    const key = [cur, a && a.expert(), pending, window.AIH_LANG].join('|'); if (key === sideKey && sideEl.firstChild) return; sideKey = key;
+    const hadFocus = sideEl.contains(document.activeElement) ? (document.activeElement.getAttribute('data-route') || '') : null;
+    const groups = NAV.build(T);
+    for (const g of groups) for (const it of g.items) it.route = g.id + '/' + it.id;
+    const brand = h('div', { class: 'mc-brand' }, h('span', { class: 'mc-logo' }, ic('net')), h('div', null, h('b', null, 'AI Software House'), h('small', null, T('Control Center'))), h('button', { type: 'button', class: 'mc-ib mc-drawer-close', 'aria-label': T('Close the menu'), onclick: () => closeDrawer() }, ic('x', 'lg')));
+    const gs = groups.map((g) => {
+      const its = visibleItems(g); if (!its.length) return null;
+      const gid = 'mc-g-' + g.id;
+      return h('div', { class: 'mc-ng', role: 'group', 'aria-labelledby': gid }, h('div', { class: 'mc-ngt', id: gid }, g.label), its.map((it) => {
+        const n = it.badge === 'approvals' ? pending : 0, name = labelOf(it);
+        return h('a', { class: 'mc-ni', href: '#' + it.route, 'data-route': it.route, 'aria-label': name + (n ? ' ' + n + T(' waiting for approval') : ''), 'aria-current': cur && cur === it.route ? 'page' : null },
+          ic(it.icon), h('span', { class: 'mc-nl' }, name), n ? h('span', { class: 'mc-cnt', 'aria-hidden': 'true' }, String(n)) : null);
+      }));
+    }).filter(Boolean);
+    sideEl.replaceChildren(brand, ...gs);
+    sideEl.setAttribute('aria-label', T('Main navigation'));
+    if (hadFocus) { const n = sideEl.querySelector('[data-route="' + hadFocus + '"]'); if (n) n.focus({ preventScroll: true }); }
+  }
+  const railOn = () => !!sideEl.querySelector('.mc-nl') && getComputedStyle(sideEl.querySelector('.mc-nl')).display === 'none';
+  // collapsed rail: a real tooltip (shown on hover AND keyboard focus) next to the icon; the link keeps its aria-label
+  function showTip(el) { if (!railOn() || !el.matches('.mc-ni')) return; const r = el.getBoundingClientRect(); tip.textContent = el.getAttribute('aria-label') || ''; tip.hidden = false; tip.style.left = r.right + 8 + 'px'; tip.style.top = r.top + (r.height - tip.offsetHeight) / 2 + 'px'; }
+  const hideTip = () => { tip.hidden = true; };
+  sideEl.addEventListener('mouseover', (e) => { const n = e.target.closest('.mc-ni'); if (n) showTip(n); });
+  sideEl.addEventListener('mouseout', hideTip); sideEl.addEventListener('focusin', (e) => showTip(e.target)); sideEl.addEventListener('focusout', hideTip);
+
+  // ---- drawer (< 720 px): dialog with focus trap, Esc, focus return ----
+  const focusables = () => [...sideEl.querySelectorAll('a[href], button')].filter((x) => x.offsetParent !== null);
+  function openDrawer() {
+    drawerOpen = true; sideEl.classList.add('open'); sideEl.setAttribute('role', 'dialog'); sideEl.setAttribute('aria-modal', 'true'); scrim.hidden = false;
+    topEl.inert = true; app.inert = true; menuBtn.setAttribute('aria-expanded', 'true');
+    const f = focusables(); (sideEl.querySelector('.mc-drawer-close') || f[0] || sideEl).focus();
+  }
+  function closeDrawer(ret) {
+    if (!drawerOpen) return; drawerOpen = false; sideEl.classList.remove('open'); sideEl.removeAttribute('role'); sideEl.removeAttribute('aria-modal'); scrim.hidden = true;
+    topEl.inert = false; app.inert = false; menuBtn.setAttribute('aria-expanded', 'false'); if (ret !== false) menuBtn.focus();
+  }
+  scrim.addEventListener('click', () => closeDrawer());
+  sideEl.addEventListener('click', (e) => { if (drawerOpen && e.target.closest('a.mc-ni')) closeDrawer(false); });
+  window.addEventListener('resize', () => { if (drawerOpen && window.innerWidth > 720) closeDrawer(false); });
+
+  // ---- toolbar ----
+  const PERIODS = [1, 7, 30, 90];
+  const periodName = (p) => (p === 1 ? T('1 day') : p + T(' days'));
+  function buildTop() {
+    menuBtn = h('button', { type: 'button', class: 'mc-ib mc-menu-btn', 'aria-label': T('Open the menu'), 'aria-expanded': 'false', onclick: () => (drawerOpen ? closeDrawer() : openDrawer()) }, ic('menu', 'lg'));
+    refs.collapse = h('button', { type: 'button', class: 'mc-ib mc-collapse', 'aria-pressed': String(root.getAttribute('data-side') === 'rail'), onclick: () => { const on = root.getAttribute('data-side') !== 'rail'; if (on) root.setAttribute('data-side', 'rail'); else root.removeAttribute('data-side'); lsSet(SIDE, on ? 'rail' : 'full'); refs.collapse.setAttribute('aria-pressed', String(on)); refs.collapse.setAttribute('aria-label', on ? T('Expand the sidebar') : T('Collapse the sidebar')); hideTip(); } }, ic('panel'));
+    refs.collapse.setAttribute('aria-label', root.getAttribute('data-side') === 'rail' ? T('Expand the sidebar') : T('Collapse the sidebar'));
+    refs.crumbs = h('nav', { class: 'mc-crumbs', 'aria-label': T('Breadcrumb') });
+    refs.project = h('select', { id: 'mc-project', onchange: (e) => { if (A()) A().setProject(e.target.value); } });
+    const proj = h('label', { class: 'mc-field mc-proj' }, h('span', { class: 'mc-sr' }, T('Project')), ic('folder'), refs.project);
+    refs.search = h('input', { type: 'search', id: 'mc-search-in', placeholder: T('Search the data'), 'aria-label': T('Search the data'), autocomplete: 'off', oninput: (e) => { st.q = e.target.value; applyFilter(); } });
+    refs.searchBox = h('label', { class: 'mc-field mc-search' }, ic('search'), refs.search, h('span', { class: 'mc-kbd', 'aria-hidden': 'true' }, '/'));
+    refs.searchBtn = h('button', { type: 'button', class: 'mc-ib mc-search-btn', 'aria-label': T('Search the data'), 'aria-expanded': 'false', onclick: () => { const open = !refs.searchBox.classList.contains('open'); refs.searchBox.classList.toggle('open', open); refs.searchBtn.setAttribute('aria-expanded', String(open)); if (open) refs.search.focus(); } }, ic('search'));
+    refs.period = h('div', { class: 'mc-seg mc-period', role: 'group', 'aria-label': T('Period') }, PERIODS.map((p) => h('button', { type: 'button', 'data-days': String(p), 'aria-label': periodName(p), 'aria-pressed': 'false', onclick: () => { if (A()) A().setDays(p); paintPeriod(); } }, p + ' d')));
+    refs.filtersBtn = h('button', { type: 'button', class: 'mc-btn mc-filtersbtn', 'aria-expanded': 'false', 'aria-controls': 'mc-filters', 'aria-label': T('Filters'), onclick: () => toggleFilters() }, ic('set'), h('span', { class: 'mc-fl' }, T('Filters')));
+    refs.filters = h('div', { class: 'mc-filters', id: 'mc-filters', role: 'group', 'aria-label': T('Filters') }, proj, refs.period);
+    refs.bell = h('button', { type: 'button', class: 'mc-ib', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': 'mc-notif', onclick: () => togglePop() }, ic('bell'), h('span', { class: 'mc-dot', 'aria-hidden': 'true', hidden: true }));
+    refs.pop = h('div', { class: 'mc-pop', id: 'mc-notif', role: 'region', 'aria-label': T('Notifications'), hidden: true });
+    refs.themeLight = h('button', { type: 'button', 'aria-label': T('Light theme'), onclick: () => { setTheme('light', true); paintTheme(); } }, ic('sun'));
+    refs.themeDark = h('button', { type: 'button', 'aria-label': T('Dark theme'), onclick: () => { setTheme('dark', true); paintTheme(); } }, ic('moon'));
+    refs.adv = h('button', { type: 'button', class: 'mc-adv', 'aria-pressed': 'false', 'aria-label': T('Advanced'), title: T('Show all technical tabs'), onclick: () => { const a = A(); if (!a) return; a.setExpert(!a.expert()); } }, h('span', { class: 'mc-adv-label' }, T('Advanced')), h('span', { class: 'mc-sw', 'aria-hidden': 'true' }, h('i')));
+    refs.count = h('div', { class: 'mc-sr', role: 'status', 'aria-live': 'polite' });
+    topEl.replaceChildren(menuBtn, refs.collapse, refs.crumbs, h('span', { class: 'mc-spacer' }), refs.searchBox, refs.searchBtn, h('div', { class: 'mc-filterwrap' }, refs.filtersBtn, refs.filters),
+      h('div', { class: 'mc-popwrap' }, refs.bell, refs.pop), h('div', { class: 'mc-seg', role: 'group', 'aria-label': T('Theme') }, refs.themeLight, refs.themeDark), refs.adv, refs.count);
+    paintTheme(); paintPeriod();
+  }
+  function paintTheme() {
+    const d = AIH_HOST.theme() === 'dark';
+    refs.themeLight.setAttribute('aria-pressed', String(!d)); refs.themeDark.setAttribute('aria-pressed', String(d));
+  }
+  function paintPeriod() { const a = A(); const dd = a ? a.days() : 30; refs.period.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-days')) === dd))); }
+  function paintCrumbs() {
+    const it = cur && tbl.byRoute[cur]; if (!it) { refs.crumbs.replaceChildren(); return; }
+    const g = NAV.build(T).find((x) => cur.startsWith(x.id + '/'));
+    refs.crumbs.replaceChildren(h('ol', null, h('li', null, g ? g.label : ''), h('li', null, ic('right', 'sm'), h('span', { 'aria-current': 'page' }, labelOf(it)))));
+  }
+  let projKey = '';
+  function paintProjects() {
+    const a = A(); if (!a) return; const list = a.projects(), v = a.project();
+    const key = list.join('\u0001') + '|' + v; if (key === projKey) return; projKey = key;
+    refs.project.replaceChildren(h('option', { value: '' }, T('All projects')), ...list.map((p) => h('option', { value: p }, p)));
+    refs.project.value = list.includes(v) ? v : '';
+  }
+
+  // ---- notifications (existing attention items + pending approvals) ----
+  let notifKey = '';
+  function paintNotif() {
+    const a = A(), list = a ? a.notices() : [];
+    const key = JSON.stringify(list); if (key === notifKey) return; notifKey = key;
+    const dot = refs.bell.querySelector('.mc-dot'); dot.textContent = String(list.length); dot.hidden = !list.length;
+    refs.bell.setAttribute('aria-label', T('Notifications') + (list.length ? ' (' + list.length + ')' : ''));
+    refs.pop.replaceChildren(h('h2', null, T('Notifications')), list.length
+      ? h('ul', null, list.map((n) => h('li', null, h('a', { href: '#' + (tbl.bySub[n.sub] || { route: NAV.DEFAULT_ROUTE }).route, onclick: () => closePop(false) }, ic(n.icon, 'sm'), h('span', null, n.text)))))
+      : h('p', { class: 'mc-empty' }, T('Nothing needs your attention.')));
+  }
+  function toggleFilters() { const open = !refs.filters.classList.contains('open'); refs.filters.classList.toggle('open', open); refs.filtersBtn.setAttribute('aria-expanded', String(open)); if (open) { const f = refs.filters.querySelector('select'); if (f) f.focus(); } }
+  function closeFilters(ret) { if (!refs.filters.classList.contains('open')) return; refs.filters.classList.remove('open'); refs.filtersBtn.setAttribute('aria-expanded', 'false'); if (ret) refs.filtersBtn.focus(); }
+  function togglePop() { if (refs.pop.hidden) { refs.pop.hidden = false; refs.bell.setAttribute('aria-expanded', 'true'); const f = refs.pop.querySelector('a'); if (f) f.focus(); } else closePop(true); }
+  function closePop(ret) { if (refs.pop.hidden) return; refs.pop.hidden = true; refs.bell.setAttribute('aria-expanded', 'false'); if (ret) refs.bell.focus(); }
+  document.addEventListener('click', (e) => { if (!e.target.closest('.mc-filterwrap')) closeFilters(false); if (!refs.pop.hidden && !e.target.closest('.mc-popwrap')) closePop(false); });
+
+  // ---- client-side search: filters rows / cards / nodes of the loaded view (no server call) ----
+  const SEARCHABLE = 'tbody tr:not(.ag-sub), .ag-tcard, [data-q]';
+  function applyFilter() {
+    const q = st.q.trim().toLowerCase(); let n = 0, total = 0;
+    app.querySelectorAll(SEARCHABLE).forEach((el) => { total++; const ok = !q || el.textContent.toLowerCase().includes(q); el.hidden = !ok; if (ok) n++; });
+    if (A() && A().relayout) A().relayout();
+    refs.count.textContent = q ? (total ? n + T(' of ') + total : T('No task matches the filter.')) : '';
+  }
+
+  // ---- routes ----
+  function show() {
+    const loc = { hash: location.hash, search: location.search };
+    const r = NAV.resolve(loc, tbl);
+    let route = r.route, it = tbl.byRoute[route];
+    if (!it || it.host === 'prehlad' || !registered(it)) { route = NAV.DEFAULT_ROUTE; it = tbl.byRoute[route]; }
+    if (r.redirected || location.hash.replace(/^#/, '').split('/').slice(0, 2).join('/') !== route) {
+      const qs = new URLSearchParams(location.search); qs.delete('sub');
+      try { history.replaceState(null, '', location.pathname + (qs.toString() ? '?' + qs : '') + '#' + route); } catch { /* ignore */ }
+    }
+    const a = A();
+    cur = route;
+    if (a && !isSimple(it, a.pending()) && !a.expert()) a.setExpert(true, true); // deep link to an advanced view: reveal the advanced mode, as before
+    renderSide(); paintCrumbs();
+    const name = labelOf(it);
+    document.title = name + ' - ' + baseTitle;
+    app.replaceChildren(...window.AIH_VIEWS[it.sub].show());
+    refs.adv.setAttribute('aria-pressed', String(a ? a.expert() : false));
+    paintPeriod(); paintProjects(); paintNotif(); applyFilter();
+  }
+  window.AIH_NAVIGATE = (sub) => { const it = tbl.bySub[sub]; if (it) { const to = '#' + it.route; if (location.hash === to) show(); else location.hash = to; } };
+  window.addEventListener('hashchange', () => { closeDrawer(false); show(); app.focus({ preventScroll: true }); window.scrollTo(0, 0); });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (drawerOpen) { e.preventDefault(); closeDrawer(); return; }
+      if (!refs.pop.hidden) { e.preventDefault(); closePop(true); return; }
+      if (refs.filters.classList.contains('open')) { e.preventDefault(); closeFilters(true); return; }
+    } else if (e.key === 'Tab' && drawerOpen) {
+      const f = focusables(); if (!f.length) return; const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !(document.activeElement && document.activeElement.isContentEditable)) {
+      e.preventDefault(); if (refs.searchBox.offsetParent === null) refs.searchBtn.click(); else refs.search.focus();
+    }
+  });
+
+  function mount() {
+    if (lsGet(SIDE) === 'rail') root.setAttribute('data-side', 'rail');
+    buildTop();
+    const a = A();
+    if (a) a.subscribe(() => {
+      const it = cur && tbl.byRoute[cur];
+      // leaving the advanced mode on an advanced-only view (or the last approval was decided): go to the overview, as the old tabs did
+      if (it && !a.expert() && !isSimple(it, a.pending())) { location.hash = '#' + NAV.DEFAULT_ROUTE; return; }
+      renderSide(); paintNotif(); paintProjects(); paintPeriod(); refs.adv.setAttribute('aria-pressed', String(a.expert())); if (cur) paintCrumbs();
+    });
+    show();
+  }
+  window.AIH_HOST.afterPaint = () => applyFilter();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 })();
