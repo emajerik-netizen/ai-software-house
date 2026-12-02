@@ -129,10 +129,11 @@ test('BLOCKED: no installed agent for the developer role; other missing roles on
 
 // ---------------------------------------------------------------- role resolution
 test('role resolution: first INSTALLED candidate wins; ui-designer, else dizajn; none -> warning; a prefixed install (renamed) is honoured', () => {
-  const base = withModel((a) => ALIAS[a.tier]);
+  const all = withModel((a) => ALIAS[a.tier]); const base = all.filter((a) => a.id !== 'ui-designer'); // ui-designer now ships; the dizajn fallback is covered by NOT installing it
   const dizajn = { id: 'dizajn', tier: 'standard', model: 'sonnet' }; const uid = { id: 'ui-designer', tier: 'standard', model: 'sonnet' };
   const p1 = plan({ ...ANTH(), ui: true, agents: [...base, dizajn] }); assert.equal(role(p1, 'ui').agent, 'dizajn'); assert.equal(role(p1, 'ui').tier, 'standard'); assert.equal(role(p1, 'ui').model, 'sonnet');
   const p2 = plan({ ...ANTH(), ui: true, agents: [...base, dizajn, uid] }); assert.equal(role(p2, 'ui').agent, 'ui-designer', 'ui-designer is first in the list');
+  const p2b = plan({ ...ANTH(), ui: true, agents: [...all, dizajn] }); assert.equal(role(p2b, 'ui').agent, 'ui-designer', 'the shipped ui-designer wins over an installed dizajn');
   const p3 = plan({ ...ANTH(), ui: true, agents: base }); assert.equal(role(p3, 'ui').agent, null); assert.deepEqual(role(p3, 'ui').candidates, ['ui-designer', 'dizajn']); assert.equal(p3.status, 'OK'); assert.ok(p3.warnings.some((w) => w.code === 'role-missing' && w.role === 'ui'));
   assert.equal(plan({ ...ANTH(), ui: false, agents: base }).team.some((m) => m.role === 'ui'), false, 'no UI -> no designer role');
   // m365: the first installed of [m365-developer, power-automate-specialist]
@@ -255,7 +256,7 @@ test('CLI: Anthropic install ({} config, alias agents) = normal plan; --targets 
   const c = cliHome({}, { extraAgents: [{ id: 'dizajn', tier: 'standard' }] });
   const r = c.R(['team', 'plan', '--targets', 'android,spfx', '--level', 'L3', '--ui']); assert.equal(r.code, 0, r.err + r.out);
   assert.ok(!/Only one model/.test(r.out)); assert.match(r.out, /Plan for Android app, Microsoft 365 \/ SharePoint solution at level L3 \(mode BALANCED, up to 3 agent\(s\) in parallel\)/);
-  assert.match(r.out, /ui: dizajn \(tier standard, model sonnet\)/); assert.match(r.out, /developer \(android\): android-developer/); assert.match(r.out, /developer \(m365\): m365-developer/);
+  assert.match(r.out, /ui: ui-designer \(tier standard, model sonnet\)/); assert.match(r.out, /developer \(android\): android-developer/); assert.match(r.out, /developer \(m365\): m365-developer/);
   assert.ok(!existsSyncStore(c), 'a preview creates no product / store entry');
   const j = JSON.parse(c.R(['team', 'plan', '--targets', 'web', '--level', 'L2', '--json']).out); assert.equal(j.status, 'OK'); assert.deepEqual(j.commands, {}); assert.equal(j.divisions[0].kind, 'data-only'); assert.equal(j.model.state, 'multi');
   assert.equal(c.R(['team', 'plan']).code, 2); assert.equal(c.R(['team']).code, 2); assert.equal(c.R(['team', 'nope']).code, 2); assert.equal(c.R(['team', 'plan', '--targets', 'android']).code, 2, 'level is required'); assert.equal(c.R(['team', 'plan', '--targets', 'android', '--level', 'L9']).code, 2);

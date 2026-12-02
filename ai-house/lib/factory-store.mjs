@@ -358,7 +358,7 @@ export function lockCommands(id, approval, { writer = 'cli' } = {}) {
 // Recovery semantics: the first bad record is a BREAK. Records from the break on are untrusted ("invalid") until a 'chain.recovery'
 // record appears whose prevHash is the hash of the last valid record; appendRecord writes that recovery record itself, so the owner
 // simply re-runs the affected gates and the new records are valid again. Records before the break always stay valid.
-export function analyzeChain(lines, head = null) {
+export function analyzeChain(lines, head = undefined) { // head: null = product.json has no chainHead (checked); undefined = the caller does not check the head
   const records = []; const breaks = []; let prevValid = GENESIS; let open = null;
   lines.forEach((line, index) => {
     let rec = null; try { rec = JSON.parse(line); } catch { /* unparseable */ }
@@ -387,6 +387,9 @@ export function analyzeChain(lines, head = null) {
     const at = records[head.seq - 1];
     if (lines.length < head.seq) truncated = { expectedSeq: head.seq, foundSeq: lines.length };
     else if (at && at.hash !== head.headHash) truncated = { expectedSeq: head.seq, foundSeq: lines.length, reason: 'head-mismatch' };
+  } else if (head === null && records.some((r) => r.seq !== undefined)) {
+    // N3: records carry seq (written by this store) but product.json has no chainHead: the head was removed, so tail truncation cannot be ruled out
+    truncated = { expectedSeq: null, foundSeq: lines.length, reason: 'head-missing' };
   }
   const invalid = records.filter((r) => !r.valid);
   const status = open ? 'broken' : truncated ? 'truncated' : !breaks.length ? 'ok' : 'recovered';

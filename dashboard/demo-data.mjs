@@ -6,6 +6,46 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// ---- demo app previews (Extension 4 / P1b): served read-only from memory by dashboard/agents-api.mjs, never written to a store ----
+const SK_DEMO = process.env.AIH_DEMO_LANG === 'sk';
+const dtx = (en, sk) => (SK_DEMO ? sk : en);
+function mockHtml({ title, lead, rows, cta, accent }) {
+  const li = rows.map((r) => `<li><span class="dot"></span><span><b>${r[0]}</b><br><small>${r[1]}</small></span></li>`).join('');
+  return `<!doctype html><html lang="${SK_DEMO ? 'sk' : 'en'}"><head><title>${title}</title><style>
+body{margin:0;font-family:system-ui,sans-serif;background:#f5f6fa;color:#1c2030}
+[data-theme=dark] body{background:#141722;color:#eceef6}
+.bar{background:${accent};color:#fff;padding:18px 20px;font-size:18px;font-weight:700}
+.card{margin:16px;padding:18px;background:#fff;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+[data-theme=dark] .card{background:#1f2335;box-shadow:none}
+h1{font-size:20px;margin:0 0 6px}p{margin:0 0 12px;color:#586079}[data-theme=dark] p{color:#a6adc4}
+ul{list-style:none;margin:0 0 14px;padding:0}li{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid #e3e6ef}
+[data-theme=dark] li{border-color:#2d3350}small{color:#6b7391}[data-theme=dark] small{color:#9199b3}
+.dot{width:10px;height:10px;border-radius:50%;background:${accent};margin-top:5px;flex:none}
+button{background:${accent};color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:15px;font-weight:600;width:100%}
+</style></head><body><div class="bar">${title}</div><div class="card"><h1>${lead}</h1><p>${dtx('Synthetic demo data only.', 'Len vymyslené ukážkové údaje.')}</p><ul>${li}</ul><button type="button">${cta}</button></div></body></html>`;
+}
+export const DEMO_PRODUCTS = [
+  { id: 'prd-de000001', name: dtx('Customer portal (demo)', 'Zákaznícky portál (ukážka)') },
+  { id: 'prd-de000002', name: dtx('Notes app (demo)', 'Appka poznámok (ukážka)') },
+];
+const dm = (id, product, screen, iteration, title, status, ago, html, extra = {}) => ({ manifest: { id, product, title, screen, iteration, supersedes: null, version: 1, kind: 'mockup-html', file: 'preview.html', bytes: Buffer.byteLength(html), claimedBy: 'ui-designer', ts: new Date(Date.now() - ago * 3600e3).toISOString(), status, note: '', themes: ['light', 'dark'], frames: ['phone', 'tablet', 'desktop'], approvalId: null, ...extra }, html });
+export function demoPreviews() {
+  const L = [dtx('Sign in', 'Prihlásenie'), dtx('Orders', 'Objednávky'), dtx('Notes', 'Poznámky')];
+  return [
+    dm('p-001', 'prd-de000001', 'login', 1, dtx('Sign-in screen', 'Prihlasovacia obrazovka'), 'changes-requested', 30, mockHtml({ title: L[0], lead: dtx('Welcome back', 'Vitajte späť'), rows: [[dtx('E-mail', 'E-mail'), 'name@example.com'], [dtx('Password', 'Heslo'), '••••••']], cta: dtx('Sign in', 'Prihlásiť sa'), accent: '#5b5bd6' }),
+      { review: { verdict: 'changes', comment: dtx('Make the button bigger and add a "forgot password" line.', 'Tlačidlo nech je väčšie a pridajte riadok „zabudnuté heslo“.'), at: new Date(Date.now() - 26 * 3600e3).toISOString(), via: 'gui' } }),
+    dm('p-002', 'prd-de000001', 'login', 2, dtx('Sign-in screen', 'Prihlasovacia obrazovka'), 'in-review', 5, mockHtml({ title: L[0], lead: dtx('Welcome back', 'Vitajte späť'), rows: [[dtx('E-mail', 'E-mail'), 'name@example.com'], [dtx('Password', 'Heslo'), '••••••'], [dtx('Forgot password?', 'Zabudnuté heslo?'), dtx('We send you a link', 'Pošleme vám odkaz')]], cta: dtx('Sign in', 'Prihlásiť sa'), accent: '#5b5bd6' }), { supersedes: 'p-001' }),
+    dm('p-003', 'prd-de000001', 'orders', 1, dtx('Order list', 'Zoznam objednávok'), 'approved', 20, mockHtml({ title: L[1], lead: dtx('Your orders', 'Vaše objednávky'), rows: [['#1042', dtx('Shipped', 'Odoslané')], ['#1041', dtx('Packing', 'Balí sa')], ['#1040', dtx('Delivered', 'Doručené')]], cta: dtx('New order', 'Nová objednávka'), accent: '#0f9d8a' }), { review: { verdict: 'approve', comment: null, at: new Date(Date.now() - 19 * 3600e3).toISOString(), via: 'gui' } }),
+    dm('p-001', 'prd-de000002', 'list', 1, dtx('Note list', 'Zoznam poznámok'), 'draft', 2, mockHtml({ title: L[2], lead: dtx('Today', 'Dnes'), rows: [[dtx('Buy milk', 'Kúpiť mlieko'), '08:00'], [dtx('Call the plumber', 'Zavolať inštalatérovi'), '10:30']], cta: dtx('Add note', 'Pridať poznámku'), accent: '#d9822b' })),
+  ];
+}
+// what the Approvals tab shows for the demo plan / design approvals (the real dashboard reads it from the factory store)
+export const demoApprovalDetails = () => ({
+  'A-demo-0004': { kind: 'plan', productId: 'prd-de000001', product: DEMO_PRODUCTS[0].name, level: 'L3', ui: true, authDataPii: true, targets: ['web'], matches: true,
+    commands: [{ gate: 'tests', line: dtx('Run the automated tests', 'Spustí automatické testy'), argv: ['npm', 'test'], standard: true }, { gate: 'build', line: dtx('Build the web app', 'Zostaví webovú appku'), argv: ['npm', 'run', 'build'], standard: true }] },
+  'A-demo-0005': { kind: 'design', productId: 'prd-de000001', product: DEMO_PRODUCTS[0].name, previewId: 'p-002' },
+});
+
 const AGENTS = [
   ['solution-architect', 'opus', 'Read, Grep, Glob, Bash, Write, Edit', 'Designs the solution and the plan before implementation.'],
   ['business-analyst', 'opus', 'Read, Grep, Glob, Write, Edit', 'Turns requests into requirements and acceptance criteria.'],
@@ -167,6 +207,8 @@ export function buildDemo(dir) {
       { id: 'A-demo-0001', kind: 'production', title: 'Deploy portal v1.4 to production', reason: 'Release candidate passed all tests', benefit: 'Customers get the new filter', risks: 'Brief downtime during the switch', scope: 'demo/acme-portal', alternatives: 'Deploy next week', requestedBy: 'ceo', project: projects[0], created: stamp(20 * 60e3), status: 'PENDING', decidedAt: null, decisionNote: null },
       { id: 'A-demo-0002', kind: 'migration', title: 'Run the database migration 0042', reason: 'Adds an index for the new filter', benefit: 'Faster queries', risks: 'Table lock for about 2 seconds', scope: 'demo/acme-portal', alternatives: 'Run it at night', requestedBy: 'ceo', project: projects[0], created: stamp(15 * 60e3), status: 'PENDING', decidedAt: null, decisionNote: null },
       { id: 'A-demo-0003', kind: 'fable', title: 'Ask the advisor about the permission model', reason: 'Two failed attempts with evidence', benefit: 'A tested design', risks: 'Higher token cost', scope: 'demo/acme-portal', alternatives: 'Continue alone', requestedBy: 'ceo', project: projects[0], created: stamp(27 * 3600e3), status: 'APPROVED', decidedAt: stamp(26.9 * 3600e3), decisionNote: 'ok, demo', decidedBy: 'owner' },
+      { id: 'A-demo-0004', kind: 'plan', title: 'Plan for Customer portal (demo)', reason: 'Approve the plan and the test commands before the build starts', benefit: 'The team can start building', risks: 'The listed commands may run on your computer', scope: 'demo/acme-portal', alternatives: 'Change the plan first', requestedBy: 'ceo', project: projects[0], created: stamp(3 * 3600e3), status: 'PENDING', decidedAt: null, decisionNote: null, subject: { productId: 'prd-de000001' } },
+      { id: 'A-demo-0005', kind: 'design', title: 'Preview p-002: Sign-in screen', reason: 'Owner review of the app preview', benefit: 'The design is confirmed before coding', risks: 'It is a mockup, not the real app', scope: 'demo/acme-portal', alternatives: 'Ask for changes', requestedBy: 'ui-designer', project: projects[0], created: stamp(5 * 3600e3), status: 'PENDING', decidedAt: null, decisionNote: null, subject: { productId: 'prd-de000001', previewId: 'p-002' } },
     ],
   }, null, 2));
   mkdirSync(join(dir, 'backups'), { recursive: true });

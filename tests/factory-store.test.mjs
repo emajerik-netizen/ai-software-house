@@ -280,7 +280,8 @@ test('house.mjs product: init / status / list / set / export / archive, final RE
   const gf = join(H, '.claude', 'ai-house', 'factory-state', id, 'gates.jsonl'); const ls = readFileSync(gf, 'utf8').split('\n').filter(Boolean); ls[1] = ls[1].replace('"phase"', '"fase"'); writeFileSync(gf, ls.join('\n') + '\n');
   const bad = R(['product', 'status', id]); assert.equal(bad.code, 3); assert.match(bad.out, /BROKEN/);
   assert.equal(R(['product', 'archive', id]).code, 0); assert.equal(R(['product', 'archive', id]).code, 1);
-  for (const [w, slice] of [['preview', 'P1b'], ['env', 'P1c'], ['exec', 'P1c'], ['gate', 'P1c'], ['readiness', 'P1c']]) { const x = R([w, 'anything']); assert.equal(x.code, 2, w); assert.ok(x.err.includes(slice), w + ': ' + x.err); }
+  for (const [w, slice] of [['env', 'P1c'], ['exec', 'P1c'], ['gate', 'P1c'], ['readiness', 'P1c']]) { const x = R([w, 'anything']); assert.equal(x.code, 2, w); assert.ok(x.err.includes(slice), w + ': ' + x.err); }
+  const pv = R(['preview', 'anything']); assert.equal(pv.code, 2); assert.ok(!/slice P1b/.test(pv.err) && /Preview commands/.test(pv.err), 'preview is implemented (slice P1b), no longer a stub');
   // Slovak output when config.language = sk
   writeFileSync(join(H, '.claude', 'ai-house', 'config.json'), JSON.stringify({ language: 'sk' }));
   assert.match(R(['product', 'status', 'prd-00000000']).err, /Produkt neexistuje/); assert.match(R(['env']).err, /zatiaľ nie je dostupný/); assert.equal(R(['team']).code, 2); // `team` is implemented (task A2): bare `team` is a usage error
@@ -366,6 +367,14 @@ test('M4: old records without seq stay readable (seq = position); a record with 
   assert.equal(S.verifyChain(p.id).status, 'ok'); gate(p.id, 'build'); assert.equal(S.verifyChain(p.id).status, 'ok'); assert.equal(JSON.parse(lines(p.id)[1]).seq, 2);
   const bad = JSON.parse(lines(p.id)[1]); bad.seq = 7; bad.hash = S.hashRecord(bad, bad.prevHash); writeFileSync(f, lines(p.id)[0] + '\n' + JSON.stringify(bad) + '\n');
   assert.equal(S.verifyChain(p.id).status, 'broken');
+});
+test('N3: a missing chainHead while records carry seq is not ok (head-missing); the next write records it and recovers', () => {
+  const { product: p } = init(); gate(p.id, 'build'); assert.equal(S.verifyChain(p.id).status, 'ok');
+  const pj = S.getProduct(p.id); delete pj.chainHead; writeFileSync(join(S.productDir(p.id), 'product.json'), JSON.stringify(pj));
+  const v = S.verifyChain(p.id); assert.equal(v.ok, false); assert.equal(v.status, 'truncated'); assert.equal(v.truncated.reason, 'head-missing');
+  gate(p.id, 'lint'); assert.equal(S.verifyChain(p.id).status, 'recovered'); assert.ok(S.getProduct(p.id).chainHead);
+  const { product: q } = init(); gate(q.id, 'build');
+  assert.equal(S.analyzeChain(lines(q.id)).ok, true, 'a caller that passes no head is not affected');
 });
 test('L3: HOME ancestors and the realpath of a symlinked ~/.claude are refused', { skip: IS_WIN }, () => {
   const posix = { home: '/data/me', platform: 'linux' };

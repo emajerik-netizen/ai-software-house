@@ -6,6 +6,14 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { REPO, tempHome, run, fixture, baseEnv, NAV_HEADERS, SAME_ORIGIN_FETCH, MARKER, tokenFromHtml } from './helpers.mjs';
 
+// fixture events are dated at recording time; shift every ISO timestamp so the newest one is one minute old (the STALE logic stays untouched)
+function freshEvents() {
+  const raw = fixture('events.jsonl.txt'); const re = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g;
+  const max = Math.max(...(raw.match(re) || []).map((s) => Date.parse(s)));
+  const off = Date.now() - 60000 - max;
+  return raw.replace(re, (s) => new Date(Date.parse(s) + off).toISOString());
+}
+
 let child, base, port, token, home;
 const req = (path, { method = 'GET', headers = {}, body, host } = {}) => new Promise((resolve, reject) => {
   const r = http.request({ host: '127.0.0.1', port, path, method, headers: { Host: host || `127.0.0.1:${port}`, ...headers } }, (res) => {
@@ -17,7 +25,7 @@ const req = (path, { method = 'GET', headers = {}, body, host } = {}) => new Pro
 before(async () => {
   home = tempHome();
   const root = join(home, '.claude', 'ai-house'); mkdirSync(join(root, 'events'), { recursive: true });
-  writeFileSync(join(root, 'events', new Date().toISOString().slice(0, 7) + '.jsonl'), fixture('events.jsonl.txt'));
+  writeFileSync(join(root, 'events', new Date().toISOString().slice(0, 7) + '.jsonl'), freshEvents());
   for (const f of ['pricing.json', 'org.json']) copyFileSync(join(REPO, 'ai-house', 'defaults', f), join(root, f));
   writeFileSync(join(root, 'config.json'), JSON.stringify({ language: 'en' }));
   child = spawn(process.execPath, [join(REPO, 'dashboard', 'server.mjs'), '--port', '0', '--no-open'], { env: baseEnv(home), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -36,7 +44,7 @@ test('GET / serves the shell with a token, security headers and no Prehľad depe
   assert.match(r.headers['content-security-policy'], /default-src 'self'; script-src 'self'/);
   assert.equal(r.headers['x-frame-options'], 'DENY'); assert.equal(r.headers['x-content-type-options'], 'nosniff'); assert.equal(r.headers['cache-control'], 'no-store');
   assert.match(r.text, /prefers-color-scheme|base\.css/);
-  for (const f of ['/base.css', '/agenti.css', '/agenti.js', '/shell.js', '/i18n.js', '/i18n/sk.json']) assert.equal((await req(f)).status, 200, f);
+  for (const f of ['/base.css', '/agenti.css', '/agenti.js', '/shell.js', '/preview-view.js', '/i18n.js', '/i18n/sk.json']) assert.equal((await req(f)).status, 200, f);
   const base = (await req('/base.css')).text;
   for (const v of ['--muted', '--amber', '--cyan', '--line-2', '--green', '--slate', '--rose', '--faint', '--violet', '--line', '--glass', '--glass-2', '--display', '--sink', '--ink', '--sans', '--grad', '--bg']) assert.ok(base.includes(v + ':'), v);
   assert.ok(base.includes('prefers-color-scheme: dark') && base.includes('[data-theme="dark"]'));

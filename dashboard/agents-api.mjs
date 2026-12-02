@@ -93,7 +93,7 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
     improvements: A.improvements(m, pre),
     timeSavings: A.timeSavings(m),
     effectiveness: A.effectiveness(m, pre),
-    approvals: A.approvalsView(m),
+    approvals: await withApprovalDetails(A.approvalsView(m)),
     manage: existsSync(MANAGE) ? { audit: (await mg()).auditLog(50), backups: (await mg()).listBackups().slice(0, 30), models: (await mg()).MODELS, modes: (await mg()).MODES, levels: (await mg()).LEVELS,
       disabledAgents: (await mg()).disabledAgents() } : null,
     unavailable: [1, 2, 3, 4, 5, 6].map((i) => ({ metric: tt.t('dash.unav.' + i + '.m'), why: tt.t('dash.unav.' + i + '.w') })),
@@ -105,8 +105,8 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
 const ACTIONS = {
   'item/update': (b, X) => X.itemUpdate(b.id, b.patch || {}, 'owner'),
   'item/add': (b, X) => X.itemStart({ title: b.title, level: b.level, project: b.project, estimateMin: b.estimateMin, estimateSource: 'owner', by: 'owner' }),
-  // decidedVia 'gui' + the request facts (user agent, Sec-Fetch-*) go to the audit log through manage.audit; the approval record itself has no field for them
-  // (manage.mjs is not changed here - reported as an API gap). Every decision needs ctx.strictOk (own Origin + Sec-Fetch-Site: same-origin, checked by the server).
+  // the approval record stores decidedVia 'gui'; the request facts (user agent, Sec-Fetch-*) go to the audit log through manage.audit.
+  // Every decision needs ctx.strictOk (own Origin + Sec-Fetch-Site: same-origin, checked by the server).
   'approval/decide': (b, X, ctx = {}) => {
     const a = typeof X.getApproval === 'function' ? X.getApproval(b.id) : null;
     // every approval decision needs the strict check (own Origin + Sec-Fetch-Site: same-origin), not only gui-only kinds
@@ -124,15 +124,140 @@ const ACTIONS = {
   'agent/model': (b, X) => X.setAgentModel(b.name, b.model, 'owner'),
   'agent/active': (b, X) => X.setAgentActive(b.name, !!b.active, 'owner'),
   'backup/restore': (b, X) => X.restoreBackup(b.id, 'owner'),
+  // Extension 4 / P1b: app preview. The ticket only lets ONE sandboxed iframe fetch ONE preview (token needed; no strictOk - it changes nothing).
+  'preview-ticket': (b) => previewTicket(b),
+  // the owner's verdict on a preview: same strict check as approval/decide (own Origin + Sec-Fetch-Site: same-origin)
+  'preview-review': (b, X, ctx = {}) => previewReviewAction(b, ctx),
 };
 export async function agentsAction(path, body, ctx = {}) {
   if (!Object.hasOwn(ACTIONS, path)) throw Object.assign(new Error('unknown action'), { code: 'INVALID' }); const fn = ACTIONS[path];
-  const result = fn(body || {}, await mg(), ctx); cache = { at: 0, key: '', data: null };
+  const result = await fn(body || {}, await mg(), ctx); cache = { at: 0, key: '', data: null };
   return { ok: true, result };
 }
 export async function agentsGet(path, params) {
   const X = await mg();
   if (path === 'prompt') return X.agentPrompt(String(params.get('name') || ''));
   if (path === 'export') return X.exportConfig();
+  if (path === 'previews') return previewsData(params);
   throw Object.assign(new Error('not found'), { code: 'INVALID' });
+}
+
+// ---------------------------------------------------------------- Extension 4 / P1b: app preview
+// Library files are loaded lazily from the same folder as analytics.mjs; a missing file (older install) gives an empty preview tab.
+let DEMO = false; let DEMO_DATA = null; let PV = null; let ST = null;
+export function setDemo(on, data) { DEMO = !!on; DEMO_DATA = data || null; }
+const libFile = (n) => LIB.replace(/analytics\.mjs$/, n);
+const lib = async (n) => { const f = libFile(n); if (!existsSync(f)) return null; try { return await import(pathToFileURL(f).href); } catch { return null; } };
+const pv = async () => (PV ||= await lib('preview.mjs'));
+const fstore = async () => (ST ||= await lib('factory-store.mjs'));
+const httpErr = (status, code, message) => Object.assign(new Error(message || 'not found'), { status, code });
+// store / preview errors -> a safe HTTP error (machine code only, never paths or file contents)
+function safeErr(e) {
+  if (e && e.name === 'PreviewError') return Object.assign(new Error(e.status === 404 ? 'not found' : e.status === 429 ? 'too many requests' : e.status === 409 ? 'conflict' : 'invalid request'), { status: e.status || 400, code: e.code });
+  if (e && e.name === 'StoreError') return httpErr(e.code === 'NOT_FOUND' ? 404 : 400, e.code);
+  return e;
+}
+const clip = (v, n) => (v == null ? null : String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n));
+const slim = (m) => ({ id: m.id, title: clip(m.title, 120), screen: clip(m.screen, 40), iteration: Number(m.iteration) || 1, supersedes: m.supersedes || null, kind: m.kind, status: m.status, ts: m.ts, note: clip(m.note, 300),
+  themes: Array.isArray(m.themes) ? m.themes : ['light'], frames: Array.isArray(m.frames) ? m.frames : ['phone', 'tablet', 'desktop'], claimedBy: clip(m.claimedBy, 60), approvalId: m.approvalId || null, version: m.version || 1,
+  review: m.review ? { verdict: m.review.verdict, comment: clip(m.review.comment, 300), at: m.review.at, via: m.review.via } : null });
+function group(list) { // newest first, grouped by screen (the screen with the newest preview first)
+  const rows = list.slice().sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : (Number(b.id.slice(2)) - Number(a.id.slice(2)))));
+  const map = new Map(); for (const m of rows) { const k = m.screen || ''; if (!map.has(k)) map.set(k, []); map.get(k).push(slim(m)); }
+  return [...map].map(([screen, items]) => ({ screen, items }));
+}
+export async function previewsData(params) {
+  const want = String((params && params.get && params.get('product')) || '');
+  if (DEMO) {
+    const all = DEMO_DATA.previews; const prods = DEMO_DATA.products.map((p) => { const l = all.filter((x) => x.manifest.product === p.id); return { id: p.id, name: p.name, count: l.length, latest: l.map((x) => x.manifest.ts).sort().pop() }; }).sort((a, b) => (a.latest < b.latest ? 1 : -1));
+    const product = prods.find((x) => x.id === want) ? want : prods[0].id;
+    return { available: true, demo: true, products: prods, product, screens: group(all.filter((x) => x.manifest.product === product).map((x) => x.manifest)) };
+  }
+  const P = await pv(), S = await fstore();
+  if (!P || !S) return { available: true, demo: false, products: [], product: null, screens: [] };
+  const products = [];
+  try {
+    for (const e of S.listProducts().slice(0, 100)) {
+      try { const l = P.listPreviews(e.id); if (l.length) products.push({ id: e.id, name: clip(e.name, 80), count: l.length, latest: l.map((x) => x.ts).sort().pop() }); } catch { /* one broken product must not hide the others */ }
+    }
+  } catch { return { available: true, demo: false, products: [], product: null, screens: [] }; }
+  products.sort((a, b) => (a.latest < b.latest ? 1 : -1));
+  const product = products.find((x) => x.id === want) ? want : products[0] ? products[0].id : null;
+  let screens = []; if (product) { try { screens = group(P.listPreviews(product)); } catch { screens = []; } }
+  return { available: true, demo: false, products, product, screens };
+}
+
+// ---- tickets
+const DEMO_TTL = 60000; const demoTickets = new Map();
+export async function previewTicket(b) {
+  const product = String(b.product || ''), preview = String(b.preview || ''), theme = b.theme === 'dark' ? 'dark' : b.theme === 'light' || b.theme == null ? 'light' : null;
+  if (!theme) throw httpErr(400, 'INVALID_THEME', 'invalid request');
+  const P = await pv(); if (!P) throw httpErr(404, 'NOT_FOUND');
+  if (DEMO) {
+    const hit = DEMO_DATA.previews.find((x) => x.manifest.product === product && x.manifest.id === preview);
+    if (!hit) throw httpErr(404, 'NOT_FOUND');
+    const { randomBytes } = await import('node:crypto'); const now = Date.now();
+    for (const [k, v] of demoTickets) if (v.exp <= now) demoTickets.delete(k);
+    if (demoTickets.size >= 50) throw httpErr(429, 'TOO_MANY_TICKETS', 'too many requests');
+    const ticket = randomBytes(32).toString('hex'); demoTickets.set(ticket, { hit, theme, exp: now + DEMO_TTL });
+    return { ticket, expiresAt: new Date(now + DEMO_TTL).toISOString(), ttlMs: DEMO_TTL, theme, previewId: preview };
+  }
+  try { return P.issueTicket(product, preview, theme); } catch (e) { throw safeErr(e); }
+}
+// GET /preview-frame/<ticket> -> { status, headers, body }. Success headers are exactly previewHeaders(); errors are plain text without details.
+export async function previewFrame(ticket) {
+  const P = await pv();
+  const plain = (status) => ({ status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Frame-Options': 'SAMEORIGIN' }, body: status === 410 ? 'Expired / Platnosť vypršala' : 'Preview not available / Náhľad nie je dostupný' });
+  if (!P) return plain(404);
+  try {
+    if (DEMO) {
+      const key = /^[a-f0-9]{64}$/.test(String(ticket)) ? String(ticket) : null; const tk = key && demoTickets.get(key); if (key) demoTickets.delete(key);
+      if (!tk) return plain(404); if (tk.exp <= Date.now()) return plain(410);
+      const out = P.renderPreview({ ...tk.hit.manifest, kind: 'mockup-html' }, Buffer.from(tk.hit.html, 'utf8'), { theme: tk.theme });
+      return { status: 200, headers: P.previewHeaders(out.contentType), body: out.buf };
+    }
+    const r = P.redeemTicket(String(ticket));
+    return { status: 200, headers: P.previewHeaders(r.contentType), body: r.buf };
+  } catch (e) { return plain(e && e.name === 'PreviewError' && [404, 409, 410].includes(e.status) ? e.status : 404); }
+}
+
+// ---- owner verdict
+export async function previewReviewAction(b, ctx = {}) {
+  if (DEMO) throw httpErr(403, 'DEMO', 'demo mode is read-only');
+  if (!ctx.strictOk) throw httpErr(403, 'FORBIDDEN', 'forbidden');
+  const P = await pv(); if (!P) throw httpErr(404, 'NOT_FOUND');
+  let out;
+  try {
+    const emit = await (async () => { const L = await lib('../hooks/lib.mjs'); return L && L.emit ? (ev) => L.emit({ ...ev, source: 'gui', quality: 'MEASURED' }) : undefined; })();
+    out = P.previewReview(String(b.product || ''), String(b.preview || ''), String(b.verdict || ''), typeof b.comment === 'string' ? b.comment : '', { decidedVia: 'gui', by: 'owner', emit });
+  } catch (e) { throw safeErr(e); }
+  try { const X = await mg(); X.audit('preview.review.source', { preview: out.manifest.id, via: 'gui', origin: ctx.origin || 'absent', secFetchSite: clip(ctx.secFetch && ctx.secFetch.site, 20) }, 'owner'); } catch { /* the verdict is already recorded */ }
+  return slim(out.manifest);
+}
+
+// ---- Approvals: WHAT the owner approves (security finding N1) - decoded plan and command lines of a plan approval, link target of a design approval
+async function approvalDetail(r) {
+  const pid = r && r.subject && r.subject.productId; if (!pid) return null;
+  if (r.kind === 'design') return { kind: 'design', productId: pid, previewId: (r.subject && r.subject.previewId) || null };
+  if (r.kind !== 'plan') return null;
+  const S = await fstore(); if (!S) return null;
+  const p = S.getProduct(pid); if (!p) return null;
+  // a pending approval will lock the CURRENT proposal; a decided one shows what was locked. matches = the approval still covers what is shown.
+  const locked = r.status !== 'PENDING' && !!p.lockedBy && String(p.lockedBy.approvalId) === String(r.id); // only the approval that really locked the plan may show the locked data
+  const src = r.status === 'PENDING' ? p.commandsProposed : (locked && p.commandsLocked ? Object.fromEntries(Object.entries(p.commandsLocked).map(([g, argv]) => [g, { argv, line: p.commandsProposed && p.commandsProposed[g] && p.commandsProposed[g].line }])) : p.commandsProposed);
+  const commands = Object.entries(src || {}).slice(0, 30).map(([gate, c]) => ({ gate, line: clip(c.line, 200), argv: (c.argv || []).slice(0, 64).map((a) => clip(a, 1000)), argvCut: (c.argv || []).slice(0, 64).reduce((n, a) => n + Math.max(0, String(a == null ? '' : a).trim().length - 1000), 0), standard: (() => { try { return !!S.isStandardArgv(p, gate, c.argv); } catch { return false; } })() }));
+  let matches = null; try { matches = !!(r.subject.planHash && r.subject.commandsHash && r.subject.planHash === S.hashPlan(p) && p.commandsProposed && r.subject.commandsHash === S.hashCommands(p.commandsProposed)); } catch { matches = null; }
+  const pl = p.planLocked && locked ? p.planLocked : S.planInputsOf(p);
+  return { kind: 'plan', productId: pid, product: clip(p.name, 80), level: pl.level || null, ui: !!pl.ui, authDataPii: !!pl.authDataPii, targets: (pl.targets || []).slice(0, 20).map((t) => clip(t, 40)), commands, matches };
+}
+async function withApprovalDetails(view) {
+  try {
+    const requests = [];
+    for (const r of view.requests) {
+      let detail = null;
+      if (r && (r.kind === 'plan' || r.kind === 'design')) { try { detail = DEMO ? (DEMO_DATA.details[r.id] || null) : await approvalDetail(r); } catch { detail = null; } }
+      requests.push(detail ? { ...r, detail } : r);
+    }
+    return { ...view, requests };
+  } catch { return view; }
 }

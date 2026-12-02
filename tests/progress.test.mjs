@@ -79,7 +79,7 @@ test('every shipped agent carries the progress line with templated, portable pat
   const home = tempHome();
   const r = run(INSTALL, ['--yes'], { home }); assert.equal(r.code, 0, r.err + r.out);
   const dir = join(home, '.claude', 'agents'); const files = readdirSync(dir).filter((f) => f.endsWith('.md'));
-  assert.equal(files.length, 15, 'fifteen shipped agents');
+  assert.equal(files.length, 16, 'sixteen shipped agents (incl. ui-designer)');
   const aih = join(home, '.claude', 'ai-house');
   for (const f of files) {
     const t = readFileSync(join(dir, f), 'utf8');

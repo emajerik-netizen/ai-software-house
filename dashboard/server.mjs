@@ -22,10 +22,11 @@ const argv = process.argv.slice(2);
 // Demo mode: synthetic data in a throw-away folder, the real ~/.claude/ai-house data is never read, everything is read-only.
 if (argv.includes('--help') || argv.includes('-h')) { console.log('Control Center server: node server.mjs [--port N] [--no-open] [--demo] [--pid-file <file>]  (normally started with: aih dashboard)'); process.exit(0); }
 const DEMO = argv.includes('--demo') || process.env.AIH_DEMO === '1';
+let demoData = null;
 if (DEMO) {
   const dir = mkdtempSync(join(tmpdir(), 'aih-demo-'));
-  const { buildDemo } = await import('./demo-data.mjs');
-  buildDemo(dir);
+  const dd = await import('./demo-data.mjs');
+  dd.buildDemo(dir); demoData = { products: dd.DEMO_PRODUCTS, previews: dd.demoPreviews(), details: dd.demoApprovalDetails() };
   process.env.AI_HOUSE_ROOT = dir; process.env.AI_HOUSE_AGENTS = join(dir, 'agents'); delete process.env.AI_HOUSE_LIB;
   process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } });
   process.on('SIGINT', () => process.exit(0)); process.on('SIGTERM', () => process.exit(0));
@@ -33,7 +34,8 @@ if (DEMO) {
 process.env.AI_HOUSE_ROOT ||= join(homedir(), '.claude', 'ai-house');
 process.env.AI_HOUSE_VIA = 'gui';
 const ROOT = process.env.AI_HOUSE_ROOT;
-const { agentsData, agentsAction, agentsGet, i18n } = await import('./agents-api.mjs');
+const { agentsData, agentsAction, agentsGet, i18n, setDemo, previewFrame } = await import('./agents-api.mjs');
+setDemo(DEMO, demoData);
 
 const argVal = (n) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : undefined; };
 let cfg = {}; try { cfg = JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')); } catch { /* defaults */ }
@@ -49,6 +51,7 @@ const STATIC = {
   '/base.css': ['base.css', 'text/css; charset=utf-8'],
   '/agenti.css': ['agenti.css', 'text/css; charset=utf-8'],
   '/shell.js': ['shell.js', 'text/javascript; charset=utf-8'],
+  '/preview-view.js': ['preview-view.js', 'text/javascript; charset=utf-8'],
 };
 const readStatic = (f) => readFileSync(join(here, f));
 const dict = (lang) => { try { return JSON.parse(readFileSync(join(here, 'i18n', lang + '.json'), 'utf8')); } catch { return {}; } };
@@ -98,7 +101,15 @@ const server = http.createServer(async (req, res) => {
       let masked = JSON.stringify({ ...d, demo: true });
       for (const [from, to] of [[join(ROOT, 'agents'), '~/.claude/agents'], [ROOT, '~/.claude/ai-house']]) masked = masked.split(esc(from)).join(to).split(from).join(to);
       return send(200, masked, 'application/json; charset=utf-8'); }
-    if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/'))) return send(403, { error: E('demo') });
+    // preview iframe: no token (the one-time ticket in the URL is the secret); the answer carries exactly previewHeaders() (see agents-api.mjs)
+    const pf = /^\/preview-frame\/([^/]*)$/.exec(p);
+    if (req.method === 'GET' && pf) {
+      const r = await previewFrame(pf[1]);
+      res.writeHead(r.status, r.headers); return res.end(r.body);
+    }
+    // demo mode is read-only; the ONLY allow-list: the preview list, ticket issue (synthetic mockups) and the review call (which answers "demo - read only")
+    const demoOk = (req.method === 'GET' && p === '/api/agents/previews') || (req.method === 'POST' && (p === '/api/agents/preview-ticket' || p === '/api/agents/preview-review'));
+    if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/')) && !demoOk) return send(403, { error: E('demo') });
     if (req.method === 'GET' && p.startsWith('/api/agents/')) {
       if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: E('token') });
       return send(200, await agentsGet(p.slice('/api/agents/'.length), url.searchParams));
@@ -108,7 +119,7 @@ const server = http.createServer(async (req, res) => {
       if (origin && !allowedHosts().has(origin.replace(/^https?:\/\//, ''))) return send(403, { error: E('forbidden') });
       if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(415, { error: E('json') });
       if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: E('token') });
-      // gui-only decisions (release, acceptance, signing, production, permissions): Origin must be present and be the dashboard origin, and Sec-Fetch-Site must be same-origin
+      // every decision made through /api/agents (not only the gui-only kinds): Origin must be present and be the dashboard origin, and Sec-Fetch-Site must be same-origin
       const hdr = (n) => String(req.headers[n] || '');
       let ownOrigin = false; try { const u = new URL(origin || ''); ownOrigin = u.protocol === 'http:' && u.host === req.headers.host; } catch { /* no / bad Origin */ }
       const ctx = { strictOk: ownOrigin && hdr('sec-fetch-site').toLowerCase() === 'same-origin', origin: origin ? 'present' : 'absent', ua: hdr('user-agent'), secFetch: { site: hdr('sec-fetch-site'), mode: hdr('sec-fetch-mode'), dest: hdr('sec-fetch-dest') } };
@@ -117,8 +128,8 @@ const server = http.createServer(async (req, res) => {
     return send(404, { error: E('notfound') });
   } catch (e) {
     const code = e?.status || (e?.code === 'INVALID' ? 400 : 500);
-    const known = { 'body too large': 'body', 'invalid JSON': 'badjson', 'unknown action': 'action', 'not found': 'notfound', forbidden: 'forbidden' }[e?.message];
-    return send(code, { error: code === 500 ? E('error') : known ? E(known) : String(e?.message || e) });
+    const known = { 'body too large': 'body', 'invalid JSON': 'badjson', 'unknown action': 'action', 'not found': 'notfound', forbidden: 'forbidden', 'demo mode is read-only': 'demo' }[e?.message];
+    return send(code, { error: code === 500 ? E('error') : known ? E(known) : String(e?.message || e), ...(e?.code && /^[A-Z_]{3,30}$/.test(e.code) && code !== 500 ? { code: e.code } : {}) });
   }
 });
 

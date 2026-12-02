@@ -118,6 +118,11 @@ test('shell: agents may not write the store with > tee cp mv rm ln install rsync
   assert.equal(sh(`ln -s /tmp/x ${R}/events/link`, { agent: true }), 'deny'); assert.equal(sh(`rsync -a src/ ${R}/factory-state/`, { agent: true }), 'deny');
   assert.equal(sh(`install -m 644 a ${R}/factory.local.json`, { agent: true }), 'deny');
 });
+test('N2: ln is in the agent config-shell writer list (config.json, manual.json, org.custom.json, .claude/agents)', () => {
+  for (const c of [`ln -sf /tmp/x ${R}/config.json`, `ln -s /tmp/x ${R}/manual.json`, `ln -s /tmp/x ${R}/org.custom.json`, 'ln -s /tmp/x ~/.claude/agents/evil.md']) {
+    assert.equal(sh(c, { agent: true }), 'deny', c);
+  }
+});
 test('shell: reading the store, the repository ai-house/factory folder and unrelated writes stay allowed', () => {
   for (const c of [`cat ${R}/events/2026-12.jsonl | head`, `grep -rn foo ${R}/factory-state`, `ls -la ${R}/factory`, 'grep -rn gate ai-house/factory/', 'sed -i s/a/b/ ai-house/factory/gates.json', 'cp a.json ai-house/factory/divisions.json',
     'node --test tests/factory-store.test.mjs 2>&1 | tail -5', 'echo hi > /tmp/out.txt', `node ${R}/bin/house.mjs product status`, 'ls events/', 'npm run build > build.log 2>&1']) {
