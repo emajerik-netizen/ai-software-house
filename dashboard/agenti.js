@@ -26,7 +26,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     sub: [...SUBS.map((x) => x[0]), 'spotreba'].includes(QS.get('sub') || lsGet('sub')) ? (QS.get('sub') || lsGet('sub')) : 'prehlad', expert: lsGet('expert') === '1' || QS.get('expert') === '1' || (!!QS.get('sub') && !SIMPLE_SUBS.some(([id]) => id === QS.get('sub'))), openDet: new Set(), orgMode: ['active', 'teams'].includes(QS.get('mode')) ? QS.get('mode') : 'tree', orgSel: QS.get('sel') || null, gView: lsGet('gview') === 'graph' || lsGet('gview') === 'list' ? lsGet('gview') : (window.matchMedia && window.matchMedia('(max-width: 720px)').matches ? 'list' : 'graph'), gFilter: 'all', gCollapsed: new Set(), feedPaused: false, feedFrozen: null, feedSeen: null, feedPend: [], feedTimer: 0, announcer: null,
     fSess: { project: '', family: '', q: '' }, fTask: { project: '', agent: '', q: '', status: '' }, tv: lsGet('tv') === 'list' ? 'list' : 'board', showEmpty: lsGet('showEmpty') === '1', openTask: new Set(), colMore: {}, listMore: 0,
     zoom: (() => { const z = lsGet('zoom'); const n = Number(z); return z && z !== 'fit' && n >= 30 && n <= 200 ? n : 'fit'; })(), fitPct: 100, lastKey: '', seq: 0, timer: 0, root: null, head: null, body: null, tabs: null,
-    draft: {}, busy: new Set(), toast: null, toastEl: null, editItem: null, openEff: new Set(), modal: null, modalEl: null,
+    draft: {}, blSha: {}, busy: new Set(), toast: null, toastEl: null, editItem: null, openEff: new Set(), modal: null, modalEl: null,
   };
 
   function h(tag, attrs, ...kids) {
@@ -924,6 +924,8 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     // WHAT the owner approves: a plan approval shows the decoded plan and the command lines, a design approval opens the preview
     const detailBox = (r) => {
       const x = r.detail; const yn = (v) => (v ? T('yes') : T('no'));
+      // a baseline approval (phase V): the picture and the sha256 it is bound to are shown by compare-view.js, and it is decided right here (gui only, same strict check as every decision)
+      if (x.kind === 'design' && x.stage === 'baseline' && window.AIH_COMPARE && window.AIH_COMPARE.baselineBox) return window.AIH_COMPARE.baselineBox(x, r.status, (state) => { if (st.blSha[r.id] !== state) { st.blSha[r.id] = state; paint(); } });
       if (x.kind === 'design') return h('div', { class: 'ag-form' }, h('p', null, T('This approval is about the design of the app. Look at the preview first.')), r.status === 'PENDING' ? h('p', { class: 'ag-banner ag-b-amber', role: 'note' }, T('Decide in the tab Preview of the app.')) : null,
         h('div', { class: 'ag-actions' }, x.previewId && window.AIH_PREVIEW ? h('button', { type: 'button', class: 'btn sm', onclick: () => { window.AIH_PREVIEW.open(x.productId, x.previewId); goSub('nahlad'); } }, T('Open the preview')) : null));
       return h('div', { class: 'ag-form pv-plan' }, h('h4', null, T('What you are approving')),
@@ -941,9 +943,9 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
         h('dl', { class: 'ag-cfg' }, row(T('Reason'), r.reason), row(T('Benefit'), r.benefit), row(T('Risks'), r.risks), row(T('Scope'), r.scope), row(T('Alternatives'), r.alternatives), row(T('Requested by'), r.requestedBy), row(T('Project'), r.project), row(T('Created'), fmtFull(r.created)), row('ID', r.id),
           r.status !== 'PENDING' ? row(T('Decided'), fmtFull(r.decidedAt)) : null, r.decisionNote ? row(T('Decision note'), r.decisionNote) : null),
         r.detail ? detailBox(r) : null,
-        r.status === 'PENDING' && r.kind !== 'design' ? h('div', { class: 'ag-form' },
+        r.status === 'PENDING' && (r.kind !== 'design' || (r.detail && r.detail.stage === 'baseline')) ? h('div', { class: 'ag-form' },
           lab(T('Note (optional)'), inp('ap:' + r.id, '', { type: 'text', maxlength: '300', placeholder: T('e.g. I approve only for this project') })),
-          h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decide(r, 'APPROVED'), 'sm pri'), btn(T('Reject'), 'ap:' + r.id + ':r', () => decide(r, 'REJECTED'), 'sm'))) : null);
+          h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decide(r, 'APPROVED'), 'sm pri', r.kind === 'design' && r.detail && r.detail.stage === 'baseline' && st.blSha[r.id] !== 'ok' ? { disabled: true, title: st.blSha[r.id] === 'bad' ? T('The shown picture does NOT match the approval. Do not approve.') : T('Checking the picture…') } : null), btn(T('Reject'), 'ap:' + r.id + ':r', () => decide(r, 'REJECTED'), 'sm'))) : null);
     };
     const pend = A.requests.filter((r) => r.status === 'PENDING'), done = A.requests.filter((r) => r.status !== 'PENDING');
     return [

@@ -84,11 +84,23 @@ export function analyzeDesign(input) {
     if (Array.isArray(r.platforms)) design.platforms = r.platforms;
     designChanges++;
   }
-  const checks = {};
+  // SCOPED scoring (CR-fix 1): a check result belongs to a SCOPE (a browser check: the URL it ran on; a static check: the record kind). Inside one scope the latest run wins (a re-run
+  // of the same scope may fix or break it); ACROSS scopes the WORST status of the id counts (fail > pass > na > notrun). So an `na` / `notrun` result of another scope (a blank page,
+  // `design check a11y-static` without previews, a run on another URL) can never wash away a measured FAIL.
+  const STATUS_RANK = { fail: 3, pass: 2, na: 1, notrun: 0 };
+  const perScope = {}; // 'cat:id' -> Map(scopeKey -> entry)
   // SEC-M3: a record written by an ad-hoc run (caller-chosen --file / --pairs) never counts
   for (const r of good) if (CHECK_RECORD_TYPES.includes(r.type) && Array.isArray(r.checks) && r.adhoc !== true) for (const c of r.checks) {
     if (!c || typeof c.id !== 'string' || typeof c.category !== 'string') continue;
-    checks[c.category + ':' + c.id] = { id: c.id, category: c.category, status: normStatus(c.status), recId: r.recId, seq: r.seq, ...(c.detail ? { detail: String(c.detail).slice(0, 200) } : {}) };
+    const scopeKey = c.scope ? 'url:' + String(c.scope) : [r.type, r.scope || r.check || '', Array.isArray(r.urls) ? [...r.urls].sort().join(',') : ''].join('|');
+    const key = c.category + ':' + c.id;
+    (perScope[key] ||= new Map()).set(scopeKey, { id: c.id, category: c.category, status: normStatus(c.status), recId: r.recId, seq: r.seq, ...(c.detail ? { detail: String(c.detail).slice(0, 200) } : {}) });
+  }
+  const checks = {};
+  for (const [key, m] of Object.entries(perScope)) {
+    const all = [...m.values()]; let best = all[0];
+    for (const e of all) if (STATUS_RANK[e.status] > STATUS_RANK[best.status] || (STATUS_RANK[e.status] === STATUS_RANK[best.status] && e.seq > best.seq)) best = e;
+    checks[key] = { ...best, ...(all.length > 1 ? { scopes: all.length } : {}) };
   }
   const assessments = [];
   for (const r of good) if (r.type === 'design.assessment') {
@@ -229,9 +241,9 @@ export function dodLines({ ui = true, A, gates, facts = {}, handoffs = [] }) {
     else lines.push(L('implemented', 'PASS', null, `${impl.length} implemented`));
   }
   const resp = Object.values(A.checks).filter((c) => c.category === 'responsive');
-  lines.push(resp.some((c) => c.status === 'fail') ? L('sizes', 'FAIL', 'responsive-check-failed') : resp.some((c) => c.status === 'pass') ? L('sizes', 'PASS') : L('sizes', 'BLOCKED', 'not-run', 'phase V: browser capture at 390 / 820 / 1280 px'));
+  lines.push(resp.some((c) => c.status === 'fail') ? L('sizes', 'FAIL', 'responsive-check-failed') : resp.some((c) => c.status === 'pass') ? L('sizes', 'PASS') : L('sizes', 'BLOCKED', 'not-run', 'run: house.mjs design check responsive --url <loopback url> (390 / 820 / 1280 px)'));
   const a11y = g('accessibility'); lines.push(L('a11y', GATE_TO_DOD[a11y.status] || 'FAIL', a11y.reason || null, a11y.detail || null));
-  lines.push(A.previews.some((p) => p.kind === 'screenshot') ? L('screenshots', 'PASS') : L('screenshots', 'BLOCKED', 'no-real-screenshots', 'phase V: visual capture'));
+  lines.push(A.previews.some((p) => p.kind === 'screenshot') ? L('screenshots', 'PASS') : L('screenshots', 'BLOCKED', 'no-real-screenshots', 'run: house.mjs design visual capture --url <loopback url> --screen <name> --fixture <name>'));
   // CR-9: an independent VISUAL review = the design-director who can see images (vision === true), or the owner's review (a GUI-approved design approval of stage review / final)
   const rev = A.assessments.filter((a) => a.attested && a.mode === 'assessment' && a.agent === 'design-director' && a.vision === true);
   const ownerRev = A.approved('final').filter((a) => (a.subject || {}).rev && (a.subject || {}).rev === A.rev); const ownerOld = A.approved('final').length > 0;

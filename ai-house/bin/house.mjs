@@ -117,7 +117,7 @@ if (cmd === 'graphify') {
 }
 
 // Factory commands (Extension 4): product ..., approval record ..., stubs for later slices. Dispatched before the event scan / build().
-if (['product', 'team', 'env', 'exec', 'gate', 'readiness', 'preview', 'design'].includes(cmd) || (cmd === 'approval' && sub === 'record')) {
+if (['product', 'team', 'env', 'exec', 'gate', 'readiness', 'preview', 'design', 'visual'].includes(cmd) || (cmd === 'approval' && sub === 'record')) {
   const { factoryCommand } = await import('../lib/factory-cli.mjs');
   const fout = []; let code;
   try { code = await factoryCommand({ cmd, sub, rest, out: fout, error: (m) => console.error(m), projectKey }); }

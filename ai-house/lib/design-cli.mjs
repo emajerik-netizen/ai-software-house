@@ -2,13 +2,19 @@
 //   design init --product <id> [--platforms ..] [--profile ..] [--threshold N] [--system-path <rel>] [--screens]
 //   design finding add|resolve|list      design assess      design check tokens|inventory|a11y-static      design handoff <screen>
 //   design status|score --product <id> [--json]
+//   design check a11y|responsive|interaction --product <id> --url <loopback url[,..]> [--frames phone,desktop] [--viewports 390,820,1280] [--themes light,dark] [--clicks] [--allow-port] [--json]   (phase V, needs Playwright)
+//   visual capture --product <id> --url <u> --screen <s> --fixture <name> [--viewports ..] [--themes ..]    visual diff --product <id> --screen <s> [--baseline p-NNN]
+//   visual baseline-request --product <id> --preview p-NNN [--reason ..]      (also reachable as `design visual ...`; the owner approves a baseline in the Control Center only)
 // Exit codes: 0 ok (a check with only passes / NOT RUN items, a derived status) · 1 refused (writer matrix, validation, evidence) or a check/handoff that FAILED ·
-//             2 usage error, or a browser check that arrives with phase V · 3 `status|score` only: the hash chain has a break.
+//             2 usage error · 1 also: BLOCKED (no Playwright / Chrome, no approved baseline - the output says `BLOCKED <code>` and the hint, nothing is recorded) · 3 `status|score` only: the hash chain has a break.
 // Every mutating command ends with `RECORD <recId> <nonce>` (attestation by the hook, plan 2.3). Machine-read lines (FINDING <id>, PHASE <p>) stay English.
 import { t, currentLanguage } from './i18n.mjs';
 import * as S from './factory-store.mjs';
 import * as D from './design.mjs';
 import * as SC from './design-score.mjs';
+import * as V from './visual-capture.mjs';
+import * as P from './preview.mjs';
+import { PngError } from './png-diff.mjs';
 
 const SPEC = {
   init: { value: ['product', 'platforms', 'profile', 'threshold', 'system-path', 'claimed-by'], bool: ['screens', 'json'] },
@@ -16,7 +22,10 @@ const SPEC = {
   'finding resolve': { value: ['product', 'preview', 'rec', 'file', 'note', 'claimed-by'], bool: [] },
   'finding list': { value: ['product'], bool: ['open', 'json'] },
   assess: { value: ['product', 'claimed-by', 'mode', 'ratings', 'note', 'model', 'vision', 'verdict', 'direction'], bool: [] },
-  check: { value: ['product', 'file', 'pairs'], bool: ['json'] },
+  check: { value: ['product', 'file', 'pairs', 'url', 'frames', 'viewports', 'themes', 'locale', 'timeout', 'theme-attr', 'screen', 'baseline', 'tolerance', 'threshold', 'ignore'], bool: ['json', 'clicks', 'allow-port'] },
+  'visual capture': { value: ['product', 'url', 'screen', 'fixture', 'viewports', 'themes', 'locale', 'state', 'timeout', 'theme-attr'], bool: ['json', 'allow-port'] },
+  'visual diff': { value: ['product', 'screen', 'baseline', 'tolerance', 'threshold', 'ignore', 'theme', 'viewport'], bool: ['json'] },
+  'visual baseline-request': { value: ['product', 'preview', 'reason'], bool: ['json'] },
   handoff: { value: ['product', 'screen'], bool: ['json'] },
   status: { value: ['product'], bool: ['json'] },
   score: { value: ['product'], bool: ['json'] },
@@ -33,7 +42,7 @@ function parseArgs(tokens, spec) {
   }
   return { pos, flags };
 }
-const BROWSER_CHECKS = ['a11y', 'visual', 'responsive', 'interaction'];
+const BROWSER_CHECKS = ['a11y', 'responsive', 'interaction'];
 const pct = (v) => (v === null || v === undefined ? '-' : String(v));
 
 export async function designCommand({ sub, rest = [], out, error, lang = currentLanguage() } = {}) {
@@ -43,12 +52,15 @@ export async function designCommand({ sub, rest = [], out, error, lang = current
   try {
     let key = sub; let tokens = rest;
     if (sub === 'finding') { const a = rest[0]; if (!['add', 'resolve', 'list'].includes(a)) return usage(T('design.usage.finding')); key = 'finding ' + a; tokens = rest.slice(1); }
+    if (sub === 'visual') { const a = rest[0]; if (!['capture', 'diff', 'baseline-request'].includes(a)) return usage(T('design.usage.visual')); key = 'visual ' + a; tokens = rest.slice(1); }
     if (!SPEC[key]) return usage(sub ? T('design.usage.unknown', { what: String(sub).slice(0, 30) }) : '');
     const p = parseArgs(tokens, SPEC[key]); if (p.error) return usage(T('design.usage.option', { opt: p.error }));
     const { pos, flags } = p;
     if (!flags.product) return usage(T('design.usage.product'));
     const id = flags.product;
 
+    if (key.startsWith('visual ') || (key === 'check' && pos[0] === 'visual')) return await visualVerbs({ key: key === 'check' ? 'visual diff' : key, viaCheck: key === 'check', flags, pos, id, out, error, T, finish });
+    if (key === 'check' && BROWSER_CHECKS.includes(pos[0])) return await browserCheck({ what: pos[0], flags, id, out, error, T });
     if (key === 'init') {
       const r = D.designInit(id, { platforms: flags.platforms, profile: flags.profile, threshold: flags.threshold, systemPath: flags['system-path'], screens: !!flags.screens, claimedBy: flags['claimed-by'] });
       const pr = S.requireProduct(id);
@@ -88,7 +100,6 @@ export async function designCommand({ sub, rest = [], out, error, lang = current
     }
     if (key === 'check') {
       const what = pos[0];
-      if (BROWSER_CHECKS.includes(what)) { error(T('design.phasev')); return 2; }
       if (!['tokens', 'inventory', 'a11y-static'].includes(what)) return usage(T('design.usage.check'));
       let r; let failed;
       if (what === 'tokens') r = D.checkTokens(id, { file: flags.file, pairs: flags.pairs });
@@ -155,8 +166,63 @@ export async function designCommand({ sub, rest = [], out, error, lang = current
     return broken ? 3 : 0;
   } catch (e) {
     if (e instanceof S.StoreError) { const k = 'design.err.' + e.code; let s = T(k, { ...e.vars }); if (s === k) { const k2 = 'factory.err.' + e.code; s = T(k2, { ...e.vars }); if (s === k2) s = e.message; } error(T('design.err', { msg: s })); return 1; }
+    if (e instanceof V.VisualError) return visualFailure(e, { out, error, T });
+    if (e instanceof PngError) { error(T('design.err', { msg: e.message })); return 1; }
+    if (e instanceof P.PreviewError) { error(T('design.err', { msg: e.message })); return 1; }
     if (e && e.code === 'INVALID') { error(T('design.err', { msg: e.message })); return 1; }
     throw e;
   }
+}
+
+// ---------------------------------------------------------------- phase V verbs
+function visualFailure(e, { out, error, T }) {
+  const text = T('design.visual.err.' + e.code, e.vars); const msg = text === 'design.visual.err.' + e.code ? e.message : text;
+  if (e.blocked) { out.push(`BLOCKED ${e.code}`); error(T('design.visual.blocked', { msg })); if (e.vars && e.vars.hint) error(T('design.visual.hint', { hint: e.vars.hint })); return 1; }
+  error(T('design.err', { msg })); return 1;
+}
+const stLabel = (s) => (s === 'pass' ? 'PASS' : s === 'fail' ? 'FAIL' : s === 'na' ? 'N/A' : 'NOT RUN');
+async function browserCheck({ what, flags, id, out, error, T }) {
+  const r = await V.runBrowserCheck(id, what, { url: flags.url, frames: flags.frames, viewports: flags.viewports, themes: flags.themes, locale: flags.locale, timeout: flags.timeout, themeAttr: flags['theme-attr'], clicks: flags.clicks === true, allowPort: flags['allow-port'] === true });
+  if (flags.json) out.push(JSON.stringify({ check: what, tool: r.tool, browser: r.browser, urls: r.urls, checks: r.checks, summary: r.summary, recId: r.recId }, null, 2));
+  else {
+    out.push(T('design.check.head', { name: what, ...r.summary }));
+    out.push(T('design.visual.tool', { tool: r.tool, browser: r.browser, urls: r.urls.join(', ') }));
+    for (const c of r.checks) out.push(T('design.check.line', { status: stLabel(c.status), id: c.id, category: c.category, detail: c.detail || '' }).trimEnd());
+  }
+  out.push(`RECORD ${r.recId} ${r.nonce}`);
+  return r.summary.failed ? 1 : 0;
+}
+async function visualVerbs({ key, viaCheck = false, flags, pos, id, out, error, T, finish }) {
+  if (key === 'visual capture') {
+    const r = await V.captureScreen(id, { url: flags.url, screen: flags.screen, fixture: flags.fixture, viewports: flags.viewports, themes: flags.themes, locale: flags.locale, state: flags.state, timeout: flags.timeout, themeAttr: flags['theme-attr'], allowPort: flags['allow-port'] === true });
+    if (flags.json) { out.push(JSON.stringify({ screen: r.screen, url: r.url, tool: r.tool, browser: r.browser, captures: r.captures, recId: r.recId }, null, 2)); }
+    else {
+      out.push(T('design.visual.captured', { n: r.captures.length, screen: r.screen, browser: r.browser }));
+      for (const c of r.captures) out.push(`CAPTURE ${c.previewId} ${c.theme} ${c.width} ${c.sha256.slice(0, 12)}${c.deduped ? ' unchanged' : ''}`);
+      out.push(T('design.visual.fixture'));
+    }
+    return finish(r);
+  }
+  if (key === 'visual baseline-request') {
+    const r = V.baselineRequest(id, { preview: flags.preview, reason: flags.reason });
+    if (flags.json) out.push(JSON.stringify({ approvalId: r.approvalId, previewId: r.previewId, created: r.created }, null, 2));
+    else { out.push(`APPROVAL ${r.approvalId}`); out.push(T(r.created ? 'design.visual.baselinereq' : 'design.visual.baselinedup', { preview: r.previewId, approval: r.approvalId })); }
+    return r.created ? finish(r) : 0;
+  }
+  // visual diff
+  // `design check visual` has no positional screen (pos[0] is the word `visual`): --screen is required there
+  const screen = viaCheck ? flags.screen : (flags.screen || pos[1] || pos[0]);
+  if (!screen) { error(T('design.usage.bad', { why: T('design.usage.visual.screen') })); error(T('design.usage')); return 2; }
+  const r = V.visualDiff(id, { screen, baseline: flags.baseline, tolerance: flags.tolerance, thresholdPct: flags.threshold, ignore: flags.ignore, theme: flags.theme, viewport: flags.viewport });
+  if (flags.json) out.push(JSON.stringify({ screen: r.screen, blocked: r.blocked, results: r.results, checks: r.checks, recId: r.rec && r.rec.recId }, null, 2));
+  else {
+    for (const x of r.results) {
+      if (x.status === 'notrun' || x.status === 'na') out.push(T('design.visual.line.skip', { key: x.key, status: stLabel(x.status), reason: x.reason }));
+      else out.push(T('design.visual.line', { key: x.key, status: stLabel(x.status), ratio: x.ratioPct, limit: x.thresholdPct, mismatched: x.mismatched ?? 0, compared: x.compared ?? 0, baseline: x.baseline ? x.baseline.previewId : '-', candidate: x.candidate.previewId, diff: x.diffPreviewId || '-' }));
+    }
+  }
+  if (r.blocked) { out.push(`BLOCKED ${r.blocked}`); error(T('design.visual.blocked', { msg: T('design.visual.err.' + ({ 'no-approved-baseline': 'VISUAL_NO_BASELINE', 'baseline-mismatch-env': 'VISUAL_BASELINE_ENV', 'no-new-capture': 'VISUAL_NO_NEW_CAPTURE' }[r.blocked] || 'VISUAL_NOTHING_COMPARED'), { reason: r.blocked }) })); return 1; }
+  if (r.rec) out.push(`RECORD ${r.rec.recId} ${r.rec.nonce}`);
+  return r.summary && r.summary.failed ? 1 : 0;
 }
 export const _unused = SC; // keeps the score module reachable for tests that import the CLI only

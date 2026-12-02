@@ -221,7 +221,9 @@
       if (it && !a.expert() && !isSimple(it, a.pending())) { location.hash = '#' + NAV.DEFAULT_ROUTE; return; }
       renderSide(); paintNotif(); paintProjects(); paintPeriod(); refs.adv.setAttribute('aria-pressed', String(a.expert())); if (cur) paintCrumbs();
     });
-    show();
+    // a deep link (#tvorba/dizajn/porovnanie) must open at the top, not under the sticky header: no browser scroll restoration, an explicit scroll after the first paint and once more after layout
+    try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch { /* old browser */ }
+    show(); window.scrollTo(0, 0); requestAnimationFrame(() => window.scrollTo(0, 0));
   }
   window.AIH_HOST.afterPaint = () => applyFilter();
   window.AIH_HOST.refreshNav = () => { sideKey = ''; renderSide(); }; // a view that registers late (Factory: after the first product exists) shows its sidebar item

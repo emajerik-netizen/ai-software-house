@@ -51,7 +51,7 @@ test('demo: running agents carry self-reports (history, ESTIMATED), one agent ha
   const m = by('m365-developer'); assert.equal(m.progress.done, 3); assert.equal(m.progress.total, 5); assert.equal(m.progress.quality, 'ESTIMATED'); assert.equal(m.reports.length, 3);
   assert.ok(by('backend-developer').progress.at && by('qa-tester').progress); assert.equal(by('git-manager').progress, undefined);
   const gm = j.org.agents.find((a) => a.id === 'git-manager'); assert.deepEqual([gm.department, gm.reportsTo], ['operations', 'ceo']);
-  assert.equal(j.org.agents.length, 16);
+  assert.equal(j.org.agents.length, 17); // +1: the demo design team (E3) adds one agent that has no demo agent file
   const ac = j.org.agents.find((a) => a.id === "accessibility-checker"); assert.deepEqual([ac.department, ac.autoAssigned, ac.source], ["design", true, "user"]);
 });
 
