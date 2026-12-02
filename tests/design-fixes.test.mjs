@@ -138,7 +138,7 @@ test('CR-4 (NFR-05): the Factory list reads the events ONCE per request - 25 pro
 });
 
 // ---------------------------------------------------------------- CR-5 / CR-8
-test('CR-5 / CR-8: every design reason and hint has a plain text in English and Slovak; the Factory tab names the design gates and shows "available in phase V"', async () => {
+test('CR-5 / CR-8: every design reason and hint has a plain text in English and Slovak; the Factory tab names the design gates and names the real browser-check command', async () => {
   const en = JSON.parse(readFileSync(join(REPO, 'ai-house/lib/messages/factory.en.json'), 'utf8')); const sk = JSON.parse(readFileSync(join(REPO, 'ai-house/lib/messages/factory.sk.json'), 'utf8'));
   const src = readFileSync(join(REPO, 'ai-house/lib/design-score.mjs'), 'utf8');
   const reasons = new Set(['no-direction-note', 'a11y-browser-checks-not-run', 'a11y-measured', 'dqs-threshold', 'no-director-statement', 'no-final-approval', 'final-approval-for-older-rev', 'direction-rejected', 'approval-preview-not-a-concept', 'a11y-check-failed', 'a11y-not-run', 'no-direction-approval', 'no-critical-finding', 'director-statement', 'owner-final-approval']);
@@ -147,15 +147,15 @@ test('CR-5 / CR-8: every design reason and hint has a plain text in English and 
   const skip = new Set(['not-applicable']); // the applicability fallback is replaced by the catalog reason
   const missing = [...reasons].filter((x) => !skip.has(x)).filter((x) => !(('factory.why.' + x) in en) || !(('factory.why.' + x) in sk)); assert.deepEqual(missing, []);
   for (const h of ['phase-v', 'needs-vision-or-owner']) assert.ok(('factory.hint.' + h) in en && ('factory.hint.' + h) in sk, h);
-  assert.equal(sk['factory.hint.phase-v'], 'dostupné vo fáze V');
+  assert.match(sk['factory.hint.phase-v'], /house\.mjs design check a11y/); assert.match(en['factory.hint.phase-v'], /house\.mjs design check a11y/); assert.ok(!/phase V|fáz/.test(en['factory.hint.phase-v'] + sk['factory.hint.phase-v']), 'the hint names the real command, not a phase');
   const sks = JSON.parse(readFileSync(join(REPO, 'dashboard/i18n/sk.json'), 'utf8'));
   for (const k of ['Design direction', 'Accessibility', 'Design quality']) assert.ok(sks[k], k);
   const view = readFileSync(join(REPO, 'dashboard/factory-view.js'), 'utf8');
   for (const g of ['design-direction', 'accessibility', 'design-quality']) assert.match(view, new RegExp("'?" + g + "'?: T\\("));
-  // the API text for the L2-mandatory accessibility gate: plain reason + the phase V hint (CR-8: BLOCKED honestly, owner may waive with a GUI N/A)
+  // the API text for the L2-mandatory accessibility gate: plain reason + the browser-check command hint (CR-8: BLOCKED honestly, owner may waive with a GUI N/A)
   const p = newProduct(); const t = { t: (k, v) => { const e = en[k]; return e ? e.replace(/\{(\w+)\}/g, (_m, a) => (v && v[a] != null ? v[a] : '')) : k; } };
   const d = await FA.factoryProduct({ ...ctx, tt: t }, p.id); const a = d.gates.find((g) => g.gate === 'accessibility');
-  assert.equal(a.status, 'BLOCKED'); assert.match(a.text, /browser accessibility checks/); assert.equal(a.hint, 'available in phase V');
+  assert.equal(a.status, 'BLOCKED'); assert.match(a.text, /browser accessibility checks/); assert.match(a.hint, /^Run: house\.mjs design check a11y/);
 });
 
 // ---------------------------------------------------------------- CR-6 / CR-13
@@ -365,7 +365,7 @@ test('LOW: every DoD reason code of design-score has a design.why / factory.why 
   for (const l of ['en', 'sk']) { const d = JSON.parse(readFileSync(join(REPO, `ai-house/lib/messages/design.${l}.json`), 'utf8')); const f = JSON.parse(readFileSync(join(REPO, `ai-house/lib/messages/factory.${l}.json`), 'utf8'));
     assert.deepEqual([...codes].filter((c) => !(('design.why.' + c) in d) && !(('factory.why.' + c) in f)), [], l); }
   const sks = JSON.parse(readFileSync(join(REPO, 'dashboard/i18n/sk.json'), 'utf8')); assert.equal(sks.Accessibility, 'Prístupnosť'); assert.equal(sks['Not ready, because'], 'Nie je pripravené, lebo');
-  const demo = readFileSync(join(REPO, 'dashboard/demo-data.mjs'), 'utf8'); for (const g of ['design-direction', 'accessibility', 'design-quality']) assert.match(demo, new RegExp(`G\\('${g}'`)); assert.match(demo, /dostupné vo fáze V/);
+  const demo = readFileSync(join(REPO, 'dashboard/demo-data.mjs'), 'utf8'); for (const g of ['design-direction', 'accessibility', 'design-quality']) assert.match(demo, new RegExp(`G\\('${g}'`)); assert.match(demo, /Spustite: house\.mjs design check/);
 });
 
 test('NEW-3: known var() references never hide a later unknown one (cap counts unknown references only)', async () => {

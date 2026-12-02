@@ -115,7 +115,7 @@ test('findings: list, resolution needs NEWER evidence, double resolve refused, u
   assert.equal(house(['design', 'finding', 'add', '--product', p.id, '--kind', 'ux', '--severity', 'major', '--category', 'usability', '--screen', 'S-01', '--text', 'x y z w q', '--claimed-by', 'qa-tester']).code, 2); // evidence required (usage)
 });
 
-test('check tokens: contrast pairs, hardcoded literals, unknown tokens; RECORD + exit 1 on failure; browser checks arrive with phase V', () => {
+test('check tokens: contrast pairs, hardcoded literals, unknown tokens; RECORD + exit 1 on failure; browser checks need --url and a browser (phase V)', () => {
   const p = newProduct(); house(['design', 'init', '--product', p.id]);
   const none = house(['design', 'check', 'tokens', '--product', p.id]); assert.equal(none.code, 0); assert.match(none.out, /NOT RUN/); // no tokens file yet
   put(p, 'design/tokens/tokens.css', ':root{--bg:#ffffff;--text:#111111;--mute:#cccccc}');
@@ -127,7 +127,7 @@ test('check tokens: contrast pairs, hardcoded literals, unknown tokens; RECORD +
   assert.equal(j.literals[0].file, 'src/app.css'); assert.equal(j.unknown[0].name, 'nope'); assert.equal(j.contrast.find((x) => x.fg === 'mute').ok, false);
   put(p, 'src/app.css', '.a{color:var(--text);background:var(--bg)}'); put(p, 'design/tokens/contrast-pairs.json', JSON.stringify([{ fg: 'text', bg: 'bg' }]));
   const good = house(['design', 'check', 'tokens', '--product', p.id]); assert.equal(good.code, 0, good.out + good.err); assert.match(good.out, /PASS/);
-  const b = house(['design', 'check', 'a11y', '--product', p.id]); assert.equal(b.code, 2); assert.match(b.err, /phase V/);
+  const b = house(['design', 'check', 'a11y', '--product', p.id]); assert.equal(b.code, 1); assert.match(b.err, /--url/); // phase V: a browser check needs a URL (no browser: BLOCKED, see visual-capture.test.mjs)
   assert.equal(house(['design', 'check', 'tokens', '--product', p.id, '--file', '../outside.css']).code, 1);
 });
 test('check a11y-static writes an a11y.run record: contrast + img alt + labels over the registered previews', () => {

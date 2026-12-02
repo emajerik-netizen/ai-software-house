@@ -93,7 +93,7 @@ export function factsOf(product) {
   return f;
 }
 export function status(productId, o = {}) {
-  const g = gather(productId, o); const facts = factsOf(g.product);
+  const g = o.gathered || gather(productId, o); const facts = factsOf(g.product); // o.gathered: a caller (the Control Center API) that already gathered passes it down: one read per request
   // SEC-L7: a handoff counts only while the file still has the hash the validator recorded (the LATEST record per screen is re-hashed)
   const latestHandoff = new Map(); for (const r of g.records) if (r.valid && r.type === 'design.handoff' && typeof r.screen === 'string') latestHandoff.set(r.screen, r);
   const handoffs = []; const staleHandoffs = [];

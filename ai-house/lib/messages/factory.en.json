@@ -193,6 +193,6 @@
   "factory.why.owner-final-approval": "you have not given the final design approval yet",
   "factory.why.no-final-approval": "you have not given the final design approval yet",
   "factory.why.final-approval-for-older-rev": "your final design approval is for an older version",
-  "factory.hint.phase-v": "available in phase V",
+  "factory.hint.phase-v": "Run: house.mjs design check a11y | responsive | interaction --url http://127.0.0.1:<port>",
   "factory.hint.needs-vision-or-owner": "needs a reviewer who can see images, or your own review"
 }

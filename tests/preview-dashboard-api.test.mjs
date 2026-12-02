@@ -143,5 +143,5 @@ test('Approval detail (M3, L5): a long argv item is shown in full (<= 1000), a d
   M.approvalDecide(ap.id, 'REJECTED', 'no', 'owner', { via: 'gui' });
   d = J(await call(live, '/api/agents?fresh')).approvals.requests.find((x) => x.id === ap.id).detail;
   assert.equal(S.getProduct(pb.id).lockedBy, null); assert.equal(d.kind, 'plan'); assert.deepEqual(d.commands[0].argv, ['node', '-e', long]);
-  const src = readFileSync(join(REPO, 'dashboard', 'agenti.js'), 'utf8'); assert.match(src, /r\.status === 'PENDING' && r\.kind !== 'design'/, 'no generic Approve/Reject for design approvals');
+  const src = readFileSync(join(REPO, 'dashboard', 'agenti.js'), 'utf8'); assert.match(src, /r\.status === 'PENDING' && \(r\.kind !== 'design' \|\| \(r\.detail && r\.detail\.stage === 'baseline'\)\)/, 'no generic Approve/Reject for design approvals, except a baseline approval (phase V, gui only)');
 });

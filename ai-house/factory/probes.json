@@ -66,6 +66,18 @@
       "kind": "node-package", "package": "@playwright/test",
       "appliesTo": [], "required": false,
       "hint": { "source": "npm install --save-dev @playwright/test (then: playwright install)", "version": "TO VERIFY", "command": { "darwin": "npm install --save-dev @playwright/test", "linux": "npm install --save-dev @playwright/test", "win32": "npm install --save-dev @playwright/test" }, "size": "TO VERIFY (browsers: several hundred MB)" }
+    },
+    "playwright-lib": {
+      "label": { "en": "Playwright library (phase V browser checks and screenshots; read from node_modules or AIH_PLAYWRIGHT_PATH, never run by npx)", "sk": "Knižnica Playwright (fáza V: kontroly v prehliadači a snímky; číta sa z node_modules alebo AIH_PLAYWRIGHT_PATH, nikdy sa nespúšťa cez npx)" },
+      "kind": "node-package", "package": "playwright",
+      "appliesTo": [], "required": false,
+      "hint": { "source": "npm install --save-dev playwright (then: npx playwright install chromium) - or point AIH_PLAYWRIGHT_PATH at an existing Playwright folder", "version": "TO VERIFY", "command": { "darwin": "npm install --save-dev playwright", "linux": "npm install --save-dev playwright", "win32": "npm install --save-dev playwright" }, "size": "TO VERIFY (Chromium: several hundred MB)" }
+    },
+    "chrome": {
+      "label": { "en": "Chrome / Chromium / Edge on PATH (plain screenshots when Playwright is missing; the macOS and Windows app folders are checked by the capture runner itself)", "sk": "Chrome / Chromium / Edge v PATH (obyčajné snímky, ak chýba Playwright; priečinky aplikácií na macOS a Windows kontroluje samotný capture runner)" },
+      "bins": ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"], "extraDirs": [], "args": ["--version"], "from": "any", "versionRe": "([0-9][0-9.]*)",
+      "appliesTo": [], "required": false,
+      "hint": { "source": "google.com/chrome or your package manager", "version": "TO VERIFY", "command": { "darwin": "brew install --cask google-chrome", "linux": "sudo apt install chromium", "win32": "winget install Google.Chrome" }, "size": "TO VERIFY (a few hundred MB)" }
     }
   }
 }

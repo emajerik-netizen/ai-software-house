@@ -107,10 +107,15 @@ const ACTIONS = {
   'item/add': (b, X) => X.itemStart({ title: b.title, level: b.level, project: b.project, estimateMin: b.estimateMin, estimateSource: 'owner', by: 'owner' }),
   // the approval record stores decidedVia 'gui'; the request facts (user agent, Sec-Fetch-*) go to the audit log through manage.audit.
   // Every decision needs ctx.strictOk (own Origin + Sec-Fetch-Site: same-origin, checked by the server).
-  'approval/decide': (b, X, ctx = {}) => {
+  'approval/decide': async (b, X, ctx = {}) => {
     const a = typeof X.getApproval === 'function' ? X.getApproval(b.id) : null;
     // every approval decision needs the strict check (own Origin + Sec-Fetch-Site: same-origin), not only gui-only kinds
     if (!ctx.strictOk) throw Object.assign(new Error('forbidden'), { status: 403 });
+    // a BASELINE approval is bound to the sha256 of one picture: approving it needs the picture on disk to still have exactly that hash (re-checked here, not only in the browser)
+    if (a && b.decision === 'APPROVED' && a.kind === 'design' && a.subject && a.subject.stage === 'baseline') {
+      let sha = null; try { sha = (await DA.compareImage(await designCtx(), String(a.subject.productId || ''), String(a.subject.previewId || ''))).sha256; } catch { sha = null; }
+      if (!sha || sha !== a.subject.rev) throw httpErr(409, 'SHA_MISMATCH', 'conflict');
+    }
     const r = X.approvalDecide(b.id, b.decision, b.note, 'owner', { via: 'gui' });
     const clean = (v, n) => String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
     try { X.audit('approval.decide.source', { approval: b.id, via: 'gui', origin: ctx.origin || 'absent', ua: clean(ctx.ua, 120), secFetchSite: clean(ctx.secFetch?.site, 20), secFetchMode: clean(ctx.secFetch?.mode, 20), secFetchDest: clean(ctx.secFetch?.dest, 20) }, 'owner'); } catch { /* the decision is already recorded */ }
@@ -141,6 +146,9 @@ export async function agentsGet(path, params) {
   if (path === 'previews') return previewsData(params);
   if (path === 'factory') return factoryCtx().then(FA.factoryList);
   if (path === 'factory-product') return factoryCtx().then((c) => FA.factoryProduct(c, String(params.get('id') || ''))).catch((e) => { throw safeErr(e); });
+  if (path === 'design-compare') return designCtx().then((c) => DA.designCompare(c, String(params.get('id') || ''))).catch((e) => { throw safeErr(e); });
+  if (path === 'design') return designCtx().then(DA.designList);
+  if (path === 'design-product') return designCtx().then((c) => DA.designProduct(c, String(params.get('id') || ''), params.get('days'))).catch((e) => { throw safeErr(e); });
   throw Object.assign(new Error('not found'), { code: 'INVALID' });
 }
 
@@ -149,7 +157,11 @@ export async function agentsGet(path, params) {
 let DEMO = false; let DEMO_DATA = null; let PV = null; let ST = null;
 // Factory tab (P1d): data functions live in factory-api.mjs; this builds their read-only context
 const FA = await import('./factory-api.mjs');
+const DA = await import('./design-api.mjs'); // Design Studio (E3): the same read-only context, with the demo design data in demo mode
+async function designCtx() { return { ...(await factoryCtx()), demo: DEMO && DEMO_DATA ? DEMO_DATA.design || null : null }; }
 async function factoryCtx() { return { lib: (n) => lib(n), mg, tt: await i18n(), analytics: async () => (A ||= await import(pathToFileURL(LIB).href)), demo: DEMO && DEMO_DATA ? DEMO_DATA.factory || null : null }; }
+// GET /api/agents/preview-image?product=&preview= -> { buf, sha256 } of a PNG (token + route checks are in server.mjs); throws { status, code } on any refusal
+export async function previewImage(product, preview) { return DA.compareImage(await designCtx(), String(product || ''), String(preview || '')); }
 export function setDemo(on, data) { DEMO = !!on; DEMO_DATA = data || null; }
 const libFile = (n) => LIB.replace(/analytics\.mjs$/, n);
 const lib = async (n) => { const f = libFile(n); if (!existsSync(f)) return null; try { return await import(pathToFileURL(f).href); } catch { return null; } };
@@ -243,7 +255,15 @@ export async function previewReviewAction(b, ctx = {}) {
 // ---- Approvals: WHAT the owner approves (security finding N1) - decoded plan and command lines of a plan approval, link target of a design approval
 async function approvalDetail(r) {
   const pid = r && r.subject && r.subject.productId; if (!pid) return null;
-  if (r.kind === 'design') return { kind: 'design', productId: pid, previewId: (r.subject && r.subject.previewId) || null };
+  if (r.kind === 'design') {
+    const base = { kind: 'design', productId: pid, previewId: (r.subject && r.subject.previewId) || null };
+    // a baseline approval shows WHAT is approved: the picture (loaded by the view through preview-image) and the sha256 the approval is bound to
+    if (r.subject && r.subject.stage === 'baseline' && /^p-\d{3,5}$/.test(String(base.previewId)) && /^[a-f0-9]{64}$/.test(String(r.subject.rev))) {
+      let m = null; try { const P = await pv(); m = P ? P.getPreview(pid, base.previewId).manifest : null; } catch { m = null; }
+      return { ...base, stage: 'baseline', sha: r.subject.rev, screen: m ? clip(m.screen, 40) : null, theme: m && m.capture ? clip(m.capture.theme, 10) : null, width: m && m.capture && m.capture.viewport ? Number(m.capture.viewport.width) || null : null };
+    }
+    return base;
+  }
   if (r.kind !== 'plan') return null;
   const S = await fstore(); if (!S) return null;
   const p = S.getProduct(pid); if (!p) return null;

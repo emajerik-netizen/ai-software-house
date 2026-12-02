@@ -13,7 +13,7 @@ import { APPROVAL_KINDS } from '../ai-house/lib/manage.mjs';
 
 const read = (f) => readFileSync(join(REPO, f), 'utf8');
 const SK = JSON.parse(read('dashboard/i18n/sk.json'));
-const JS = read('dashboard/agenti.js') + '\n' + read('dashboard/preview-view.js') + '\n' + read('dashboard/factory-view.js') + '\n' + read('dashboard/shell.js') + '\n' + read('dashboard/mc/nav-model.js') + '\n' + read('dashboard/index.html');
+const JS = read('dashboard/agenti.js') + '\n' + read('dashboard/preview-view.js') + '\n' + read('dashboard/factory-view.js') + '\n' + read('dashboard/design-view.js') + '\n' + read('dashboard/compare-view.js') + '\n' + read('dashboard/shell.js') + '\n' + read('dashboard/mc/nav-model.js') + '\n' + read('dashboard/index.html');
 const INSTALL = join(REPO, 'scripts', 'install.mjs');
 
 test('every T / TF / TP key and data-i18n text has a Slovak entry; TP entries carry three forms; no duplicate or unused keys', () => {

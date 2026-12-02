@@ -2,6 +2,7 @@
 // Pure data + pure functions, no DOM. Labels are English keys (translated by the host with its T()); routes are `#<group>/<view>`.
 //   host: 'both' = rendered by the Control Center AND Prehlad; 'prehlad' = Prehlad only (the Control Center does not render it - flagged for the later port).
 //   simple: true = visible in simple mode; 'pending' = simple mode shows it only while approvals are pending; falsy = "Pre pokrocilych" only.
+//   views: sub-views of one item (the Design Studio tabs): the third part of the route `#tvorba/dizajn/<view>`; simple: true = also in simple mode, else "Pre pokrocilych".
 //   needs: 'factory' = hidden until the host registers a view for it (Tovaren appears with the factory view, E4 / D1').
 (function () {
   'use strict';
@@ -27,7 +28,13 @@
       ] },
       { id: 'tvorba', label: T('Create'), items: [
         { id: 'tovaren', label: T('Factory'), icon: 'fact', host: 'both', simple: true, needs: 'factory', sub: 'tovaren' },
-        { id: 'dizajn', label: T('Design Studio'), icon: 'layers', host: 'both', simple: true, sub: 'nahlad' },
+        { id: 'dizajn', label: T('Design Studio'), icon: 'layers', host: 'both', simple: true, sub: 'nahlad', views: [
+          { id: 'prehlad', label: T('Overview'), simple: true },
+          { id: 'nahlady', label: T('Previews'), simple: true },
+          { id: 'nalezy', label: T('Findings'), simple: true },
+          { id: 'kvalita', label: T('Design quality') },
+          { id: 'porovnanie', label: T('Comparison') },
+        ] },
       ] },
       { id: 'analytika', label: T('Analytics'), items: [
         { id: 'spotreba', label: T('Usage'), icon: 'coin', host: 'both', simple: true, sub: 'spotreba' },

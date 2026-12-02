@@ -376,8 +376,8 @@ export function previewAdd(o = {}) {
   let made;
   S.withProductLock(productId, () => {
     const entries = dirEntries(productId);
-    if (entries.length >= MAX_PREVIEWS) throw perr('LIMIT_PREVIEWS', 'too many previews for this product', { max: MAX_PREVIEWS });
     const existing = listPreviews(productId);
+    if (entries.length - existing.filter((p) => CAPTURE_ONLY_ARTIFACTS.includes(p.artifact)).length >= MAX_PREVIEWS) throw perr('LIMIT_PREVIEWS', 'too many previews for this product', { max: MAX_PREVIEWS });
     const dup = existing.find((p) => p.sha256 === sha && p.screen === screen); if (dup) throw perr('DUPLICATE', 'an identical preview already exists', { id: dup.id });
     let iteration = 1; let prev = null;
     if (supersedes) {
@@ -403,6 +403,59 @@ export function previewAdd(o = {}) {
   const res = { manifest: made, warnings: sx.warnings, recId: o.recId, nonce: o.nonce };
   try { const r = S.appendRecord(productId, { type: 'preview.added', writer: 'cli', previewId: made.id, kind: made.kind, screen: made.screen, iteration: made.iteration, sha256: made.sha256, bytes: made.bytes, approvalId: made.approvalId, claimedBy, ...(made.artifact ? { artifact: made.artifact } : {}), ...(made.direction ? { direction: made.direction } : {}) }, { recId: o.recId, nonce: o.nonce }); Object.assign(res, { recId: r.recId, nonce: r.nonce, record: r.record }); }
   catch (e) { if (!(e instanceof S.StoreError)) throw e; res.chainError = e.code; }
+  return res;
+}
+
+// ---------------------------------------------------------------- Extension 5, phase V: artifacts written ONLY by the capture runner / `visual diff`
+// captureArtifactAdd({ productId, buf, artifact: 'screenshot'|'diff', screen, title, capture, note, supersedes, themes, frames, extra, recId, nonce }) -> { manifest, deduped?, recId, nonce }
+// This is the ONLY path that may create a `screenshot` (kind screenshot) or a `diff` (kind mockup-image, artifact diff). `previewAdd` still refuses both (writer matrix, plan 3.2).
+// The caller must prove provenance: capture.tool is one of CAPTURE_TOOLS, the url is loopback (or a file under the product root) and the file is a real PNG.
+// Screenshots/diffs never open an approval (the owner approves a BASELINE separately, `visual baseline-request`). An identical earlier capture of the same screen and key is reused (no duplicate).
+export const CAPTURE_TOOLS = ['house.mjs visual capture', 'house.mjs visual diff'];
+export const MAX_CAPTURE_ARTIFACTS = 600; // separate from MAX_PREVIEWS: a capture run makes up to 6 files per screen
+const frameOfWidth = (w) => (w < 600 ? 'phone' : w < 1024 ? 'tablet' : 'desktop');
+export function captureArtifactAdd(o = {}) {
+  const { productId } = o; const product = S.requireProduct(productId);
+  const artifact = o.artifact; if (!CAPTURE_ONLY_ARTIFACTS.includes(artifact)) throw perr('INVALID_ARTIFACT', 'a capture artifact is screenshot or diff', { value: clean(artifact, 20) });
+  const cap = o.capture; if (!cap || typeof cap !== 'object' || !CAPTURE_TOOLS.includes(cap.tool)) throw perr('CAPTURE_PROVENANCE', 'a screenshot or diff needs the provenance of the capture runner', {});
+  if (artifact === 'screenshot') {
+    if (typeof cap.url !== 'string' || !/^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?(?:[\/?#]|$)|file:\/\/\/[^\s]{1,300})/.test(cap.url)) throw perr('CAPTURE_PROVENANCE', 'the capture url must be loopback or a file inside the product', {});
+    if (!cap.viewport || !Number.isInteger(cap.viewport.width) || !Number.isInteger(cap.viewport.height) || !cap.fixture) throw perr('CAPTURE_PROVENANCE', 'the capture needs a viewport and a declared fixture', {});
+  }
+  const buf = Buffer.from(o.buf); if (!isPng(buf)) throw perr('PNG_BAD', 'the capture is not a valid PNG file', {});
+  if (buf.length > MAX_PREVIEW_BYTES) throw perr('LIMIT_BYTES', 'the capture is too large', { max: MAX_PREVIEW_BYTES });
+  const screen = clean(o.screen, 40); if (!SCREEN_RE.test(screen)) throw perr('INVALID_SCREEN', 'a screen name is required (letters, digits, space . _ -, max 40)', {});
+  const title = clean(o.title, 120) || (artifact + ' ' + screen); const note = clean(o.note, 300) || null;
+  const sha = sha256(buf); const supersedes = o.supersedes ? String(o.supersedes) : null;
+  if (supersedes && !PREVIEW_ID_RE.test(supersedes)) throw perr('INVALID_ID', 'invalid preview id', { id: clean(supersedes, 20) });
+  const theme = THEMES.includes(cap.theme) ? cap.theme : 'light'; const frame = cap.viewport ? frameOfWidth(cap.viewport.width) : 'desktop';
+  let made; let deduped = false;
+  S.withProductLock(productId, () => {
+    const entries = dirEntries(productId); const existing = listPreviews(productId);
+    // dedupe only against the CURRENT head of this key (theme, width, state, locale): an already superseded manifest is history, never the answer (A -> B -> A must make a new head)
+    const same = existing.find((p) => !p.supersededBy && p.sha256 === sha && p.screen === screen && p.artifact === artifact && JSON.stringify(p.capture?.viewport) === JSON.stringify(cap.viewport) && p.capture?.theme === cap.theme && p.capture?.state === cap.state && (p.capture?.locale ?? null) === (cap.locale ?? null));
+    if (same) { made = same; deduped = true; return; }
+    if (existing.filter((p) => CAPTURE_ONLY_ARTIFACTS.includes(p.artifact)).length >= MAX_CAPTURE_ARTIFACTS) throw perr('LIMIT_PREVIEWS', 'too many captures for this product', { max: MAX_CAPTURE_ARTIFACTS });
+    let iteration = 1; let prev = null;
+    if (supersedes) { prev = existing.find((p) => p.id === supersedes); if (!prev) throw perr('NOT_FOUND', 'preview does not exist', { id: supersedes }, 404); iteration = (Number(prev.iteration) || 1) + 1; }
+    const num = (entries.length ? entries[entries.length - 1].num : 0) + 1; const nnn = String(num).padStart(3, '0');
+    const dir = join(previewsRoot(productId), `${nnn}-${slugOf(title)}`);
+    mkdirSync(previewsRoot(productId), { recursive: true, mode: 0o700 }); mkdirSync(dir, { mode: 0o700 });
+    try {
+      writeFileSync(join(dir, 'preview.png'), buf, { flag: 'wx', mode: 0o600 });
+      const manifest = { id: 'p-' + nnn, product: productId, title, screen, iteration, supersedes, version: product.version ?? null, kind: artifact === 'screenshot' ? 'screenshot' : 'mockup-image', file: 'preview.png', sha256: sha, bytes: buf.length,
+        author: null, claimedBy: null, ts: new Date().toISOString(), status: 'draft', artifact, note, approvalId: null, themes: [theme], frames: [frame],
+        capture: cap, ...(o.extra && typeof o.extra === 'object' ? { ...o.extra } : {}), provenance: { tool: cap.tool, source: 'capture-runner' } };
+      S.writeAtomic(join(dir, 'manifest.json'), manifest);
+      if (prev) { try { S.writeAtomic(join(dirEntries(productId).find((e) => e.name.startsWith(prev.id.slice(2) + '-')).dir, 'manifest.json'), { ...prev, supersededBy: manifest.id }); } catch { /* informational */ } }
+      made = manifest;
+    } catch (e) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } throw e; }
+  });
+  const res = { manifest: made, deduped, recId: o.recId, nonce: o.nonce };
+  if (!deduped) {
+    try { const r = S.appendRecord(productId, { type: 'preview.added', writer: 'cli', previewId: made.id, kind: made.kind, screen: made.screen, iteration: made.iteration, sha256: made.sha256, bytes: made.bytes, approvalId: null, artifact, source: 'capture-runner' }, { recId: o.recId, nonce: o.nonce }); Object.assign(res, { recId: r.recId, nonce: r.nonce, record: r.record }); }
+    catch (e) { if (!(e instanceof S.StoreError)) throw e; res.chainError = e.code; }
+  }
   return res;
 }
 
