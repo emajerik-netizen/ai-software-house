@@ -5,12 +5,20 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO, tempHome, run, fixture } from './helpers.mjs';
 
+// fixture events are dated at recording time; shift every ISO timestamp so the newest one is one minute old (the STALE logic stays untouched)
+function freshEvents() {
+  const raw = fixture('events.jsonl.txt'); const re = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g;
+  const max = Math.max(...(raw.match(re) || []).map((s) => Date.parse(s)));
+  const off = Date.now() - 60000 - max;
+  return raw.replace(re, (s) => new Date(Date.parse(s) + off).toISOString());
+}
+
 // analytics reads AI_HOUSE_ROOT at import time, so each scenario runs in a child process with its own temp root
 function seeded() {
   const home = tempHome();
   const root = join(home, '.claude', 'ai-house'); mkdirSync(join(root, 'events'), { recursive: true });
   const month = new Date().toISOString().slice(0, 7);
-  writeFileSync(join(root, 'events', month + '.jsonl'), fixture('events.jsonl.txt'));
+  writeFileSync(join(root, 'events', month + '.jsonl'), freshEvents());
   copyFileSync(join(REPO, 'ai-house', 'defaults', 'pricing.json'), join(root, 'pricing.json'));
   copyFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), join(root, 'org.json'));
   return { home, root };

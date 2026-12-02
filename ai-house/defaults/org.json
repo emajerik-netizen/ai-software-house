@@ -250,6 +250,19 @@
       ]
     },
     {
+      "id": "ui-designer",
+      "tier": "standard",
+      "kind": "agent",
+      "department": "design",
+      "level": 3,
+      "reportsTo": "solution-architect",
+      "roles": [
+        "UX/UI Designer",
+        "Design review",
+        "Mockups and design tokens"
+      ]
+    },
+    {
       "id": "git-manager",
       "tier": "standard",
       "kind": "agent",

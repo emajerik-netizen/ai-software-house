@@ -44,10 +44,10 @@ test('classifyProbe: model_not_found / unrecognized_model / no access = unavaila
 
 test('every shipped agent has a tier in org.json (top = cto-advisor; senior; standard incl. platform devs; light)', () => {
   const org = J(join(REPO, 'ai-house', 'defaults', 'org.json')); const tier = Object.fromEntries(org.nodes.filter((n) => n.kind === 'agent').map((n) => [n.id, n.tier]));
-  const files = ['android-developer', 'backend-developer', 'business-analyst', 'code-reviewer', 'cto-advisor', 'git-manager', 'graphify-knowledge-manager', 'ios-developer', 'm365-developer', 'power-automate-specialist', 'qa-tester', 'security-reviewer', 'solution-architect', 'tech-writer', 'windows-developer'];
+  const files = ['android-developer', 'backend-developer', 'business-analyst', 'code-reviewer', 'cto-advisor', 'git-manager', 'graphify-knowledge-manager', 'ios-developer', 'm365-developer', 'power-automate-specialist', 'qa-tester', 'security-reviewer', 'solution-architect', 'tech-writer', 'ui-designer', 'windows-developer'];
   for (const f of files) assert.ok(TIERS.includes(tier[f]), f + ' has a tier');
   assert.equal(tier['cto-advisor'], 'top'); for (const n of ['solution-architect', 'code-reviewer', 'security-reviewer']) assert.equal(tier[n], 'senior', n);
-  for (const n of ['backend-developer', 'windows-developer', 'android-developer', 'ios-developer', 'm365-developer', 'power-automate-specialist', 'business-analyst', 'qa-tester', 'git-manager']) assert.equal(tier[n], 'standard', n);
+  for (const n of ['backend-developer', 'windows-developer', 'android-developer', 'ios-developer', 'm365-developer', 'power-automate-specialist', 'business-analyst', 'qa-tester', 'git-manager', 'ui-designer']) assert.equal(tier[n], 'standard', n);
   for (const n of ['tech-writer', 'graphify-knowledge-manager']) assert.equal(tier[n], 'light', n);
   // the shipped model of each agent equals the default model of its tier (default behaviour is unchanged)
   const dflt = { top: 'opus', senior: 'opus', standard: 'sonnet', light: 'haiku' };

@@ -12,8 +12,8 @@ import * as S from './factory-store.mjs';
 import * as M from './manage.mjs';
 
 // command word -> slice that implements it. A later task removes its entry here and registers a handler in HANDLERS.
-export const STUB_SLICES = { preview: 'P1b', env: 'P1c', exec: 'P1c', gate: 'P1c', readiness: 'P1c' };
-export const FACTORY_WORDS = ['product', 'team', ...Object.keys(STUB_SLICES)];
+export const STUB_SLICES = { env: 'P1c', exec: 'P1c', gate: 'P1c', readiness: 'P1c' };
+export const FACTORY_WORDS = ['product', 'team', 'preview', ...Object.keys(STUB_SLICES)];
 export const isFactoryCommand = (cmd, sub) => FACTORY_WORDS.includes(cmd) || (cmd === 'approval' && sub === 'record');
 
 const PRODUCT_FLAGS = {
@@ -45,6 +45,7 @@ export async function factoryCommand({ cmd, sub, rest = [], out, error, lang = c
   const finish = (rec) => { if (rec) out.push(`RECORD ${rec.recId} ${rec.nonce}`); return 0; };
   try {
     if (STUB_SLICES[cmd]) { error(T('factory.stub', { cmd, slice: STUB_SLICES[cmd] })); return 2; }
+    if (cmd === 'preview') return (await import('./preview-cli.mjs')).previewCommand({ sub, rest, out, error, lang, projectKey }); // slice P1b; its texts live in messages/preview.*.json
     if (cmd === 'team') return (await import('./team.mjs')).teamCommand({ sub, rest, out, error, lang }); // `team plan` (task A2); its texts live in messages/models.*.json
     if (cmd === 'approval') return approvalRecord({ tokens: [sub, ...rest].slice(1), T, out, error, usage, finish });
     if (cmd !== 'product' || !PRODUCT_FLAGS[sub]) return usage(sub ? T('factory.usage.unknown', { what: String(sub).slice(0, 30) }) : '');

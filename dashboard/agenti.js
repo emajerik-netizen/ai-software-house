@@ -8,10 +8,10 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   const lsGet = (k) => { try { return localStorage.getItem(LS + k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(LS + k, v); } catch { /* no storage */ } };
 
-  const SUBS = [['prehlad', T('Overview')], ['live', T('Live agents')], ['org', T('Organization')], ['ulohy', T('Tasks')], ['sessions', T('Sessions')], ['tokeny', T('Tokens and costs')], ['uspora', T('Time savings')], ['efektivita', T('Efficiency')], ['fable', T('Advisor')], ['graphify', 'Graphify'], ['kvalita', T('Quality')], ['schvalenia', T('Approvals')], ['nastavenia', T('Settings')]];
+  const SUBS = [['prehlad', T('Overview')], ['live', T('Live agents')], ['org', T('Organization')], ['ulohy', T('Tasks')], ['nahlad', T('App preview')], ['sessions', T('Sessions')], ['tokeny', T('Tokens and costs')], ['uspora', T('Time savings')], ['efektivita', T('Efficiency')], ['fable', T('Advisor')], ['graphify', 'Graphify'], ['kvalita', T('Quality')], ['schvalenia', T('Approvals')], ['nastavenia', T('Settings')]];
   const PERIODS = [1, 7, 30, 90];
   // simple mode (default): five tabs; "Advanced" reveals every detailed view (SUBS)
-  const SIMPLE_SUBS = [['prehlad', T('Overview')], ['ulohy', T('Tasks')], ['org', T('Team')], ['spotreba', T('Usage')], ['nastavenia', T('Settings')]];
+  const SIMPLE_SUBS = [['prehlad', T('Overview')], ['ulohy', T('Tasks')], ['nahlad', T('App preview')], ['org', T('Team')], ['spotreba', T('Usage')], ['nastavenia', T('Settings')]];
   const EMPTY = T('No data yet - the activity log fills from new Claude Code sessions');
   const STATUS_SK = { IDLE: T('idle'), QUEUED: T('queued'), RUNNING: T('running'), WAITING: T('waiting'), BLOCKED: T('blocked'), REVIEWING: T('in review'), APPROVAL_REQUIRED: T('waiting for approval'), COMPLETED: T('completed'), FAILED: T('failed'), CANCELLED: T('cancelled'), UNKNOWN: T('unknown'), STALE: T('stale') };
   STATUS_SK.IN_PROGRESS = T('running'); STATUS_SK.DONE = T('done'); // task states shown on the Tasks board
@@ -254,7 +254,10 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     else if (d.available === false) out = [h('div', { class: 'glass ag-card ag-warn' }, h('h3', null, T('AI Agent Control Center is not available')), h('p', null, d.reason || T('No data available.')))];
     else out = (VIEWS[st.sub] || VIEWS.prehlad)(d).flat(Infinity).filter((x) => x != null && x !== false);
     if (st.err && d) out.unshift(h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, T('The last refresh failed (') + st.err + T('). Showing the previous data.')));
-    st.body.replaceChildren(...out);
+    // the live preview (an iframe with a one-time ticket) must never be detached and re-attached: that would reload it. Keep its root in place.
+    const pvRoot = st.sub === 'nahlad' && window.AIH_PREVIEW ? window.AIH_PREVIEW.root : null;
+    if (pvRoot && pvRoot.parentNode === st.body && out.includes(pvRoot)) { [...st.body.childNodes].forEach((n) => { if (n !== pvRoot) n.remove(); }); out.slice(0, out.indexOf(pvRoot)).forEach((n) => st.body.insertBefore(n, pvRoot)); }
+    else st.body.replaceChildren(...out);
     [...st.body.querySelectorAll('.ag-table')].forEach((n, i) => { if (scrolls[i]) n.scrollLeft = scrolls[i]; });
     window.scrollTo(0, sy);
     const setBox = (sel, v) => { const n = v && st.body.querySelector(sel); if (n) { n.scrollLeft = v[0]; n.scrollTop = v[1]; } };
@@ -748,17 +751,33 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     ];
   };
 
+  VIEWS.nahlad = () => window.AIH_PREVIEW ? window.AIH_PREVIEW.view({ h, relT, fmtFull, badge, det, expert: st.expert }) : [empty(T('No previews here yet. When the designer prepares a screen design, it will appear here.'))];
+
   VIEWS.schvalenia = (d) => {
     const A = d.approvals || { pending: 0, requests: [], guard: [], note: '' };
     const KC = { PENDING: 'amber', APPROVED: 'green', REJECTED: 'rose' }, KS = { PENDING: T('waiting'), APPROVED: T('approved'), REJECTED: T('rejected') };
     const decide = (r, decision) => act('approval/decide', { id: r.id, decision, note: (st.draft['ap:' + r.id] || '').trim() || undefined }, { key: 'ap:' + r.id, ok: decision === 'APPROVED' ? T('Request approved.') : T('Request rejected.'), draft: 'ap:' + r.id });
+    // WHAT the owner approves: a plan approval shows the decoded plan and the command lines, a design approval opens the preview
+    const detailBox = (r) => {
+      const x = r.detail; const yn = (v) => (v ? T('yes') : T('no'));
+      if (x.kind === 'design') return h('div', { class: 'ag-form' }, h('p', null, T('This approval is about the design of the app. Look at the preview first.')), r.status === 'PENDING' ? h('p', { class: 'ag-banner ag-b-amber', role: 'note' }, T('Decide in the tab Preview of the app.')) : null,
+        h('div', { class: 'ag-actions' }, x.previewId && window.AIH_PREVIEW ? h('button', { type: 'button', class: 'btn sm', onclick: () => { window.AIH_PREVIEW.open(x.productId, x.previewId); goSub('nahlad'); } }, T('Open the preview')) : null));
+      return h('div', { class: 'ag-form pv-plan' }, h('h4', null, T('What you are approving')),
+        x.matches === false ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, T('The plan or commands changed after this request. Do not approve until the request is renewed.')) : null,
+        h('dl', { class: 'ag-cfg' }, row2(T('Product'), x.product), row2(T('Level'), x.level || T('not set')), row2(T('Has screens (user interface)'), yn(x.ui)), row2(T('Touches login, data or personal data'), yn(x.authDataPii)), row2(T('Targets'), (x.targets || []).join(', ') || T('not set'))),
+        h('p', null, h('b', null, T('Commands that may run on your computer'))),
+        (x.commands || []).length ? h('ul', { class: 'ag-list' }, x.commands.map((c) => h('li', null, h('code', { class: 'pv-cmd' }, JSON.stringify(c.argv || [])), ' ', badge(c.standard ? T('standard') : T('custom - check carefully'), c.standard ? 'green' : 'amber'),
+          c.argvCut > 0 ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, '...(+' + c.argvCut + ' ' + T('characters') + ') ' + T('The command is longer than shown. Do not approve it.')) : null, c.line ? h('div', { class: 'ag-faint' }, T('Agent description') + ': ' + c.line) : null))) : h('p', { class: 'ag-faint' }, T('No commands proposed.')));
+    };
+    const row2 = (k, v) => h('div', { class: 'ag-dr' }, h('dt', null, k), h('dd', null, String(v == null || v === '' ? '-' : v)));
     const req = (r) => {
       const row = (k, v) => v ? h('div', { class: 'ag-dr' }, h('dt', null, k), h('dd', null, String(v))) : null;
       return h('article', { class: 'glass ag-card ag-req' },
         h('h3', null, r.title || r.id, badge(T(r.kind || 'other'), 'violet'), badge(KS[r.status] || r.status, KC[r.status] || 'slate')),
         h('dl', { class: 'ag-cfg' }, row(T('Reason'), r.reason), row(T('Benefit'), r.benefit), row(T('Risks'), r.risks), row(T('Scope'), r.scope), row(T('Alternatives'), r.alternatives), row(T('Requested by'), r.requestedBy), row(T('Project'), r.project), row(T('Created'), fmtFull(r.created)), row('ID', r.id),
           r.status !== 'PENDING' ? row(T('Decided'), fmtFull(r.decidedAt)) : null, r.decisionNote ? row(T('Decision note'), r.decisionNote) : null),
-        r.status === 'PENDING' ? h('div', { class: 'ag-form' },
+        r.detail ? detailBox(r) : null,
+        r.status === 'PENDING' && r.kind !== 'design' ? h('div', { class: 'ag-form' },
           lab(T('Note (optional)'), inp('ap:' + r.id, '', { type: 'text', maxlength: '300', placeholder: T('e.g. I approve only for this project') })),
           h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decide(r, 'APPROVED'), 'sm pri'), btn(T('Reject'), 'ap:' + r.id + ':r', () => decide(r, 'REJECTED'), 'sm'))) : null);
     };
