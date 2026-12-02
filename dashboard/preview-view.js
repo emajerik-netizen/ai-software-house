@@ -25,11 +25,12 @@
     for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
     return n;
   };
+  const ico = (n) => (window.AIH_ICON ? window.AIH_ICON(n, 'sm') : null);
   const dashDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
   const S = { loaded: false, loading: false, err: '', data: null, sel: null, theme: dashDark() ? 'dark' : 'light', frame: null, stopped: false, stageKey: '', seq: 0, ro: null, pending: null, comment: '', formErr: '', busy: false, result: '', lastFetch: 0, want: null };
   const root = h('div', { class: 'pv-root' });
   const pickerBox = h('div'), listBox = h('div'), stageBox = h('div'), infoBox = h('div');
-  root.append(pickerBox, listBox, stageBox, infoBox);
+  root.append(h('h2', { class: 'pv-h2' }, T('Previews')), pickerBox, listBox, stageBox, infoBox);
 
   async function api(path, body) {
     const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AIH-Token': token() }, body: JSON.stringify(body) } : { headers: { 'X-AIH-Token': token() }, cache: 'no-store' };
@@ -59,7 +60,7 @@
   function renderPicker() {
     const d = S.data; if (!d || !d.products.length) { pickerBox.replaceChildren(); return; }
     const it = cur(); const fr = frames(it); if (!fr.includes(S.frame)) S.frame = fr.includes('phone') ? 'phone' : fr[0];
-    const seg = (label, opts, val, pick) => h('div', { class: 'pv-ctl' }, h('small', null, label), h('div', { class: 'seg', role: 'group', 'aria-label': label }, opts.map(([v, l, dis]) => h('button', { type: 'button', 'aria-pressed': String(val === v), disabled: !!dis, onclick: () => pick(v) }, l))));
+    const seg = (label, opts, val, pick) => { const why = opts.some((o) => o[2]); return h('div', { class: 'pv-ctl' }, h('small', null, label), h('div', { class: 'seg', role: 'group', 'aria-label': label }, opts.map(([v, l, dis]) => h('button', { type: 'button', 'aria-pressed': String(val === v), 'aria-disabled': dis ? 'true' : null, 'aria-describedby': dis ? 'pv-why-' + opts[0][0] : null, class: dis ? 'pv-dis' : null, onclick: () => { if (!dis) pick(v); } }, val === v ? ico('check') : null, l))), why ? h('small', { class: 'mc-why', id: 'pv-why-' + opts[0][0] }, T('This version of the mockup does not exist.')) : null); };
     pickerBox.replaceChildren(h('div', { class: 'glass ag-card pv-bar' },
       d.products.length > 1 ? h('label', { class: 'ag-f pv-prod' }, h('span', null, T('Product')), h('select', { onchange: (e) => { S.sel = null; S.pending = null; S.result = ''; S.stageKey = ''; fetchData(e.target.value); } }, d.products.map((p) => h('option', { value: p.id, selected: p.id === d.product }, p.name || p.id)))) : h('div', { class: 'pv-ctl' }, h('small', null, T('Product')), h('b', null, (d.products[0].name) || d.products[0].id)),
       it ? seg(T('Look of the preview'), [['light', T('Light'), it.themes.length && !it.themes.includes('light') && it.kind === 'mockup-html'], ['dark', T('Dark'), !it.themes.includes('dark') && it.kind === 'mockup-html']], S.theme, (v) => { S.theme = v; renderPicker(); renderStage(); }) : null,
@@ -74,7 +75,7 @@
       h('div', { class: 'pv-screens' }, d.screens.map((g) => {
         const n = g.items[0]; const st = STATUS[n.status] || [n.status, 'slate'];
         return h('button', { type: 'button', class: 'pv-screen', 'aria-pressed': String(!!cur1 && cur1.screen === g.screen), onclick: () => { S.sel = n.id; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; renderAll(true); } },
-          h('b', null, n.title || n.screen), h('span', { class: 'ag-faint' }, TF('Iteration {0}', n.iteration) + ' · ' + C.relT(n.ts)), C.badge(st[0], st[1]));
+          h('b', null, !!cur1 && cur1.screen === g.screen ? ico('check') : null, n.title || n.screen), h('span', { class: 'ag-faint' }, TF('Iteration {0}', n.iteration) + ' · ' + C.relT(n.ts)), C.badge(st[0], st[1]));
       }))));
   }
 
@@ -84,7 +85,7 @@
     S.stageKey = [S.data && S.data.product, S.sel, S.theme, S.frame, S.stopped].join('|');
     if (!it) { stageBox.replaceChildren(); return; }
     const real = it.kind === 'screenshot';
-    const badge = h('p', { class: 'pv-badge ' + (real ? 'pv-real' : 'pv-mock'), role: 'note' }, real ? T('REAL SCREENSHOT (captured from the running app)') : T('DRAFT (mockup – this is not the real app)'));
+    const badge = h('p', { class: 'pv-badge ' + (real ? 'pv-real' : 'pv-mock'), role: 'note' }, ico(real ? 'img' : 'file'), real ? T('REAL SCREENSHOT (captured from the running app)') : T('DRAFT (mockup – this is not the real app)'));
     const stop = h('button', { type: 'button', class: 'btn sm', 'aria-pressed': String(S.stopped), onclick: () => { S.stopped = !S.stopped; renderStage(); } }, S.stopped ? T('Start rendering') : T('Stop rendering'));
     const host = h('div', { class: 'pv-host' });
     stageBox.replaceChildren(h('section', { class: 'glass ag-card' }, h('div', { class: 'pv-stage-h' }, h('h3', null, it.title || it.screen), stop), badge, host));

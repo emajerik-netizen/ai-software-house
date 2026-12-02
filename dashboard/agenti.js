@@ -23,7 +23,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
 
   const st = {
     data: null, err: '', loading: false, days: PERIODS.includes(Number(lsGet('days'))) ? Number(lsGet('days')) : 30,
-    sub: [...SUBS.map((x) => x[0]), 'spotreba'].includes(QS.get('sub') || lsGet('sub')) ? (QS.get('sub') || lsGet('sub')) : 'prehlad', expert: lsGet('expert') === '1' || QS.get('expert') === '1' || (!!QS.get('sub') && !SIMPLE_SUBS.some(([id]) => id === QS.get('sub'))), openDet: new Set(), orgMode: ['active', 'teams'].includes(QS.get('mode')) ? QS.get('mode') : 'tree', orgSel: QS.get('sel') || null,
+    sub: [...SUBS.map((x) => x[0]), 'spotreba'].includes(QS.get('sub') || lsGet('sub')) ? (QS.get('sub') || lsGet('sub')) : 'prehlad', expert: lsGet('expert') === '1' || QS.get('expert') === '1' || (!!QS.get('sub') && !SIMPLE_SUBS.some(([id]) => id === QS.get('sub'))), openDet: new Set(), orgMode: ['active', 'teams'].includes(QS.get('mode')) ? QS.get('mode') : 'tree', orgSel: QS.get('sel') || null, gView: lsGet('gview') === 'graph' || lsGet('gview') === 'list' ? lsGet('gview') : (window.matchMedia && window.matchMedia('(max-width: 720px)').matches ? 'list' : 'graph'), gFilter: 'all', gCollapsed: new Set(), feedPaused: false, feedFrozen: null, feedSeen: null, feedPend: [], feedTimer: 0, announcer: null,
     fSess: { project: '', family: '', q: '' }, fTask: { project: '', agent: '', q: '', status: '' }, tv: lsGet('tv') === 'list' ? 'list' : 'board', showEmpty: lsGet('showEmpty') === '1', openTask: new Set(), colMore: {}, listMore: 0,
     zoom: (() => { const z = lsGet('zoom'); const n = Number(z); return z && z !== 'fit' && n >= 30 && n <= 200 ? n : 'fit'; })(), fitPct: 100, lastKey: '', seq: 0, timer: 0, root: null, head: null, body: null, tabs: null,
     draft: {}, busy: new Set(), toast: null, toastEl: null, editItem: null, openEff: new Set(), modal: null, modalEl: null,
@@ -160,14 +160,16 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   const what = (t) => (st.expert ? null : h('p', { class: 'ag-what' }, h('b', null, T('What you see here: ')), t));
   const det = (key, summary, ...kids) => h('details', { class: 'ag-det', open: st.openDet.has(key), ontoggle: (e) => { if (e.target.open) st.openDet.add(key); else st.openDet.delete(key); } }, h('summary', null, summary), h('div', { class: 'ag-det-b' }, ...kids));
   const noh = (c) => { const x = c && c.querySelector && c.querySelector(':scope > h3'); if (x) x.remove(); return c; };
-  const chip = (status) => h('span', { class: 'ag-chip ag-c-' + (STATUS_COLOR[status] || 'slate') }, h('i', { 'aria-hidden': 'true' }), STATUS_SK[status] || status || T('unknown'));
+  const STATUS_ICON = { IN_PROGRESS: 'act', RUNNING: 'act', DONE: 'okc', COMPLETED: 'okc', IDLE: 'pause', QUEUED: 'clock', WAITING: 'clock', BLOCKED: 'xc', REVIEWING: 'search', APPROVAL_REQUIRED: 'warn', FAILED: 'xc', CANCELLED: 'pause', UNKNOWN: 'info', STALE: 'warn' };
+  const ico = (name) => (window.AIH_ICON ? window.AIH_ICON(name, 'sm') : h('i', { 'aria-hidden': 'true' }));
+  const chip = (status) => h('span', { class: 'ag-chip ag-c-' + (STATUS_COLOR[status] || 'slate') }, ico(STATUS_ICON[status] || 'circ'), STATUS_SK[status] || status || T('unknown'));
   const badge = (text, color) => h('span', { class: 'ag-chip ag-c-' + color }, text);
   const empty = (t) => h('p', { class: 'ag-empty' }, t || EMPTY);
   const card = (title, quality, ...kids) => h('section', { class: 'glass ag-card' }, title ? h('h3', null, title, quality ? q(quality) : null) : null, ...kids);
   function table(cols, rows, label) {
     if (!rows.length) return empty();
     return h('div', { class: 'tablewrap ag-table', tabindex: '0', role: 'region', 'aria-label': label || T('Table') },
-      h('table', null, h('thead', null, h('tr', null, cols.map((c) => h('th', { class: c.num ? 'ag-num' : null }, h('span', { class: 'ag-th' }, c.h))))),
+      h('table', null, h('caption', { class: 'mc-sr' }, label || T('Table')), h('thead', null, h('tr', null, cols.map((c) => h('th', { scope: 'col', class: c.num ? 'ag-num' : null }, h('span', { class: 'ag-th' }, c.h))))),
         h('tbody', null, rows.map((r) => h('tr', null, r.map((c, i) => h('td', { class: cols[i] && cols[i].num ? 'ag-num' : null }, c)))))));
   }
   const kpi = (label, value, note, quality, opts = {}) => h('div', { class: 'glass ag-kpi' + (opts.warn ? ' ag-warn' : '') }, h('div', { class: 'ag-kpi-l' }, label, quality ? q(quality) : null), h('div', { class: 'ag-kpi-v' }, value), note ? h('div', { class: 'ag-kpi-n' }, note) : null);
@@ -184,6 +186,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     st.loading = false;
     const key = st.data ? JSON.stringify(st.data, (k, v) => (k === 'generated' ? undefined : v)) + '|' + st.err : st.err;
     if (key !== st.lastKey) { st.lastKey = key; paint(); } else { paintHead(); tickDur(); }
+    notify();
   }
   function active() { return st.root && st.root.isConnected && !document.hidden; }
   function ensureTimer() {
@@ -208,8 +211,6 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
         h('div', { class: 'ag-strip glass ag-strip-s' },
           h('div', { class: 'ag-strip-i' }, h('span', { class: 'ag-chip ag-c-' + (TEL_COLOR[status] || 'slate'), role: 'status' }, h('i', { 'aria-hidden': 'true' }), txt)),
           d && d.config ? h('div', { class: 'ag-strip-i' }, h('small', null, T('Mode') + ':'), h('b', null, String(d.config.mode))) : null,
-          h('div', { class: 'ag-strip-i' }, h('small', { id: 'ag-per' }, T('Period')),
-            h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'ag-per' }, PERIODS.map((p) => h('button', { type: 'button', 'aria-pressed': String(st.days === p), onclick: () => { if (st.days === p) return; st.days = p; lsSet('days', String(p)); st.data = null; st.lastKey = ''; load(true); } }, p === 1 ? T('1 day') : p + T(' days'))))),
           h('div', { class: 'ag-strip-i ag-grow' }, secs != null ? h('span', { class: 'ag-faint' }, T('updated ') + (secs < 60 ? TF('{0} s ago', secs) : relT(d.generated))) : null,
             h('button', { type: 'button', class: 'btn sm', 'aria-label': T('Refresh agent data'), onclick: () => load(true) }, T('Refresh')))));
       return;
@@ -221,19 +222,18 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
           tel && tel.reason ? h('span', { class: 'ag-reason' }, tel.reason) : null,
           tel ? h('span', { class: 'ag-faint' }, T('last event ') + fmtFull(tel.lastEvent)) : null),
         h('div', { class: 'ag-strip-i' }, h('small', null, T('Mode')), h('b', null, d && d.config ? String(d.config.mode) : NA)),
-        h('div', { class: 'ag-strip-i' }, h('small', { id: 'ag-per' }, T('Period')),
-          h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'ag-per' }, PERIODS.map((p) => h('button', { type: 'button', 'aria-pressed': String(st.days === p), onclick: () => { if (st.days === p) return; st.days = p; lsSet('days', String(p)); st.data = null; st.lastKey = ''; load(true); } }, p === 1 ? T('1 day') : p + T(' days'))))),
         h('div', { class: 'ag-strip-i ag-grow' }, d ? h('span', { class: 'ag-faint' }, T('generated ') + fmtFull(d.generated)) : null,
           h('button', { type: 'button', class: 'btn sm', 'aria-label': T('Refresh agent data'), onclick: () => load(true) }, T('Refresh')))),
       status === 'STALE' ? h('p', { class: 'ag-banner ag-b-amber', role: 'alert' }, T('The activity log is outdated: ') + (tel.reason || T('the data may be outdated.'))) : null].filter(Boolean));
   }
-  function paintTabs() {
-    st.tabs.replaceChildren(...visibleSubs().map(([id, label]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(st.sub === id), 'aria-label': id === 'schvalenia' && st.data && st.data.approvals && st.data.approvals.pending > 0 ? label + ' ' + st.data.approvals.pending + T(' waiting for approval') : null, 'data-sub': id, onclick: () => { st.sub = id; lsSet('sub', id); st.orgSel = null; st.toast = null; st.editItem = null; paint(); const t = st.tabs.querySelector('[data-sub="' + CSS.escape(id) + '"]'); if (t) t.focus(); } }, label,
-      id === 'schvalenia' && st.data && st.data.approvals && st.data.approvals.pending > 0 ? h('span', { class: 'ag-pend', 'aria-hidden': 'true' }, ' ' + String(st.data.approvals.pending)) : null)),
-      h('button', { type: 'button', class: 'ag-expert', 'data-sub': '__expert', 'aria-pressed': String(st.expert), title: T('Show all technical tabs'), onclick: () => { st.expert = !st.expert; lsSet('expert', st.expert ? '1' : '0'); st.orgSel = null; paint(); } }, T('Advanced')));
+  // page title of the current view (the sidebar / breadcrumbs of the shell show where we are; the h1 names the view)
+  const ALL_SUBS = [...SUBS.map((x) => x[0]), 'spotreba'];
+  const viewTitle = () => (st.sub === 'nahlad' ? T('Design Studio') : st.sub === 'spotreba' ? T('Usage') : st.sub === 'org' && !st.expert ? T('Team') : (SUBS.find(([id]) => id === st.sub) || [0, T('Overview')])[1]);
+  function paintTitle() {
+    st.titleEl.replaceChildren(h('div', null, h('h1', null, viewTitle()), st.sub === 'prehlad' ? h('p', { class: 'mc-sub' }, T('AI Agent Control Center - data from the AI Software House activity log; changes are written only locally, validated and audited.')) : null));
   }
   const pendingN = () => (st.data && st.data.approvals && st.data.approvals.pending) || 0;
-  const visibleSubs = () => (st.expert ? SUBS : SIMPLE_SUBS.concat(pendingN() > 0 ? [['schvalenia', T('Approvals')]] : []));
+  
 
   function paint() {
     if (!st.root) return;
@@ -242,17 +242,20 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const sy = window.scrollY;
     const scrolls = [...st.body.querySelectorAll('.ag-table')].map((n) => n.scrollLeft);
     const ae = document.activeElement, inBody = ae && st.body.contains(ae);
-    const fNode = inBody ? ae.getAttribute('data-node') : null, fSub = ae && st.tabs && st.tabs.contains(ae) ? ae.getAttribute('data-sub') : null, fClose = inBody && ae.id === 'ag-close';
+    const fNode = inBody ? ae.getAttribute('data-node') : null, fClose = inBody && ae.id === 'ag-close';
     const box = (sel) => { const n = st.body.querySelector(sel); return n ? [n.scrollLeft, n.scrollTop] : null; };
     const colSc = [...st.body.querySelectorAll('.ag-colbody')].map((n) => [n.getAttribute('data-col'), n.scrollTop]);
-    const bx = { k: box('.ag-kanban'), o: box('.ag-org'), d: box('.ag-detail') };
-    if (!visibleSubs().some(([id]) => id === st.sub)) st.sub = 'prehlad';
-    paintHead(); paintTabs(); paintToast();
+    const bx = { k: box('.ag-kanban'), o: box('.ag-org'), d: box('.ag-detail'), g: box('.ag-g') };
+    if (!ALL_SUBS.includes(st.sub)) st.sub = 'prehlad';
+    paintHead(); paintTitle(); paintToast();
     const d = st.data; let out;
     if (st.err && !d) out = [h('div', { class: 'glass ag-card ag-err', role: 'alert' }, h('h3', null, T('Could not load agent data')), h('p', null, st.err), h('button', { type: 'button', class: 'btn', onclick: () => load(true) }, T('Try again')))];
     else if (!d) out = [h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('Loading…')))];
     else if (d.available === false) out = [h('div', { class: 'glass ag-card ag-warn' }, h('h3', null, T('AI Agent Control Center is not available')), h('p', null, d.reason || T('No data available.')))];
-    else out = (VIEWS[st.sub] || VIEWS.prehlad)(d).flat(Infinity).filter((x) => x != null && x !== false);
+    else {
+      out = (VIEWS[st.sub] || VIEWS.prehlad)(d).flat(Infinity).filter((x) => x != null && x !== false);
+      if (st.sub === 'prehlad') out = [h('div', { class: 'ag-cols2' }, h('div', { class: 'ag-stack' }, out), feedPanel(d))];
+    }
     if (st.err && d) out.unshift(h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, T('The last refresh failed (') + st.err + T('). Showing the previous data.')));
     // the live preview (an iframe with a one-time ticket) must never be detached and re-attached: that would reload it. Keep its root in place.
     const pvRoot = st.sub === 'nahlad' && window.AIH_PREVIEW ? window.AIH_PREVIEW.root : null;
@@ -262,12 +265,14 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     window.scrollTo(0, sy);
     const setBox = (sel, v) => { const n = v && st.body.querySelector(sel); if (n) { n.scrollLeft = v[0]; n.scrollTop = v[1]; } };
     if (st.sub === 'org') applyOrgZoom();
+    if (st.sub === 'live') layoutGraph();
     for (const [c, t] of colSc) { const n = st.body.querySelector('.ag-colbody[data-col="' + CSS.escape(c) + '"]'); if (n && t) n.scrollTop = t; }
-    setBox('.ag-kanban', bx.k); setBox('.ag-org', bx.o); setBox('.ag-detail', bx.d);
+    setBox('.ag-kanban', bx.k); setBox('.ag-org', bx.o); setBox('.ag-detail', bx.d); setBox('.ag-g', bx.g);
+    if (bx.g) layoutGraph();
     if (fNode) { const n = st.body.querySelector('[data-node="' + CSS.escape(fNode) + '"]'); if (n) n.focus({ preventScroll: true }); }
     else if (fClose) { const n = st.body.querySelector('#ag-close'); if (n) n.focus({ preventScroll: true }); }
-    else if (fSub) { const n = st.tabs.querySelector('[data-sub="' + CSS.escape(fSub) + '"]'); if (n) n.focus({ preventScroll: true }); }
     if (fk) { const n = st.body.querySelector('[data-fk="' + CSS.escape(fk) + '"]'); if (n) { n.focus(); try { n.setSelectionRange(selR[0], selR[1]); } catch { /* */ } } }
+    if (window.AIH_HOST && window.AIH_HOST.afterPaint) window.AIH_HOST.afterPaint();
   }
 
   const dr = (k, def) => (k in st.draft ? st.draft[k] : def == null ? '' : def);
@@ -320,7 +325,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
 
   const sumTok = (rows) => (rows || []).reduce((x, r) => x + ((r.usage && r.usage.total) || 0), 0);
   const sumUsd = (rows) => { const ok = (rows || []).filter((r) => r.usdKnown !== false && num(r.usd) != null); return ok.length ? ok.reduce((x, r) => x + r.usd, 0) : null; };
-  const goSub = (id) => { if (!visibleSubs().some(([x]) => x === id)) { st.expert = true; lsSet('expert', '1'); } st.sub = id; lsSet('sub', id); st.orgSel = null; paint(); };
+  const goSub = (id) => { st.orgSel = null; if (window.AIH_NAVIGATE) window.AIH_NAVIGATE(id); else { st.sub = id; lsSet('sub', id); paint(); } };
   const decideApproval = (r, decision) => act('approval/decide', { id: r.id, decision, note: (st.draft['ap:' + r.id] || '').trim() || undefined }, { key: 'ap:' + r.id, ok: decision === 'APPROVED' ? T('Request approved.') : T('Request rejected.'), draft: 'ap:' + r.id });
   // Time saved is NOT a measurement: baseline (the CEO's own estimate or your manual one) minus the human time with AI
   const savedTile = (d) => { const Tt = (d.timeSavings && d.timeSavings.totals) || {}; return Tt.withData > 0 ? fmtDur(Tt.saved_ms) : T('not measured yet'); };
@@ -330,6 +335,38 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       Tt.withData > 0 ? h('span', { class: 'ag-faint' }, ' · ' + TP('1 item with your own baseline (MANUAL)', '{0} items with your own baseline (MANUAL)', Tt.manualBaselines || 0) + ', ' + TP('1 with the CEO estimate (ESTIMATED)', '{0} with the CEO estimate (ESTIMATED)', Tt.estimatedBaselines || 0)) : null,
       ' ', h('button', { type: 'button', class: 'btn sm', onclick: () => goSub('uspora') }, T('Time savings')));
   };
+  // ---- live activity feed (overview, right column; A11Y F5): newest runs first; the list itself is aria-live="off" and a separate polite announcer
+  // gets at most ONE batched message per ~5 s; "Pause" freezes both the list and the announcements (WCAG 2.2.2) ----
+  const feedEvents = (d) => {
+    const L = d.live || {}, out = [];
+    for (const r of L.agents || []) out.push({ key: 'a:' + r.agent_id + ':' + r.status, at: r.started, st: r.status, who: r.agent_type || 'agent', text: r.description || '', sub: r.project || '' });
+    for (const r of L.recent || []) out.push({ key: 'r:' + r.agent_id + ':' + r.status, at: r.finished || r.started, st: r.status, who: r.agent_type || 'agent', text: r.description || '', sub: r.project || '' });
+    return out.filter((e) => !isNaN(Date.parse(e.at))).sort((x, y) => Date.parse(y.at) - Date.parse(x.at)).slice(0, 12);
+  };
+  const feedLine = (e) => e.who + ' - ' + (STATUS_SK[e.st] || e.st);
+  function feedAnnounce(list) {
+    const ids = list.map((e) => e.key);
+    if (!st.feedSeen) { st.feedSeen = new Set(ids); return; }
+    const fresh = list.filter((e) => !st.feedSeen.has(e.key)); fresh.forEach((e) => st.feedSeen.add(e.key));
+    if (st.feedPaused || !fresh.length) return;
+    st.feedPend.push(...fresh);
+    if (!st.feedTimer) st.feedTimer = setTimeout(() => {
+      st.feedTimer = 0; const p = st.feedPend.splice(0); if (!p.length || st.feedPaused || !st.announcer) return;
+      st.announcer.textContent = TP('1 new event', '{0} new events', p.length) + ': ' + feedLine(p[0]);
+    }, 5000);
+  }
+  function feedPanel(d) {
+    const list = st.feedPaused && st.feedFrozen ? st.feedFrozen : feedEvents(d);
+    if (!st.feedPaused) feedAnnounce(list);
+    const tm = (iso) => new Date(iso).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const tone = { COMPLETED: 'ok', RUNNING: 'ac', FAILED: 'er', BLOCKED: 'er', WAITING: 'wa', STALE: 'wa', APPROVAL_REQUIRED: 'wa' };
+    return h('aside', { class: 'mc-panel ag-feed', 'aria-labelledby': 'ag-feed-h' },
+      h('div', { class: 'mc-ph' }, h('h2', { id: 'ag-feed-h' }, T('Live activity')), st.feedPaused ? h('span', { class: 'mc-why' }, T('Paused')) : h('span', { class: 'mc-live' }, h('i', { 'aria-hidden': 'true' }), T('Live')),
+        h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn sm', 'data-fk': 'feedpause', 'aria-pressed': String(st.feedPaused), onclick: () => { st.feedPaused = !st.feedPaused; st.feedFrozen = st.feedPaused ? list : null; st.feedPend = []; paint(); } }, T('Pause')))),
+      list.length ? h('ul', { class: 'mc-feed', role: 'log', 'aria-live': 'off', 'aria-label': T('Live activity') }, list.map((e) => h('li', { 'data-q': '1' },
+        h('span', { class: 'mono ag-feed-t' }, tm(e.at)), h('span', { class: 'ag-feed-b' }, h('span', { class: 'ag-st ' + (tone[e.st] || 'id') }, ico(STATUS_ICON[e.st] || 'circ'), feedLine(e)), e.text ? h('span', { class: 'ag-feed-x' }, e.text) : null, e.sub ? h('span', { class: 'mono ag-feed-x' }, e.sub) : null))))
+        : h('p', { class: 'ag-empty' }, EMPTY));
+  }
   // Simple overview: is everything fine, who is working now, what the period cost. (Advanced mode keeps the detailed overview below.)
   VIEWS.prehlad = (d) => {
     if (st.expert) return VIEWS.prehladExpert(d);
@@ -355,17 +392,17 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     return [
       what(T('a quick summary - whether everything is fine, what the agents are doing right now and what it cost.')),
       h('p', { class: 'ag-banner ag-big ' + (n ? 'ag-b-amber' : 'ag-b-green'), role: 'status' }, n ? TP('{0} thing is waiting for you', '{0} things are waiting for you', n) : T('All fine - nothing is waiting for you')),
-      todo.length ? card(T('Waiting for you'), null, h('ul', { class: 'ag-todo' }, todo)) : null,
-      hiddenN > 0 ? h('p', { class: 'ag-faint ag-hidden' }, TP('1 failed task hidden (retried, acknowledged or older than 7 days)', '{0} failed tasks hidden (retried, acknowledged or older than 7 days)', hiddenN) + ' ', h('button', { type: 'button', class: 'btn sm', onclick: () => showFailed() }, T('Show failed tasks'))) : null,
-      card(T('Working now'), null, running.length
-        ? h('ul', { class: 'ag-run' }, running.map((r) => { const p = latestRep(r); return h('li', null, h('b', null, r.agent_type || 'agent'), r.description ? h('span', null, ' - ' + r.description) : null, h('small', { class: 'ag-faint' }, [p ? repShort(p) : '', T('running')].filter(Boolean).join(' · ')), h('small', { class: 'ag-faint' }, durCell(r))); }))
-        : h('p', { class: 'ag-faint' }, T('No agent is working right now.'))),
       h('h3', { class: 'ag-sec' }, T('For the period')),
       h('div', { class: 'ag-grid' },
         kpi(T('Tasks done'), fmtN(o.tasksDone), o.tasksOpen ? T('in progress: ') + fmtN(o.tasksOpen) : null),
         kpi(T('Time saved'), savedTile(d), savedNote(d), 'ESTIMATED'),
         kpi(T('Token usage'), fmtTok(sumTok(fams)), o.tokensToday && num(o.tokensToday.value) != null ? T('today ') + fmtTok(o.tokensToday.value) : null),
         kpi(T('Cost'), fmtUsd(sumUsd(fams), true), T('API equivalent, not an invoice'))),
+      todo.length ? card(T('Waiting for you'), null, h('ul', { class: 'ag-todo' }, todo)) : null,
+      hiddenN > 0 ? h('p', { class: 'ag-faint ag-hidden' }, TP('1 failed task hidden (retried, acknowledged or older than 7 days)', '{0} failed tasks hidden (retried, acknowledged or older than 7 days)', hiddenN) + ' ', h('button', { type: 'button', class: 'btn sm', onclick: () => showFailed() }, T('Show failed tasks'))) : null,
+      card(T('Working now'), null, running.length
+        ? h('ul', { class: 'ag-run' }, running.map((r) => { const p = latestRep(r); return h('li', null, h('b', null, r.agent_type || 'agent'), r.description ? h('span', null, ' - ' + r.description) : null, h('small', { class: 'ag-faint' }, [p ? repShort(p) : '', T('running')].filter(Boolean).join(' · ')), h('small', { class: 'ag-faint' }, durCell(r))); }))
+        : h('p', { class: 'ag-faint' }, T('No agent is working right now.'))),
       recs.length ? card(T('Recommendations'), null, h('ul', { class: 'ag-list' }, recs.map((i) => h('li', null, i.text)))) : null,
     ];
   };
@@ -435,6 +472,131 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     return h('span', { class: 'ag-inl' }, sel(k + ':s', '', [['', '—'], ...[1, 2, 3, 4, 5].map((n) => [String(n), String(n)])], { 'aria-label': T('Run rating ') + r.agent_id }),
       btn(T('Rate'), k, () => { const v = Number(st.draft[k + ':s']); if (!(v >= 1 && v <= 5)) { st.toast = { kind: 'err', text: T('Choose a rating 1-5.') }; paint(); return; } act('rating', { run: r.agent_id, score: v }, { key: k, ok: T('Rating recorded (MANUAL).'), draft: k }); }));
   }
+  // ---- live agent graph (PLAN 4.5, prototype 02): tiers as rows, state indicator + word, current task, duration (MEASURED), delegation edges ----
+  // Accessible alternative (A11Y F2): "List" = a real tree (role="tree", aria-level / posinset / setsize) with the same data; both support the keyboard,
+  // every node is one control with a full name ("Developer A, Standard, Running, Task: ..., delegated by: Architect"); edges are aria-hidden, the delegation is in the name.
+  const TIER_ORDER = ['top', 'senior', 'standard', 'light'];
+  const TIER_CLS = { top: 'pr', senior: 'ac', standard: 'te', light: 'ln' };
+  const tierName = (t) => (t === 'top' ? T('Top tier') : t === 'senior' ? T('Senior tier') : t === 'standard' ? T('Standard tier') : t === 'light' ? T('Light tier') : T('No tier'));
+  const G_STATE = { RUNNING: [T('running'), 'ok', 'act'], WAITING: [T('waiting'), 'wa', 'clock'], FAILED: [T('failed'), 'er', 'xc'], IDLE: [T('idle'), 'id', 'pause'], NEVER: [T('not used yet'), 'id', 'circ'] };
+  const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+  const WAIT_ST = ['WAITING', 'QUEUED', 'APPROVAL_REQUIRED', 'BLOCKED', 'REVIEWING', 'STALE'];
+  function gModel(d) {
+    const O = d.org || { people: [], agents: [] }, L = d.live || { agents: [], recent: [], sessions: [] };
+    const ceo = (O.people || []).find((p) => p.id === 'ceo');
+    const ids = new Set((O.agents || []).map((a) => a.id));
+    const failedAg = new Set(((d.attention && d.attention.failed) || []).map((t) => t.agent)); // unacknowledged failed tasks of the agent (server side: retried / old ones are already left out)
+    const nodes = [];
+    const sessRun = (L.sessions || []).some((s) => s.status === 'RUNNING');
+    nodes.push({ id: 'ceo', name: ceo ? ceo.name : T('CEO / Chief Orchestrator'), tier: 'top', role: (ceo && ceo.roles && ceo.roles[0]) || '', state: sessRun ? 'RUNNING' : 'IDLE', task: '', start: null, model: '', parent: null, root: true, a: { id: 'ceo', name: ceo ? ceo.name : T('CEO / Chief Orchestrator'), roles: ceo ? ceo.roles : [], pseudo: true } });
+    for (const a of O.agents || []) {
+      const runs = (L.agents || []).filter((r) => r.agent_type === a.id);
+      const run = runs.filter((r) => r.status === 'RUNNING').sort((x, y) => Date.parse(x.started) - Date.parse(y.started))[0];
+      const last = (L.recent || []).filter((r) => r.agent_type === a.id).sort((x, y) => (Date.parse(y.finished || y.started) || 0) - (Date.parse(x.finished || x.started) || 0))[0];
+      const state = run ? 'RUNNING' : runs.some((r) => WAIT_ST.includes(r.status)) ? 'WAITING' : failedAg.has(a.id) ? 'FAILED' : a.stats && a.stats.runs > 0 ? 'IDLE' : 'NEVER';
+      const p = run ? latestRep(run) : null, wr = run || runs[0] || last;
+      const par = reportsToOf(a).find((x) => x !== a.id && ids.has(x)) || 'ceo';
+      nodes.push({ id: a.id, name: a.name && a.name !== a.id ? a.name : a.id, tier: TIER_ORDER.includes(a.tier) ? a.tier : null, role: (a.roles || [])[0] || '', state, task: (p && p.text) || (wr && wr.description) || '', start: run ? run.started : null, model: (run && run.model) || (a.model && a.model !== 'inherit' ? a.model : ''), parent: par, a });
+    }
+    return { nodes, byId: new Map(nodes.map((n) => [n.id, n])) };
+  }
+  const gVis = (n) => st.gFilter === 'all' || n.state === st.gFilter;
+  function gLabel(n, byId) {
+    const p = n.parent && byId.get(n.parent);
+    return [n.name, tierName(n.tier), cap(G_STATE[n.state][0]), n.task ? T('Task: ') + n.task : null, p ? (n.state === 'RUNNING' ? T('delegated by') : T('reports to')) + ': ' + p.name : null].filter(Boolean).join(', ');
+  }
+  function pickNode(id) { st.orgSel = st.orgSel === id ? null : id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); }
+  const gState = (n) => { const [w, c, i] = G_STATE[n.state]; return h('span', { class: 'ag-st ' + c }, ico(i), cap(w)); };
+  const gDur = (n) => (n.state === 'RUNNING' && n.start ? h('span', { class: 'mono', 'data-live-start': n.start }, liveDur(n.start)) : null);
+  function gNodeEl(n, byId, tab) {
+    return h('button', { type: 'button', class: 'ag-gn ag-tier-' + (n.tier || 'none') + (st.orgSel === n.id ? ' on' : ''), 'data-node': n.id, 'data-parent': n.parent, 'data-q': '1', 'aria-pressed': String(st.orgSel === n.id), 'aria-label': gLabel(n, byId), tabindex: tab ? '0' : '-1', hidden: !gVis(n), onclick: () => pickNode(n.id) },
+      h('span', { class: 'ag-gn-n' }, n.name),
+      h('span', { class: 'mc-chip ' + (TIER_CLS[n.tier] || 'ln') }, tierName(n.tier) + (n.role ? ' · ' + n.role : '')),
+      h('span', { class: 'ag-gn-s' }, gState(n), gDur(n)),
+      n.model ? h('span', { class: 'mono ag-gn-m' }, n.model) : null,
+      h('span', { class: 'ag-gn-t' }, n.task || T('No current task')));
+  }
+  function svgEl(tag, attrs) { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); return e; }
+  function gGraph(m) {
+    const rows = [[null, m.nodes.filter((n) => n.root)], ...[...TIER_ORDER, null].map((t) => [t, m.nodes.filter((n) => !n.root && n.tier === t)])].filter(([, l]) => l.length);
+    const first = (m.nodes.find((n) => n.id === st.orgSel && gVis(n)) || m.nodes.find(gVis) || {}).id;
+    const host = h('div', { class: 'ag-g', role: 'region', tabindex: '0', 'aria-label': T('Organization chart') + ' - ' + T('scrollable'), },
+      svgEl('svg', { class: 'ag-g-edges', 'aria-hidden': 'true', focusable: 'false' }),
+      rows.map(([t, l]) => h('div', { class: 'ag-g-row', role: 'group', 'aria-label': t === null && l[0].root ? T('Orchestrator') : tierName(t) }, l.map((n) => gNodeEl(n, m.byId, n.id === first)))));
+    host.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+      const b = e.target.closest && e.target.closest('.ag-gn'); if (!b) return;
+      const all = [...host.querySelectorAll('.ag-gn')].filter((x) => !x.hidden), box = (x) => x.getBoundingClientRect(), c = box(b), mid = (r) => r.left + r.width / 2;
+      let to = null;
+      if (e.key === 'Home') to = all[0]; else if (e.key === 'End') to = all[all.length - 1];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const row = all.filter((x) => Math.abs(box(x).top - c.top) < 8).sort((x, y) => box(x).left - box(y).left), i = row.indexOf(b);
+        to = row[i + (e.key === 'ArrowRight' ? 1 : -1)];
+      } else {
+        const dir = e.key === 'ArrowDown' ? 1 : -1, cand = all.filter((x) => (box(x).top - c.top) * dir > 8);
+        if (cand.length) { const rowTop = cand.reduce((a, x) => (Math.abs(box(x).top - c.top) < Math.abs(a - c.top) ? box(x).top : a), box(cand[0]).top); to = cand.filter((x) => Math.abs(box(x).top - rowTop) < 8).sort((x, y) => Math.abs(mid(box(x)) - mid(c)) - Math.abs(mid(box(y)) - mid(c)))[0]; }
+      }
+      if (to) { e.preventDefault(); all.forEach((x) => { x.tabIndex = -1; }); to.tabIndex = 0; to.focus(); }
+    });
+    return host;
+  }
+  // edges are measured from the laid-out nodes (so wrapping / zoom never breaks them); a dashed, moving edge = an open delegation (the child has a RUNNING run)
+  function layoutGraph() {
+    const host = st.body && st.body.querySelector('.ag-g'); if (!host) return;
+    const svg = host.querySelector('svg.ag-g-edges'); if (!svg) return;
+    svg.replaceChildren(); svg.setAttribute('width', String(host.scrollWidth)); svg.setAttribute('height', String(host.scrollHeight));
+    const hb = host.getBoundingClientRect();
+    host.querySelectorAll('.ag-gn[data-parent]').forEach((el) => {
+      if (el.hidden) return; const par = host.querySelector('.ag-gn[data-node="' + CSS.escape(el.getAttribute('data-parent')) + '"]'); if (!par || par.hidden) return;
+      const pr = par.getBoundingClientRect(), cr = el.getBoundingClientRect(); if (cr.top <= pr.bottom) return;
+      const x1 = pr.left + pr.width / 2 - hb.left + host.scrollLeft, y1 = pr.bottom - hb.top + host.scrollTop, x2 = cr.left + cr.width / 2 - hb.left + host.scrollLeft, y2 = cr.top - hb.top + host.scrollTop, ym = Math.max(y1 + 6, y2 - 14);
+      svg.append(svgEl('path', { class: 'ag-edge' + (el.getAttribute('aria-label').includes(T('delegated by')) ? ' open' : ''), d: 'M' + x1 + ' ' + y1 + 'V' + ym + 'H' + x2 + 'V' + y2 }));
+    });
+  }
+  function gTree(m) {
+    const kids = new Map(); for (const n of m.nodes) if (!n.root) { (kids.get(n.parent) || kids.set(n.parent, []).get(n.parent)).push(n); }
+    const flat = [];
+    const walk = (n, level, pos, size, trail) => {
+      const ch = (kids.get(n.id) || []).filter((x) => !trail.has(x.id));
+      flat.push({ n, level, pos, size, ch: ch.length });
+      if (ch.length && !st.gCollapsed.has(n.id)) ch.forEach((c, i) => walk(c, level + 1, i + 1, ch.length, new Set([...trail, c.id])));
+    };
+    walk(m.nodes[0], 1, 1, 1, new Set(['ceo']));
+    const first = (flat.find((x) => x.n.id === st.orgSel) || flat[0]).n.id;
+    const li = (x) => {
+      const { n } = x, open = !st.gCollapsed.has(n.id);
+      return h('li', { role: 'treeitem', class: 'ag-ti ag-tier-' + (n.tier || 'none') + (st.orgSel === n.id ? ' on' : ''), 'data-node': n.id, 'data-q': '1', style: '--lv:' + (x.level - 1), tabindex: n.id === first ? '0' : '-1', hidden: !gVis(n) && !x.ch,
+        'aria-level': String(x.level), 'aria-posinset': String(x.pos), 'aria-setsize': String(x.size), 'aria-selected': String(st.orgSel === n.id), 'aria-expanded': x.ch ? String(open) : null, 'aria-label': gLabel(n, m.byId),
+        onclick: () => pickNode(n.id) },
+        x.ch ? ico(open ? 'down' : 'right') : h('span', { class: 'ag-ti-sp' }), h('b', null, n.name), h('span', { class: 'mc-chip ' + (TIER_CLS[n.tier] || 'ln') }, tierName(n.tier)), gState(n), gDur(n), n.task ? h('span', { class: 'ag-ti-t' }, n.task) : null);
+    };
+    const tree = h('ul', { class: 'ag-tree', role: 'tree', 'aria-label': T('Organization chart') }, flat.map(li));
+    tree.addEventListener('keydown', (e) => {
+      const it = e.target.closest && e.target.closest('[role="treeitem"]'); if (!it) return;
+      const all = [...tree.querySelectorAll('[role="treeitem"]')].filter((x) => !x.hidden), i = all.indexOf(it), id = it.getAttribute('data-node'), lv = Number(it.getAttribute('aria-level'));
+      const go = (x) => { if (x) { e.preventDefault(); all.forEach((y) => { y.tabIndex = -1; }); x.tabIndex = 0; x.focus(); } };
+      const exp = it.getAttribute('aria-expanded');
+      if (e.key === 'ArrowDown') go(all[i + 1]); else if (e.key === 'ArrowUp') go(all[i - 1]); else if (e.key === 'Home') go(all[0]); else if (e.key === 'End') go(all[all.length - 1]);
+      else if (e.key === 'ArrowRight') { if (exp === 'false') { e.preventDefault(); st.gCollapsed.delete(id); paint(); } else if (exp === 'true') go(all[i + 1]); }
+      else if (e.key === 'ArrowLeft') { if (exp === 'true') { e.preventDefault(); st.gCollapsed.add(id); paint(); } else { let j = i - 1; while (j >= 0 && Number(all[j].getAttribute('aria-level')) >= lv) j--; go(all[j]); } }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickNode(id); }
+    });
+    return tree;
+  }
+  function liveGraph(d) {
+    const m = gModel(d), nodes = m.nodes, shown = nodes.filter(gVis).length;
+    const sel = st.orgSel ? (nodes.find((n) => n.id === st.orgSel) || {}).a : null;
+    const seg = (label, opts, val, pick) => h('div', { class: 'mc-seg', role: 'group', 'aria-label': label }, opts.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(val === v), onclick: () => pick(v) }, l)));
+    const head = h('div', { class: 'mc-ph' }, h('h2', null, T('Organization and delegation')), h('span', { class: 'mc-live' }, h('i', { 'aria-hidden': 'true' }), T('Live')),
+      h('div', { class: 'r' }, TIER_ORDER.map((t) => h('span', { class: 'mc-chip ' + TIER_CLS[t] }, tierName(t))), h('span', { class: 'mc-why' }, T('A dashed line = an open delegation'))));
+    const ctl = h('div', { class: 'mc-acts ag-gctl' },
+      seg(T('State filter'), [['all', T('All')], ['RUNNING', cap(T('running'))], ['WAITING', cap(T('waiting'))], ['FAILED', cap(T('failed'))]], st.gFilter, (v) => { st.gFilter = v; paint(); }),
+      seg(T('Organization view'), [['graph', T('Graph')], ['list', T('List')]], st.gView, (v) => { st.gView = v; lsSet('gview', v); paint(); }),
+      h('span', { class: 'mc-why', role: 'status' }, shown + T(' of ') + nodes.length));
+    const body = st.gView === 'list' ? gTree(m) : gGraph(m);
+    return h('div', { class: 'mc-has-detail' + (sel ? ' open' : '') }, h('section', { class: 'mc-panel', 'aria-label': T('Organization and delegation') }, head, h('div', { class: 'mc-pb' }, ctl), body), sel ? detail(sel, d) : null);
+  }
+
   VIEWS.live = (d) => {
     const L = d.live || { sessions: [], agents: [], recent: [] };
     const sCols = [{ h: T('Project') }, { h: T('Model') }, { h: T('State') }, { h: T('Start') }, { h: T('Last activity') }, { h: T('Duration') }, { h: T('Prompts'), num: 1 }, { h: T('Agents'), num: 1 }, { h: T('Tokens'), num: 1 }];
@@ -443,6 +605,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const rateCols = [...runCols, { h: T('Rating 1-5') }];
     const runRow = (r) => [r.agent_type || T('(built-in / unknown)'), r.project || NA, r.description || NA, r.model || NA, chip(r.status), fmtT(r.started || r.finished), durCell(r)];
     return [
+      liveGraph(d),
       card(T('Active sessions'), 'MEASURED', table(sCols, (L.sessions || []).map((s) => [s.project || NA, s.model || NA, chip(s.status), fmtT(s.started), fmtT(s.lastActivity), s.status === 'RUNNING' ? durCell(s) : fmtDur(Date.parse(s.lastActivity) - Date.parse(s.started)), fmtN(s.prompts), fmtN(s.agents), fmtTok(s.usage && s.usage.total)]), T('Active sessions'))),
       card(T('Agent runs (RUNNING, STALE, UNKNOWN)'), 'MEASURED', table(liveCols, (L.agents || []).map((r) => [...runRow(r), etaEl(r, { dash: true }), repCell(r)]), T('Agent runs'))),
       card(T('Recently completed runs'), 'MEASURED', table(rateCols, (L.recent || []).map((r) => [...runRow(r), rateForm(r)]), T('Completed runs'))),
@@ -474,12 +637,13 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   }
   function detail(a, d) {
     const s = a.stats || {};
-    if (a.pseudo) return h('aside', { class: 'glass ag-detail', role: 'dialog', 'aria-label': T('Agent detail ') + a.id },
-      h('div', { class: 'ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
+    if (a.pseudo) return h('aside', { class: 'mc-detail ag-detail', role: 'complementary', 'aria-label': T('Agent detail ') + a.id },
+      h('div', { class: 'mc-detail-h ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
       h('p', { class: 'ag-desc' }, (a.roles || []).join(' · ') || NA), subsSection(a, d) || h('p', { class: 'ag-faint' }, T('No subordinate agent is running right now.')));
     const row = (k, v, qq) => h('div', { class: 'ag-dr' }, h('dt', null, k, qq ? q(qq) : null), h('dd', null, v == null || v === '' ? NA : v));
-    return h('aside', { class: 'glass ag-detail', role: 'dialog', 'aria-label': T('Agent detail ') + a.id },
-      h('div', { class: 'ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
+    return h('aside', { class: 'mc-detail ag-detail', role: 'complementary', 'aria-label': T('Agent detail ') + a.id },
+      h('div', { class: 'mc-detail-h ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
+      a.tier ? h('div', { class: 'ag-detail-chips' }, h('span', { class: 'mc-chip ' + (TIER_CLS[a.tier] || 'ln') }, tierName(a.tier))) : null,
       h('p', { class: 'ag-desc' }, a.description || NA),
       runningOf(a, d).length ? h('section', { class: 'ag-running', 'aria-label': T('Running now') }, h('h4', null, T('Running now')),
         h('ul', null, runningOf(a, d).map((r) => h('li', null, h('div', null, h('b', null, r.project || NA), h('span', { class: 'ag-faint' }, ' · ' + (r.description || NA))),
@@ -533,7 +697,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     });
   }
   let rzT = 0;
-  window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { if (st.root && st.root.isConnected && st.sub === 'org' && st.data) paint(); }, 150); });
+  window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { if (st.root && st.root.isConnected && (st.sub === 'org' || st.sub === 'live') && st.data) paint(); }, 150); });
 
   VIEWS.org = (d) => {
     const O = d.org || { departments: [], people: [], agents: [], builtIn: [] };
@@ -766,7 +930,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
         x.matches === false ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, T('The plan or commands changed after this request. Do not approve until the request is renewed.')) : null,
         h('dl', { class: 'ag-cfg' }, row2(T('Product'), x.product), row2(T('Level'), x.level || T('not set')), row2(T('Has screens (user interface)'), yn(x.ui)), row2(T('Touches login, data or personal data'), yn(x.authDataPii)), row2(T('Targets'), (x.targets || []).join(', ') || T('not set'))),
         h('p', null, h('b', null, T('Commands that may run on your computer'))),
-        (x.commands || []).length ? h('ul', { class: 'ag-list' }, x.commands.map((c) => h('li', null, h('code', { class: 'pv-cmd' }, JSON.stringify(c.argv || [])), ' ', badge(c.standard ? T('standard') : T('custom - check carefully'), c.standard ? 'green' : 'amber'),
+        (x.commands || []).length ? h('ul', { class: 'ag-list' }, x.commands.map((c) => h('li', null, h('code', { class: 'pv-cmd' }, (c.argv || []).map((a) => (/[\s"']/.test(String(a)) ? JSON.stringify(String(a)) : String(a))).join(' ')), ' ', h('span', { class: 'ag-argv', 'aria-hidden': 'true' }, (c.argv || []).map((a) => h('code', { class: 'ag-arg' }, String(a)))), ' ', badge(c.standard ? T('standard') : T('custom - check carefully'), c.standard ? 'green' : 'amber'),
           c.argvCut > 0 ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, '...(+' + c.argvCut + ' ' + T('characters') + ') ' + T('The command is longer than shown. Do not approve it.')) : null, c.line ? h('div', { class: 'ag-faint' }, T('Agent description') + ': ' + c.line) : null))) : h('p', { class: 'ag-faint' }, T('No commands proposed.')));
     };
     const row2 = (k, v) => h('div', { class: 'ag-dr' }, h('dt', null, k), h('dd', null, String(v == null || v === '' ? '-' : v)));
@@ -993,18 +1157,44 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   };
 
 
-  // ---- vstup ----
-  window.viewAgenti = function () {
-    if (!st.root) {
-      st.head = h('div', { id: 'ag-head' }); st.tabs = h('div', { class: 'tabs ag-tabs', role: 'tablist', 'aria-label': T('Agent subsections') }); st.body = h('div', { class: 'ag-body', id: 'ag-body' }); st.toastEl = h('div', { class: 'ag-toastwrap' });
-      st.root = h('div', { class: 'ag-root' },
-        h('div', { class: 'page-head' }, h('div', null, h('h1', null, T('Agents')), h('p', { class: 'page-sub' }, T('AI Agent Control Center - data from the AI Software House activity log; changes are written only locally, validated and audited.')))),
-        st.head, st.tabs, st.toastEl, st.body);
-      paint();
-    }
-    ensureTimer(); load(false);
+  // ---- entry: the shell (shell.js) owns navigation, period, project, search; this module renders the AI-team views into one root ----
+  const subscribers = new Set();
+  const notify = () => subscribers.forEach((fn) => { try { fn(); } catch { /* a bad subscriber must not break the view */ } });
+  function ensureRoot() {
+    if (st.root) return;
+    st.head = h('div', { id: 'ag-head' }); st.titleEl = h('div', { class: 'mc-page-h' }); st.body = h('div', { class: 'ag-body', id: 'ag-body' }); st.toastEl = h('div', { class: 'ag-toastwrap' });
+    st.announcer = h('div', { class: 'mc-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true', id: 'ag-announcer' });
+    st.root = h('div', { class: 'ag-root' }, st.titleEl, st.head, st.toastEl, st.body, st.announcer);
+    paint();
+  }
+  function show(sub) {
+    ensureRoot();
+    if (ALL_SUBS.includes(sub) && sub !== st.sub) { st.sub = sub; lsSet('sub', sub); st.orgSel = null; st.toast = null; st.editItem = null; }
+    paint(); ensureTimer(); load(false);
     return [st.root];
+  }
+  const projectsOf = () => [...new Set([...((st.data && st.data.sessions) || []), ...((st.data && st.data.tasks) || [])].map((x) => x.project).filter(Boolean))].sort();
+  // notifications = the same attention items the overview shows (pending approvals, failed tasks, an unhealthy activity log)
+  function notices() {
+    const d = st.data; if (!d) return [];
+    const out = [];
+    for (const r of ((d.approvals && d.approvals.requests) || []).filter((x) => x.status === 'PENDING')) out.push({ icon: 'okc', text: T('Approve? ') + (r.title || r.id), sub: 'schvalenia' });
+    for (const t of ((d.attention && d.attention.failed) || []).slice(0, 5)) out.push({ icon: 'xc', text: T('Task failed: ') + (t.description || T('(no description)')), sub: 'ulohy' });
+    if (d.telemetry && d.telemetry.status && d.telemetry.status !== 'OK') out.push({ icon: 'warn', text: T('The activity log is not healthy'), sub: 'prehlad' });
+    return out;
+  }
+  window.AIH_AGENTI = {
+    expert: () => st.expert,
+    setExpert(v, silent) { st.expert = !!v; lsSet('expert', st.expert ? '1' : '0'); st.orgSel = null; if (!silent) { paint(); notify(); } },
+    days: () => st.days,
+    setDays(p) { if (!PERIODS.includes(p) || st.days === p) return; st.days = p; lsSet('days', String(p)); st.data = null; st.lastKey = ''; load(true); },
+    projects: projectsOf,
+    project: () => st.fTask.project || st.fSess.project || '',
+    setProject(v) { st.fSess.project = v; st.fTask.project = v; st.colMore = {}; st.listMore = 0; if (st.root) paint(); notify(); },
+    relayout: () => { if (st.root && st.root.isConnected && st.sub === 'live') layoutGraph(); },
+    pending: pendingN, notices, subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
   };
+  if (window.AIH_VIEWS) for (const id of ALL_SUBS) window.AIH_VIEWS[id] = { show: () => show(id) };
   // test hook (tests/i18n-sk.test.mjs runs this file in a stub DOM); never set in the real page
   if (window.AIH_TEST) window.__aihTest = { TP, TF, relT, fmtTok, fmtUsd, pct, fmtDay, fmtN, st };
 })();

@@ -43,11 +43,14 @@ test('GET / serves the shell with a token, security headers and no Prehľad depe
   assert.equal(r.status, 200); assert.ok(token); assert.ok(r.text.includes(MARKER));
   assert.match(r.headers['content-security-policy'], /default-src 'self'; script-src 'self'/);
   assert.equal(r.headers['x-frame-options'], 'DENY'); assert.equal(r.headers['x-content-type-options'], 'nosniff'); assert.equal(r.headers['cache-control'], 'no-store');
-  assert.match(r.text, /prefers-color-scheme|base\.css/);
-  for (const f of ['/base.css', '/agenti.css', '/agenti.js', '/shell.js', '/preview-view.js', '/i18n.js', '/i18n/sk.json']) assert.equal((await req(f)).status, 200, f);
-  const base = (await req('/base.css')).text;
-  for (const v of ['--muted', '--amber', '--cyan', '--line-2', '--green', '--slate', '--rose', '--faint', '--violet', '--line', '--glass', '--glass-2', '--display', '--sink', '--ink', '--sans', '--grad', '--bg']) assert.ok(base.includes(v + ':'), v);
-  assert.ok(base.includes('prefers-color-scheme: dark') && base.includes('[data-theme="dark"]'));
+  assert.match(r.text, /mc\/tokens\.css/); assert.match(r.text, /base\.css/);
+  assert.equal((r.text.match(/<script(?![^>]*\ssrc=)/g) || []).length, 0, 'no inline script (CSP script-src self)');
+  for (const f of ['/base.css', '/agenti.css', '/agenti.js', '/shell.js', '/preview-view.js', '/i18n.js', '/i18n/sk.json', '/mc/tokens.css', '/mc/mc.css', '/mc/icons.js', '/mc/nav-model.js']) assert.equal((await req(f)).status, 200, f);
+  // Mission Control tokens: dark default, light via [data-theme=light] / system preference, and the compat alias layer for the old variable names
+  const tok = (await req('/mc/tokens.css')).text;
+  for (const v of ['--muted', '--amber', '--cyan', '--line-2', '--green', '--slate', '--rose', '--faint', '--violet', '--line', '--glass', '--glass-2', '--display', '--sink', '--ink', '--sans', '--grad', '--bg']) assert.ok(tok.includes(v + ':'), v);
+  assert.ok(tok.includes('prefers-color-scheme: light') && tok.includes('[data-theme=dark]') && tok.includes('[data-theme=light]'));
+  assert.ok(tok.includes('--bg:var(--mc-bg)') && tok.includes('--cyan:var(--mc-accent)'));
 });
 
 test('GET /api/agents returns available:true with the seeded events', async () => {
