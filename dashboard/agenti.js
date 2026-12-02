@@ -42,7 +42,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
     return n;
   }
-  const NA = 'N/A';
+  const NA = '–';
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
   const fmtN = (v) => (num(v) == null ? NA : v.toLocaleString(LOCALE));
   // simple mode: rounded numbers and "≈" for money; advanced mode: exact values
@@ -151,7 +151,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   const epochOrIso = (v) => (typeof v === 'number' ? new Date(v * 1000).toISOString() : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? new Date(Number(v) * 1000).toISOString() : v);
   const fmtAge = (hours) => (num(hours) == null ? NA : hours < 48 ? hours + ' h' : Math.round(hours / 24) + ' d');
   const pct = (v) => (num(v) == null ? NA : nf(v * 100, 1) + ' %');
-  const family = (m) => { const s = String(m || '').toLowerCase(); return s.includes('fable') ? T('Advisor') : s.includes('opus') ? 'Opus' : s.includes('sonnet') ? 'Sonnet' : s.includes('haiku') ? 'Haiku' : m ? T('Other') : 'N/A'; };
+  const family = (m) => { const s = String(m || '').toLowerCase(); return s.includes('fable') ? T('Advisor') : s.includes('opus') ? 'Opus' : s.includes('sonnet') ? 'Sonnet' : s.includes('haiku') ? 'Haiku' : m ? T('Other') : NA; };
   const median = (a) => { const s = a.filter((x) => typeof x === 'number').sort((x, y) => x - y); if (!s.length) return null; const i = s.length >> 1; return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
 
   const QUAL = { MEASURED: T('measured'), DERIVED: T('derived'), ESTIMATED: T('estimated'), MANUAL: T('entered manually'), UNAVAILABLE: T('unavailable') };
@@ -742,7 +742,8 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       const cs = getComputedStyle(org), padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
       const nw = cv.offsetWidth || 1, nh = cv.offsetHeight || 1;
       z = Math.min(1, (org.clientWidth - padX) / nw, (availH - padY) / nh);
-      z = Math.min(ZMAX / 100, Math.max(ZMIN / 100, Math.floor(z * 100) / 100));
+      const zlo = window.innerWidth <= 720 ? 0.3 : ZMIN / 100; // narrow screens: fit the whole chart first (zoom in with +)
+      z = Math.min(ZMAX / 100, Math.max(zlo, Math.floor(z * 100) / 100));
       st.fitPct = Math.round(z * 100);
     }
     cv.style.zoom = String(z);

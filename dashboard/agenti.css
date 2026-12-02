@@ -433,3 +433,8 @@ td .ag-clamp { max-width: 420px; }
 /* E5 r4 N2: scroll cue for the organization chart - soft edge shadow on the side that still has content */
 .ag-org { background-image: linear-gradient(to right, var(--mc-surface) 30%, transparent), linear-gradient(to left, var(--mc-surface) 30%, transparent), linear-gradient(to right, color-mix(in srgb, var(--mc-text) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--mc-text) 18%, transparent), transparent);
   background-position: left center, right center, left center, right center; background-size: 24px 100%, 24px 100%, 10px 100%, 10px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
+
+/* E5 r5: consistent tree indentation (toggle icon and leaf spacer share one 14 px slot) */
+.ag-ti > svg { width: 14px !important; height: 14px !important; flex: none; }
+.ag-ti > .ag-ti-sp { width: 14px; }
+.ag-ti > b { min-width: 0; overflow-wrap: anywhere; }

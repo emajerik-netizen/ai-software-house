@@ -239,7 +239,9 @@ html[data-group="tvorba"] .mc-proj { display: none; }
   .mc-tblwrap:not(.mc-tocards), .ag-table, .tablewrap { overflow-x: hidden; max-height: none; }
   table.mc-cardable, table.mc-cardable tbody, table.mc-cardable tr, table.mc-cardable td { display: block; width: 100%; min-width: 0; }
   table.mc-cardable { border: 0; }
-  table.mc-cardable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.mc-cardable { position: relative; }
+  table.mc-cardable thead { display: block; position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.mc-cardable thead tr, table.mc-cardable thead th { display: block; width: 1px; padding: 0 !important; border: 0 !important; }
   table.mc-cardable tbody tr { background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: var(--mc-r2, 8px); margin: 0 0 8px; padding: 4px 12px; }
   table.mc-cardable td { display: grid; grid-template-columns: minmax(72px, 36%) minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 6px 0 !important; min-height: 0; border: 0 !important; text-align: left !important; white-space: normal !important; overflow-wrap: break-word; word-break: normal; background: transparent !important; }
   table.mc-cardable td + td { border-top: 1px solid var(--mc-border) !important; }
