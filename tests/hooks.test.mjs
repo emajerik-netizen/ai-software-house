@@ -124,10 +124,13 @@ test('attestation: a gate set with RECORD output emits factory.attested with the
 });
 test('attestation: only the mutating subcommands attest (gate set, exec start|run, preview add, product lock), via house.mjs or aih', () => {
   const yes = [`${HM} gate set build PASS`, `${HM} exec run -- npm test`, `${HM} exec start -- npm test`, `${HM} preview add --product p1 mock.html`, `${HM} product lock p1`, 'aih gate set build PASS', '~/.claude/ai-house/bin/aih exec run -- ls',
-    'house.mjs product lock p1 --standard', `FOO=1 ${HM} gate set x PASS`, `${HM} 'gate' "set" build PASS`, `${HM} gate set build PASS 2>&1`, `${HM} gate set build PASS --note "a > b; c && d"`, 'aih.cmd gate set build PASS'];
+    'house.mjs product lock p1 --standard', `FOO=1 ${HM} gate set x PASS`, `${HM} 'gate' "set" build PASS`, `${HM} gate set build PASS 2>&1`, `${HM} gate set build PASS --note "a > b; c && d"`, 'aih.cmd gate set build PASS',
+    `${HM} design finding add --product p1 --severity major`, `${HM} design finding resolve --product p1 --finding F-1`, `${HM} design assess --product p1 --mode gate`, `${HM} design handoff --product p1 --screen S-01`, 'aih design assess --product p1'];
   for (const c of yes) { const home = tempHome(); feed(home, cmdPayload(c)); assert.equal(attested(home).length, 1, c); }
   const no = [`${HM} product status`, `${HM} gate list`, `${HM} gate status build`, `${HM} exec status r1`, `${HM} preview list`, `${HM} approval list`, `${HM} approval record A1 APPROVED --via chat --quote x`, `${HM} product init --name x`, `${HM} product archive p1`,
-    `${HM} progress --agent a 1/2 x`, 'aih models', 'node other.mjs gate set build PASS', 'echo gate set', 'gate set build PASS'];
+    `${HM} progress --agent a 1/2 x`, 'aih models', 'node other.mjs gate set build PASS', 'echo gate set', 'gate set build PASS',
+    `${HM} design status --product p1`, `${HM} design score --product p1`, `${HM} design finding list --product p1`, `${HM} design finding`, `${HM} design init --product p1`, `${HM} design check a11y-static --product p1`, `${HM} design inventory --product p1`,
+    `${HM} design finding add --product p1 && echo x`, `${HM} design assess --product p1 | cat`, `${HM} design handoff --product p1 > out.txt`, "node ./x.mjs design assess"];
   for (const c of no) { const home = tempHome(); feed(home, cmdPayload(c)); assert.equal(attested(home).length, 0, c); }
 });
 test('attestation: multi-segment, piped, substituted, redirected and heredoc commands are refused (a wrapper could print a fake RECORD line)', () => {

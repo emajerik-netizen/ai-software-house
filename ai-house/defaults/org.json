@@ -303,6 +303,18 @@
       ]
     },
     {
+      "id": "graphify-setup",
+      "tier": "light",
+      "kind": "agent",
+      "department": "knowledge",
+      "level": 3,
+      "reportsTo": "graphify-knowledge-manager",
+      "roles": [
+        "Graphify setup & install (after owner approval)",
+        "Project graph setup"
+      ]
+    },
+    {
       "id": "tech-writer",
       "tier": "light",
       "kind": "agent",

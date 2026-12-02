@@ -217,7 +217,7 @@ export function build({ days = 30, now = Date.now() } = {}) {
   const ev = loadEvents({ days });
   const cfg = config(); const man = manual();
   const sessions = new Map(); const runs = new Map(); const tasks = new Map();
-  const usage = []; const graphEv = []; const tests = []; const approvals = []; const escalations = []; const skills = {}; const snaps = [];
+  const usage = []; const graphEv = []; const tests = []; const approvals = []; const escalations = []; const skills = {}; const snaps = []; const designEv = [];
   const sess = (id, e) => { if (!id) return null; let s = sessions.get(id); if (!s) { s = { session_id: id, project: e.project, started: e.ts, lastActivity: e.ts, model: null, mode: null, prompts: 0, turns: 0, agents: 0, compactions: 0, status: 'UNKNOWN', usage: zeroU(), usd: 0, usdKnown: true }; sessions.set(id, s); } if (e.ts > s.lastActivity) s.lastActivity = e.ts; if (e.project && !s.project) s.project = e.project; return s; };
 
   for (const e of ev) {
@@ -272,6 +272,8 @@ export function build({ days = 30, now = Date.now() } = {}) {
         break;
       }
       case 'graph.query': case 'graph.updated': graphEv.push(e); break;
+      case 'design.started': case 'design.handoff.completed': case 'design.review.completed': case 'accessibility.test.completed': case 'visual.finding.created': case 'visual.finding.resolved': designEv.push(e); break;
+      case 'preview.added': if (e.meta?.artifact) designEv.push(e); break;
       case 'test.completed': tests.push(e); break;
       case 'approval.requested': case 'approval.denied': approvals.push(e); break;
       case 'escalation.requested': escalations.push(e); break;
@@ -318,7 +320,7 @@ export function build({ days = 30, now = Date.now() } = {}) {
     const o = man.outcomes[t.task_id]; if (o) t.outcome = o;
   }
 
-  return { generated: new Date(now).toISOString(), days, config: cfg, sessions: [...sessions.values()], runs: [...runs.values()], tasks: [...tasks.values()], usage, graphEv, tests, approvals, escalations, skills, snaps, eventCount: ev.length, lastEvent: ev[ev.length - 1]?.ts || null, manual: man };
+  return { generated: new Date(now).toISOString(), days, config: cfg, sessions: [...sessions.values()], runs: [...runs.values()], tasks: [...tasks.values()], usage, graphEv, designEv, tests, approvals, escalations, skills, snaps, eventCount: ev.length, lastEvent: ev[ev.length - 1]?.ts || null, manual: man };
 }
 
 // ---- views for GUI / CLI ----
@@ -372,6 +374,36 @@ export function graphStats(m) {
   for (const e of q) { byAgent[e.agent_type || 'ceo'] = (byAgent[e.agent_type || 'ceo'] || 0) + 1; byProject[e.project] = (byProject[e.project] || 0) + 1; byCmd[e.meta?.command] = (byCmd[e.meta?.command] || 0) + 1; }
   const durs = q.map((e) => e.duration_ms).filter(Boolean);
   return { queries: q.length, failed: q.filter((e) => e.status === 'failed').length, updates: u.length, median_ms: median(durs), byAgent, byProject, byCmd, graphs: graphs(), benchmarks: m.manual.benchmarks };
+}
+
+// Design Studio counts (Extension 5, plan 3.9). Per product: counts of recorded design events (MEASURED: emitted by the deterministic CLI, llm:false) and the
+// concept / system-update counts (DERIVED from preview.added with artifact concept | tokens | brand - never a second event, so nothing is counted twice).
+// designs = design.started (the first design artifact of a product). No DQS here: it is derived from records elsewhere (lib/design-score.mjs).
+const DESIGN_SYSTEM_ARTIFACTS = new Set(['tokens', 'brand']);
+export function designStats(m) {
+  const by = new Map(); const seen = new Set();
+  const row = (p) => { let r = by.get(p); if (!r) { r = { product: p, designs: 0, concepts: 0, systemUpdates: 0, handoffs: 0, reviews: 0, a11yRuns: 0, findingsCreated: 0, findingsResolved: 0 }; by.set(p, r); } return r; };
+  for (const e of m.designEv || []) {
+    const p = e.meta?.product; if (typeof p !== 'string' || !p) continue;
+    if (e.id) { if (seen.has(e.id)) continue; seen.add(e.id); }
+    const r = row(p);
+    switch (e.type) {
+      case 'design.started': r.designs++; break;
+      case 'design.handoff.completed': r.handoffs++; break;
+      case 'design.review.completed': r.reviews++; break;
+      case 'accessibility.test.completed': r.a11yRuns++; break;
+      case 'visual.finding.created': r.findingsCreated++; break;
+      case 'visual.finding.resolved': r.findingsResolved++; break;
+      case 'preview.added': if (e.meta.artifact === 'concept') r.concepts++; else if (DESIGN_SYSTEM_ARTIFACTS.has(e.meta.artifact)) r.systemUpdates++; break;
+    }
+  }
+  const products = [...by.values()].sort((a, b) => a.product.localeCompare(b.product));
+  const sum = (k) => products.reduce((a, r) => a + r[k], 0);
+  return {
+    products,
+    totals: { designs: sum('designs'), concepts: sum('concepts'), systemUpdates: sum('systemUpdates'), handoffs: sum('handoffs'), reviews: sum('reviews'), a11yRuns: sum('a11yRuns'), findingsCreated: sum('findingsCreated'), findingsResolved: sum('findingsResolved') },
+    quality: { designs: 'MEASURED', handoffs: 'MEASURED', reviews: 'MEASURED', a11yRuns: 'MEASURED', findingsCreated: 'MEASURED', findingsResolved: 'MEASURED', concepts: 'DERIVED', systemUpdates: 'DERIVED' },
+  };
 }
 
 export function fableStats(m) {

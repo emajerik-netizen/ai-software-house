@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import * as S from './factory-store.mjs';
 import { computeRev, TOO_LARGE } from './rev.mjs';
 import { redactNote } from './redact.mjs';
+import { DESIGN_GATES, analyzeDesign, designGateRow, isDesignRecord } from './design-score.mjs';
 
 const err = (code, message, vars) => new S.StoreError(code, message, vars);
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
@@ -68,8 +69,10 @@ export function chosenRecords(records) {
 }
 // paths whose current sha the caller should compute (the chosen record of each gate) - used by gatherers, not by readiness itself
 export const fileRefsOf = (records) => [...new Set(chosenRecords(records).flatMap(refPaths))];
-// record ids whose attestations readiness needs (readAttestations({ recIds }))
-export const attestationIdsOf = (records) => chosenRecords(records).map((r) => r.recId);
+// record ids whose attestations readiness needs (readAttestations({ recIds })): the chosen gate records AND every design / a11y / visual record (the design gates are derived from them, CR-1)
+export const attestationIdsOf = (records) => [...new Set([...chosenRecords(records).map((r) => r.recId), ...records.filter((r) => r.valid && isDesignRecord(r)).map((r) => r.recId)])];
+// the agent that attested the chosen BUILD record: it may not judge the design of that build (SEC-L9)
+export function designBuilders(records, attest) { const b = chosenRecords(records).find((r) => r.gate === 'build'); let a = null; try { a = b ? attest(b) : null; } catch { a = null; } return a && a.agent_type ? [a.agent_type] : []; }
 const subj = (a) => a.subject || {};
 
 /**
@@ -140,7 +143,7 @@ export function readiness(input) {
   };
   const approvedGui = (kind) => myApprovals.filter((a) => a.kind === kind && a.status === 'APPROVED' && a.decidedVia === 'gui');
 
-  const gates = [];
+  const gates = []; let designA = null;
   for (const [g, spec] of Object.entries(cat.gates)) {
     const ap = S.gateApplicability(g, level, { ui, authDataPii });
     const base = { gate: g, group: spec.group, state: ap.state, weight: spec.weight ?? 1 };
@@ -168,6 +171,11 @@ export function readiness(input) {
       else row({ status: 'MISSING', reason: myApprovals.some((a) => a.kind === 'design' && a.status === 'APPROVED') ? 'preview-approval-is-not-acceptance' : 'no-acceptance' });
       continue;
     }
+    if (DESIGN_GATES.includes(g)) { // Extension 5: derived from design records, findings, checks and owner approvals (lib/design-score.mjs, pure) - never from a `gate set` record
+      designA ||= analyzeDesign({ product, records, previews, approvals, attest: attested, rev, level, ui, builders: designBuilders(records, attested) });
+      const dp = (designA.design && designA.design.dqsProfile) || 'default'; const dt = designA.design && Number.isFinite(designA.design.threshold) ? designA.design.threshold : undefined;
+      row({ ...designGateRow(g, designA, { level, state: ap.state, profile: dp, threshold: dt, rev }) }); continue;
+    }
     let ev;
     const rec = chosen[g];
     if (rec) ev = evalRecord(g, spec, rec); else ev = { status: 'MISSING', reason: info[g].other ? 'evidence-not-accepted' : 'no-record' };
@@ -188,7 +196,7 @@ export function readiness(input) {
   const applicable = counted.length > 0; // L0-L1: every gate is N/A - nothing was verified, so neither label is claimed
   const codeVerified = applicable && chainOk && allOk('CODE');
   const deliveryReady = codeVerified && allOk('DELIVERY') && highIssues === 0;
-  const blockers = counted.filter((x) => x.s < 1).map((x) => ({ gate: x.gate, status: x.status, reason: x.reason || null }));
+  const blockers = counted.filter((x) => x.s < 1).map((x) => ({ gate: x.gate, status: x.status, reason: x.reason || null, ...(x.detail ? { detail: x.detail } : {}), ...(x.hint ? { hint: x.hint } : {}) }));
   const notes = [];
   if (!applicable) notes.push('no-gates-apply');
   if (!plan) notes.push('plan-not-locked');

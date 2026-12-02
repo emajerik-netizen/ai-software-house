@@ -46,6 +46,63 @@ export const demoApprovalDetails = () => ({
   'A-demo-0005': { kind: 'design', productId: 'prd-de000001', product: DEMO_PRODUCTS[0].name, previewId: 'p-002' },
 });
 
+// ---- demo Factory tab (Extension 4 / P1d): two invented products in the shape of dashboard/factory-api.mjs (the real tab derives it from the store).
+// One has "kód overený" (code verified, not yet ready for handover), one is blocked. Never written to a store.
+export function demoFactory() {
+  const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const G = (gate, group, state, status, extra = {}) => ({ gate, group, state, status, weight: 1, reason: null, text: null, via: null, evidenceType: null, writer: null, attested: null, missing: null, warnings: null, ...extra });
+  const rec = (gate, ts, o = {}) => ({ recId: 'R-demo-' + gate, gate, verdict: 'PASS', ts, evidenceType: 'local-build', writer: 'exec-runner', exitCode: 0, durationMs: 41000, testCount: null, reason: null, host: 'darwin', claimedBy: 'qa-tester', argv: [], logTail: null, ...o });
+  const TXT = {
+    noAcc: dtx('you have not confirmed the real app yet', 'skutočnú appku si ešte nepotvrdil'), noRel: dtx('you have not approved the release yet', 'zatiaľ nemáš schválenie vydania'),
+    tool: dtx('the tool for this gate does not exist yet (a later stage)', 'nástroj pre túto bránu zatiaľ neexistuje (neskoršia etapa)'), exit: dtx('the command failed (non-zero exit code)', 'príkaz zlyhal (nenulový návratový kód)'),
+    stale: dtx('out of date: the files changed after this result', 'zastarané: súbory sa po tomto výsledku zmenili'), att: dtx('the hook did not confirm which agent ran it', 'hook nepotvrdil, že ho spustil daný agent'),
+    a11y: dtx('the browser accessibility checks (focus, keyboard, touch targets, motion) have not been run yet', 'kontroly dostupnosti v prehliadači (fokus, klávesnica, veľkosť tlačidiel, pohyb) sa ešte nespustili'),
+    dq: dtx('the accessibility checks are not complete or failed, so the design quality cannot be confirmed', 'kontroly dostupnosti nie sú dokončené alebo zlyhali, preto sa kvalita dizajnu nedá potvrdiť'),
+    phaseV: dtx('available in phase V', 'dostupné vo fáze V'),
+    prev: dtx('an approved preview is not the check of the real app', 'schválený náhľad nenahradí kontrolu skutočnej appky'),
+  };
+  const notes = { text: dtx('Open issues are not tracked yet, so "no serious open issue" is not checked.', 'Otvorené problémy sa zatiaľ nesledujú, preto sa "žiadny vážny otvorený problém" nekontroluje.') };
+  // ---- Notes app: code verified, not ready for handover (visual check + release approval missing)
+  const nGates = [G('requirements', 'CODE', 'mandatory', 'PASS', { evidenceType: 'declared', writer: 'gate-set' }), G('architecture', 'CODE', 'mandatory', 'PASS', { evidenceType: 'declared', writer: 'gate-set' }), G('environment', 'CODE', 'mandatory', 'PASS', { evidenceType: 'env-probe', writer: 'env-probe' }),
+    G('build', 'CODE', 'mandatory', 'PASS', { weight: 3, evidenceType: 'local-build', writer: 'exec-runner' }), G('unit-tests', 'CODE', 'mandatory', 'PASS', { weight: 3, evidenceType: 'local-build', writer: 'exec-runner' }),
+    G('code-review', 'CODE', 'mandatory', 'PASS', { weight: 2, evidenceType: 'agent-review', writer: 'gate-set', attested: { agentType: 'code-reviewer', shadowed: false } }), G('docs', 'CODE', 'mandatory', 'PASS', { evidenceType: 'declared', writer: 'gate-set' }),
+    G('security', 'CODE', 'mandatory', 'PASS', { weight: 2, evidenceType: 'agent-review', writer: 'gate-set', attested: { agentType: 'security-reviewer', shadowed: false } }), G('visual-qa', 'CODE', 'mandatory', 'PASS', { weight: 2, via: 'owner' }), G('design-review', 'CODE', 'na', 'NA', { reason: 'not-ui' }),
+    G('package', 'DELIVERY', 'mandatory', 'PASS', { weight: 2, evidenceType: 'local-build', writer: 'exec-runner' }), G('checksums', 'DELIVERY', 'mandatory', 'PASS', { evidenceType: 'local-build', writer: 'exec-runner' }),
+    G('design-direction', 'DELIVERY', 'mandatory', 'PASS', { via: 'director-note' }),
+    G('accessibility', 'DELIVERY', 'mandatory', 'BLOCKED', { weight: 2, reason: 'a11y-browser-checks-not-run', text: TXT.a11y, hint: TXT.phaseV }),
+    G('design-quality', 'DELIVERY', 'mandatory', 'BLOCKED', { weight: 2, reason: 'a11y-measured', text: TXT.dq, hint: TXT.phaseV }),
+    G('release', 'DELIVERY', 'mandatory', 'MISSING', { weight: 2, reason: 'no-release-approval', text: TXT.noRel })];
+  // the owner confirmed the real app (visual-qa) in this demo; the release approval is what is missing
+  const nBlock = [{ gate: 'accessibility', status: 'BLOCKED', reason: 'a11y-browser-checks-not-run', text: TXT.a11y, hint: TXT.phaseV }, { gate: 'design-quality', status: 'BLOCKED', reason: 'a11y-measured', text: TXT.dq, hint: TXT.phaseV }, { gate: 'release', status: 'MISSING', reason: 'no-release-approval', text: TXT.noRel }];
+  const notes1 = [{ id: 'issues-not-tracked', text: notes.text }];
+  const notesApp = { id: DEMO_PRODUCTS[1].id, name: DEMO_PRODUCTS[1].name, targets: ['android'], version: '1.4.0', phase: 'verification', status: 'active', level: 'L2', ui: true, state: 'code', codeVerified: true, deliveryReady: false, score: 92, blockers: nBlock, blockerCount: nBlock.length, notes: notes1, integrity: { status: 'ok' },
+    gates: [{ gate: 'build', status: 'PASS' }, { gate: 'unit-tests', status: 'PASS' }, { gate: 'security', status: 'PASS' }, { gate: 'visual-qa', status: 'PASS' }], pending: [], previewCount: 1, tokens: { quality: 'MEASURED', basis: 'repository-folder', days: 90, shared: 0, value: null }, checkedAt: ago(2), planLocked: true, updatedAt: ago(2) };
+  const notesDetail = { allBlockers: nBlock, gates: nGates, team: ['android-developer', 'qa-tester', 'code-reviewer', 'security-reviewer', 'tech-writer'].map((a, i) => ({ agent: a, planned: true, attestedOn: i === 2 ? ['code-review'] : i === 3 ? ['security'] : [] })),
+    approvals: [{ id: 'A-demo-0011', kind: 'acceptance', title: dtx('Real app checked on a phone', 'Skutočná appka skontrolovaná na telefóne'), status: 'APPROVED', created: ago(5), decidedAt: ago(4), decidedVia: 'gui' }],
+    artifacts: [{ gate: 'package', kind: 'package', path: 'app/build/outputs/apk/release/notes-1.4.0.apk', bytes: 8423412, sha256: 'a41c6e0d5b8e2f93d7c1a06b4e5f7a82c9d3e1f0b6a45c78d2e9f301a5b6c7d8', status: 'PASS' }, { gate: 'unit-tests', kind: 'report', path: 'app/build/reports/tests/index.html', bytes: 214310, sha256: '41ad9c3e7b2f5a60c8d1e4f7a9b3c5d2e6f80a1b4c7d9e2f3a5b6c8d0e1f2a3b', status: 'PASS' }],
+    history: [rec('checksums', ago(2.1), { durationMs: 2100 }), rec('package', ago(2.4), { durationMs: 96000, argv: ['./gradlew', 'assembleRelease'], logTail: 'BUILD SUCCESSFUL in 1m 36s\n42 actionable tasks: 8 executed, 34 up-to-date' }), rec('unit-tests', ago(3), { durationMs: 58000, testCount: 142, argv: ['./gradlew', 'testDebugUnitTest'], logTail: '142 tests completed, 0 failed\nBUILD SUCCESSFUL in 58s' }), rec('build', ago(3.2), { durationMs: 74000, argv: ['./gradlew', 'assembleDebug'], logTail: 'BUILD SUCCESSFUL in 1m 14s' })],
+    env: { host: 'darwin', ok: true, results: [{ id: 'jdk', found: true, version: '17.0.9', required: true }, { id: 'android-sdk', found: true, version: '34', required: true }, { id: 'gradle', found: true, version: '8.5', required: true }], missing: [] }, hasRev: true };
+  // ---- Customer portal: blocked (build failed, tests out of date, the review was not attested, two approvals wait)
+  const pGates = [G('requirements', 'CODE', 'mandatory', 'PASS', { evidenceType: 'declared', writer: 'gate-set' }), G('architecture', 'CODE', 'mandatory', 'PASS', { evidenceType: 'declared', writer: 'gate-set' }), G('environment', 'CODE', 'mandatory', 'PASS', { evidenceType: 'env-probe', writer: 'env-probe' }),
+    G('build', 'CODE', 'mandatory', 'FAIL', { weight: 3, reason: 'exit-code', text: TXT.exit, evidenceType: 'local-build', writer: 'exec-runner' }), G('unit-tests', 'CODE', 'mandatory', 'STALE', { weight: 3, reason: 'stale', text: TXT.stale, evidenceType: 'local-build', writer: 'exec-runner' }),
+    G('code-review', 'CODE', 'mandatory', 'MISSING', { weight: 2, reason: 'no-record', text: dtx('no result recorded yet', 'zatiaľ nie je zapísaný výsledok') }), G('docs', 'CODE', 'mandatory', 'MISSING', { reason: 'no-record', text: dtx('no result recorded yet', 'zatiaľ nie je zapísaný výsledok') }),
+    G('security', 'CODE', 'mandatory', 'UNVERIFIED', { weight: 2, reason: 'not-attested', text: TXT.att, evidenceType: 'agent-review', writer: 'gate-set' }), G('visual-qa', 'CODE', 'mandatory', 'MISSING', { weight: 2, reason: 'preview-approval-is-not-acceptance', text: TXT.prev }),
+    G('design-review', 'CODE', 'mandatory', 'MISSING', { reason: 'no-record', text: dtx('no result recorded yet', 'zatiaľ nie je zapísaný výsledok') }),
+    G('package', 'DELIVERY', 'mandatory', 'MISSING', { weight: 2, reason: 'no-record', text: dtx('no result recorded yet', 'zatiaľ nie je zapísaný výsledok') }), G('checksums', 'DELIVERY', 'mandatory', 'MISSING', { reason: 'no-record', text: dtx('no result recorded yet', 'zatiaľ nie je zapísaný výsledok') }),
+    G('release', 'DELIVERY', 'mandatory', 'MISSING', { weight: 2, reason: 'no-release-approval', text: TXT.noRel }),
+    ...['sbom', 'licences', 'rollback', 'handover'].map((g) => G(g, 'DELIVERY', 'mandatory', 'BLOCKED', { reason: 'tool-not-yet-available', text: TXT.tool }))];
+  const pBlock = pGates.filter((g) => g.state === 'mandatory' && g.status !== 'PASS').map((g) => ({ gate: g.gate, status: g.status, reason: g.reason, text: g.text }));
+  const pending = [{ id: 'A-demo-0004', kind: 'plan', title: dtx('Plan for Customer portal (demo)', 'Plán pre Zákaznícky portál (ukážka)'), created: ago(3) }, { id: 'A-demo-0005', kind: 'design', title: dtx('Preview p-002: Sign-in screen', 'Náhľad p-002: Prihlasovacia obrazovka'), created: ago(5) }];
+  const portal = { id: DEMO_PRODUCTS[0].id, name: DEMO_PRODUCTS[0].name, targets: ['web'], version: '0.8.2-rc1', phase: 'verification', status: 'active', level: 'L3', ui: true, state: 'none', codeVerified: false, deliveryReady: false, score: 31, blockers: pBlock.filter((b) => ['FAIL', 'BLOCKED'].includes(b.status)).concat(pBlock.filter((b) => !['FAIL', 'BLOCKED'].includes(b.status))).slice(0, 3), blockerCount: pBlock.length, notes: [{ id: 'plan-not-locked', text: dtx('The plan is not locked yet: the level and the commands are not approved.', 'Plán ešte nie je uzamknutý - úroveň a príkazy nie sú schválené.') }], integrity: { status: 'ok' },
+    gates: [{ gate: 'build', status: 'FAIL' }, { gate: 'unit-tests', status: 'STALE' }, { gate: 'security', status: 'UNVERIFIED' }, { gate: 'design-review', status: 'MISSING' }], pending, previewCount: 3, tokens: { quality: 'MEASURED', basis: 'repository-folder', days: 90, shared: 1, value: 212000 }, checkedAt: ago(1), planLocked: false, updatedAt: ago(1) };
+  const portalDetail = { allBlockers: pBlock, gates: pGates, team: ['backend-developer', 'ui-designer', 'qa-tester', 'security-reviewer'].map((a) => ({ agent: a, planned: true, attestedOn: [] })),
+    approvals: pending.map((a) => ({ ...a, status: 'PENDING', decidedAt: null, decidedVia: null })),
+    artifacts: [{ gate: 'build', kind: 'artifact', path: 'dist/portal-0.8.2-rc1.zip', bytes: 3942010, sha256: '9c1e5f7a3b2d4c6e8f0a1b3d5e7f9a2c4e6b8d0f1a3c5e7b9d2f4a6c8e0b07a1', status: 'FAIL' }],
+    history: [rec('build', ago(1.2), { verdict: 'FAIL', exitCode: 1, reason: 'exit-code', durationMs: 18000, argv: ['npm', 'run', 'build'], logTail: 'error TS2322: Type string is not assignable to type number.\nsrc/orders/list.ts(42,7)\nnpm ERR! code 1' }), rec('unit-tests', ago(6), { durationMs: 33000, testCount: 87, argv: ['npm', 'test'], logTail: '# tests 87\n# pass 87\n# fail 0' })],
+    env: { host: 'darwin', ok: true, results: [{ id: 'node', found: true, version: '22.14.0', required: true }, { id: 'npm', found: true, version: '10.9.2', required: true }], missing: [] }, hasRev: true };
+  return { products: [{ card: portal, detail: portalDetail }, { card: notesApp, detail: notesDetail }] };
+}
+
 const AGENTS = [
   ['solution-architect', 'opus', 'Read, Grep, Glob, Bash, Write, Edit', 'Designs the solution and the plan before implementation.'],
   ['business-analyst', 'opus', 'Read, Grep, Glob, Write, Edit', 'Turns requests into requirements and acceptance criteria.'],

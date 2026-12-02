@@ -239,3 +239,20 @@ test('L2: an approval is single use - a second lock with the same approval is re
   assert.throws(() => S.lockCommands(p.id, { ...M.getApproval(a.id), consumedBy: undefined }), { code: 'APPROVAL_CONSUMED' }, 'the product remembers it even if the approval record lost the mark');
   assert.throws(() => M.approvalMarkConsumed(a.id, 'prd-00000000'), /already used/);
 });
+
+test('design stage (Extension 5): direction|final|baseline in the subject; final and baseline bind a rev and are gui-only; direction may come from the chat; other kinds refuse a stage', () => {
+  const p = newProduct(); const REV = 'ab12cd34ef56ab12cd34';
+  assert.equal(req('design', { productId: p.id, stage: 'direction' }).subject.stage, 'direction');
+  for (const st of ['final', 'baseline']) {
+    assert.match(msgOf(() => req('design', { productId: p.id, stage: st })), /version|rev/, st + ' without rev');
+    const a = req('design', { productId: p.id, stage: st, rev: REV }); assert.equal(a.subject.rev, REV);
+    assert.match(msgOf(() => M.approvalDecide(a.id, 'APPROVED', 'x', 'main-session', { via: 'chat', quote: 'yes' })), /only be decided in the Control Center/, st);
+    assert.equal(M.getApproval(a.id).status, 'PENDING'); assert.equal(M.approvalDecide(a.id, 'APPROVED', 'ok', 'owner', { via: 'gui' }).status, 'APPROVED');
+  }
+  const d = req('design', { productId: p.id, stage: 'direction' });
+  assert.match(msgOf(() => M.approvalDecide(d.id, 'APPROVED', 'x', 'main-session', { via: 'chat' })), /words|quote/i, 'chat direction needs the literal words');
+  assert.equal(M.approvalDecide(d.id, 'APPROVED', 'x', 'main-session', { via: 'chat', quote: 'take concept two' }).decidedVia, 'chat');
+  assert.ok(msgOf(() => req('design', { productId: p.id, stage: 'later' })), 'unknown stage');
+  assert.match(msgOf(() => req('plan', { productId: p.id, stage: 'direction' })), /design/);
+  assert.equal(req('design', { productId: p.id }).subject.stage, undefined, 'a plain preview approval stays stage-less and chat-capable');
+});

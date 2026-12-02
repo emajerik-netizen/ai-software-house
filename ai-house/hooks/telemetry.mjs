@@ -11,7 +11,7 @@ const GRAPHIFY_RE = /(?:^|[\s;&|(])(?:\S*[\\/])?graphify(?:\.exe|\.cmd)?\s+(quer
 // test runners (Extension 4 adds the platform ones: Gradle, .NET, Xcode, SwiftPM, Cargo). `(?:\b|^)` lets a path-led runner such as ./gradlew match at index 0.
 const TEST_RE = /(?:\b|^)(npm (?:run )?test|node --test|npx (?:playwright|vitest|jest)|pytest|gulp test|npx tsc --noEmit|npm run (?:typecheck|lint|test:\S+)|(?:\.?[\\/])?gradlew(?:\.bat)? (?:[\w:.-]+ )*?(?:[\w.-]*:)*(?:test|testDebugUnitTest)\b|gradle (?:[\w:.-]+ )*?(?:[\w.-]*:)*(?:test|testDebugUnitTest)\b|dotnet test\b|xcodebuild (?:\S+ )*?test\b|swift test\b|cargo test\b)/;
 // attestation (plan 2.3): only these mutating house.mjs subcommands are attested; reading commands never are
-const ATTEST_SUB = /^(?:gate set|exec (?:start|run)|preview add|product lock)$/;
+const ATTEST_SUB = /^(?:gate set|exec (?:start|run)|preview add|product lock|design (?:assess|handoff|finding (?:add|resolve)))$/; // Extension 5: design assess|handoff and design finding add|resolve (three words)
 const RECORD_RE = /^RECORD (\S{1,80}) ([0-9a-f]{32,64})\s*$/gm;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 
@@ -97,7 +97,8 @@ function attestedSubcommand(command) {
   if (/^(node|nodejs)(\.exe)?$/.test(bn(toks[i] || ''))) i++;
   const prog = bn(toks[i] || '');
   if (!(prog === 'house.mjs' || /^aih(\.cmd|\.ps1|\.mjs)?$/.test(prog))) return null;
-  const sub = (toks[i + 1] || '') + ' ' + (toks[i + 2] || '');
+  let sub = (toks[i + 1] || '') + ' ' + (toks[i + 2] || '');
+  if (toks[i + 1] === 'design' && toks[i + 2] === 'finding') sub += ' ' + (toks[i + 3] || '');
   return ATTEST_SUB.test(sub.trim()) ? sub.trim() : null;
 }
 const outText = (r) => (typeof r === 'string' ? r : [r?.stdout, r?.output].filter((x) => typeof x === 'string').join('\n'));

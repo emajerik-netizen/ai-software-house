@@ -10,7 +10,8 @@
 //   house.mjs item done <id> success|partial|fail|cancelled [--attempts N] [--escalation "<why>"] | item list
 //   house.mjs approval request <kind> "<title>" --reason ".." [--benefit ..] [--risks ..] [--scope ..] [--alternatives ..]
 //   house.mjs approval get <id> | approval list | approval record <id> APPROVED|REJECTED --via chat --quote ".."
-//   house.mjs approval request ... [--product <id> --rev <hex> --preview <id> --gate <g> --commands-hash <sha256> --plan-hash <sha256>]   (kinds plan|design|acceptance|signing|release are product-bound)
+//   house.mjs approval request ... [--product <id> --rev <hex> --preview <id> --gate <g> --commands-hash <sha256> --plan-hash <sha256> --stage direction|final|baseline]   (kinds plan|design|acceptance|signing|release are product-bound)
+//   house.mjs graphify doctor [--json] | install [--approval <id>] | setup [<dir>]   (graphify availability / approved install of PyPI graphifyy / project setup)
 //   house.mjs product init|status|list|set|export|lock|archive   (factory store; see lib/factory-cli.mjs)
 //   house.mjs progress --agent <name> <done>/<total> "<step>"   (an agent reports its step to the supervisor)
 //   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
@@ -105,8 +106,18 @@ if (cmd === 'dashboard') {
   await new Promise(() => {});
 }
 
+// Graphify helper (Extension 6): doctor | install (needs an approved `install` approval) | setup <dir>. Deterministic, llm:false; see lib/graphify-cli.mjs.
+if (cmd === 'graphify') {
+  const { graphifyCommand } = await import('../lib/graphify-cli.mjs');
+  const gout = []; let gcode;
+  try { gcode = await graphifyCommand({ sub, rest, out: gout, error: (m) => console.error(m) }); }
+  catch (e) { console.error(msg('cli.h.error', { msg: (e && e.message) || e })); process.exit(1); }
+  if (gout.length) console.log(gout.join('\n'));
+  process.exit(gcode || 0);
+}
+
 // Factory commands (Extension 4): product ..., approval record ..., stubs for later slices. Dispatched before the event scan / build().
-if (['product', 'team', 'env', 'exec', 'gate', 'readiness', 'preview'].includes(cmd) || (cmd === 'approval' && sub === 'record')) {
+if (['product', 'team', 'env', 'exec', 'gate', 'readiness', 'preview', 'design'].includes(cmd) || (cmd === 'approval' && sub === 'record')) {
   const { factoryCommand } = await import('../lib/factory-cli.mjs');
   const fout = []; let code;
   try { code = await factoryCommand({ cmd, sub, rest, out: fout, error: (m) => console.error(m), projectKey }); }
@@ -184,7 +195,7 @@ if (cmd === 'status') {
   } else if (sub === 'done') { const [iid, result] = rest; M.itemUpdate(iid, { result, attempts: flag('attempts'), escalation: flag('escalation') }, 'ceo'); out.push('OK ' + iid); }
   else if (sub === 'list') { for (const x of timeSavings(m).items.slice(0, 20)) out.push(`${x.id} ${x.level || '?'} ${x.result || 'running'} · ${x.title} · baseline ${x.baseline_ms ? Math.round(x.baseline_ms / 60e3) + ' min (' + x.baselineQ + ')' : 'N/A'} · delivery ${min(x.elapsed_ms)}`); }
 } else if (cmd === 'approval') {
-  if (sub === 'request') { const [kind, ...t] = rest; const a = M.approvalRequest({ kind, title: t.filter((x, i) => !x.startsWith('--') && !(t[i - 1] || '').startsWith('--')).join(' '), reason: flag('reason'), benefit: flag('benefit'), risks: flag('risks'), scope: flag('scope'), alternatives: flag('alternatives'), project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID, subject: { productId: flag('product'), rev: flag('rev'), previewId: flag('preview'), gate: flag('gate'), commandsHash: flag('commands-hash'), planHash: flag('plan-hash') } }); out.push(msg(M.approvalChannels(a.kind).includes('chat') ? 'cli.h.approval.chat' : 'cli.h.approval.nochat', { id: a.id })); }
+  if (sub === 'request') { const [kind, ...t] = rest; const a = M.approvalRequest({ kind, title: t.filter((x, i) => !x.startsWith('--') && !(t[i - 1] || '').startsWith('--')).join(' '), reason: flag('reason'), benefit: flag('benefit'), risks: flag('risks'), scope: flag('scope'), alternatives: flag('alternatives'), project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID, subject: { productId: flag('product'), rev: flag('rev'), previewId: flag('preview'), gate: flag('gate'), commandsHash: flag('commands-hash'), planHash: flag('plan-hash'), stage: flag('stage'), package: flag('package') } }); out.push(msg(M.approvalChannels(a.kind).includes('chat') && !(a.kind === 'design' && M.DESIGN_GUI_STAGES.includes(a.subject?.stage)) ? 'cli.h.approval.chat' : 'cli.h.approval.nochat', { id: a.id })); }
   else if (sub === 'get') { const a = manual().approvals.find((x) => x.id === rest[0]); out.push(a ? `${a.id} ${a.status}${a.decisionNote ? ' - ' + a.decisionNote : ''}` : 'does not exist'); }
   else { const v = approvalsView(m); out.push(`Pending: ${v.pending}`); for (const a of v.requests.slice(0, 15)) out.push(`  ${a.id} ${a.status} ${a.kind} · ${a.title}`); }
 } else if (cmd === 'progress') {

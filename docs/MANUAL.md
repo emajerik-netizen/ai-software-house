@@ -144,6 +144,7 @@ Commands below run as `node ~/.claude/ai-house/bin/house.mjs ...`.
 | `acceptance` | Control Center only | you checked the real app on the real device |
 | `release`, `signing`, `production`, `permissions` | Control Center only | these are never recorded from chat |
 | `advisor` (`fable` is still accepted) | Control Center or chat | permission to use a more expensive advisor |
+| `install` (needs `--package graphifyy`) | Control Center or chat | permission to install that one PyPI package with `house.mjs graphify install`; single use, valid 7 days |
 | `max-mode`, `mcp`, `architecture`, `destructive`, `migration`, `extra-usage`, `other` | Control Center or chat | as before |
 
 - The assistant is instructed to record a chat decision only with your literal words; this is not technically enforced (MANUAL-UNVERIFIED). A chat approval cannot lock custom commands.
@@ -226,6 +227,7 @@ What blocks each label:
 | package, checksums | ready for handover | assistant (`exec`) |
 | release approval | ready for handover | you, in the Control Center; it counts only for the current version |
 | sbom, licences, rollback, handover (L3/L4) | ready for handover | BLOCKED (tool-not-yet-available) until P2 |
+| design-direction, accessibility, design-quality (UI products; see section 12) | ready for handover only | design-director, pristupnost, you (direction, final approval) |
 | signing | nothing (optional) | you only, in the Control Center |
 | evidence chain broken | both | re-run the affected gates |
 
@@ -253,3 +255,31 @@ What blocks each label:
 - On Windows a lost background runner is not killed automatically (its process cannot be verified safely); on macOS/Linux it is killed only after its command line is verified.
 - CI evidence import (`gate import-ci`) is P2.
 - The readiness store is per machine (see section 10). The evidence is tamper-evident, not tamper-proof (see `SECURITY.md`).
+
+## 12. Design (Ext 5, E1)
+The design commands record and score UI work. Everything is derived from records, previews, approvals and attested agents; nothing is typed in by hand.
+
+**Commands** (`house.mjs design ...`, all take `--product <id>`): `init` (writes `design/DESIGN.md` and `DESIGN-DECISIONS.md` only), `status` (phase, 15 Definition-of-Done lines, gates, DQS), `score`, `check tokens|inventory|a11y-static`, `finding add|resolve|list`, `assess --mode assessment|direction|gate`, `handoff --screen <id>`. Previews carry `--artifact concept|wireframe|mockup|tokens|brand` (`preview add`).
+
+**Who may write.** Findings and assessments only from `design-director`, `qa-tester` and `pristupnost`; direction notes and gate statements only from the `design-director`; the author (`ui-designer`) and developers are refused. These commands are attested by the hook like `gate set`, so a finding or assessment counts only when the hook saw it come from that agent. A finding is closed only by a later attested resolve with new evidence.
+
+**Design Quality Score (DQS).** Two numbers are always shown separately. **Merané** (measured) = share of deterministic checks that passed (contrast pairs, static a11y, literal-colour scan), with coverage in percent. **Posúdenie AI** = rating 1-5 from an attested assessment with evidence, labelled "AI - subjektívne". The blended DQS appears only at 60 % coverage or more, otherwise "neúplné". The score is DERIVED, never stored.
+
+**Vision rule.** A visual, consistency, platform or responsive rating counts only when the assessment records a model that is KNOWN to see images: always pass `--model <id>`. A declared `--vision true` never raises an unknown model, and text evidence does not rescue a rating without vision; that part stays unrated and the owner reviews. The independent visual review (Definition of Done line 11) passes only for the `design-director` with vision, or an owner review.
+
+**Fixed inputs and ad-hoc runs.** The checks use the inputs fixed by the product: the token files (`design.systemPath` or `design/tokens`), `design/tokens/contrast-pairs.json` and `design/SCREENS.md`. A run with another `--file` / `--pairs` is recorded as ad hoc: it is shown, but never counts in the score or the gates, so it cannot clear a FAIL. A check with nothing to check (no images, no inputs) is N/A, not a pass. `inventory-complete` is a Definition-of-Done fact, not a measured usability check.
+
+**Changing the design settings.** After `design init` the platforms, profile, threshold and system path cannot be changed from the CLI by itself. `design init ... --claimed-by design-director` records a CHANGE that takes effect only once the hook attests the design-director; `design status` shows a note when the threshold is below the default. Only attested findings block `design-quality`; an unattested one is shown as unverified. A resolve needs newer evidence about that finding (a preview of the same screen, the same file, or a newer check record); an unattested resolve does not lock the finding, a later attested one closes it.
+
+**Exit codes.** `0` ok (a check with only passes or NOT RUN / N/A items, a derived status) · `1` refused (writer matrix, validation, evidence, a change without the design-director) or a check / handoff that FAILED · `2` usage error, or a browser check that arrives with phase V · `3` `status` / `score` only: the hash chain has a break. Every mutating command ends with `RECORD <recId> <nonce>` for the hook's attestation.
+
+**Gates.** `design-direction`, `accessibility`, `design-quality` are in the DELIVERY group: they block "pripravené na odovzdanie", never "kód overený" (build, tests, reviews). At L3+ they need the owner: the direction approval (stage `direction`, may be recorded from the chat with the owner's literal words) and the final approval (stage `final`, Control Center only, bound to the current version). A `baseline` approval (stage) is also Control Center only and bound to a version. `gate set` cannot satisfy them.
+
+**Not available yet.** Browser measurements (capture, keyboard and focus walk, touch targets, overflow, reduced motion, pixel diff and baselines) arrive in phase V: until then the accessibility gate (mandatory at L2 and above) stays BLOCKED with the plain reason and the hint "available in phase V" in the Factory tab; the owner can waive it with a Control Center N/A, and no browser check is reported as passed. Screen-reader checks are manual (owner).
+
+## 13. Graphify setup
+Graphify (PyPI package `graphifyy`, command `graphify`) is optional; the `graphify-setup` agent (light tier, Knowledge) and the deterministic commands below prepare it. None of them calls an LLM.
+- `house.mjs graphify doctor [--json]` - is `graphify` available (absolute path, version), which of uv / pipx / python exist, which install method would be used. Read-only.
+- `house.mjs graphify install` - only after you approved an `install` request: `house.mjs approval request install "Install graphify" --package graphifyy --reason "..."`, then decide in the Control Center or tell the assistant in the chat (it records your literal words). The tool prints the exact command first, then runs `uv tool install graphifyy`, else `pipx install graphifyy`, else `python -m pip install --user graphifyy` (Windows: `py -3 -m ...`) - no shell, no sudo, 5 minute timeout, redacted output - and confirms with `graphify --version`. If uv, pipx and python are all missing it stops (BLOCKED) and prints the official install hint; it never installs them itself. The approval is single use and is used up by the attempt itself (also when it fails; request a new one to retry), and it is valid for 7 days. The child process gets a PATH without relative, project, node_modules and temp folders.
+- `house.mjs graphify setup [<dir>]` - idempotent: creates `.graphifyignore` only when absent, adds `graphify-out/` to `.gitignore`, runs `graphify update .` (AST only) and lists the 5 biggest sources (a bundle or backup there belongs in `.graphifyignore`). `--claude` (opt-in) also runs `graphify claude install`, which writes `CLAUDE.md` and `.claude/settings.json` hooks; the changed files are printed. `--register-global` additionally runs graphify's global `graphify install` (writes outside the project; owner / main session only, denied for agents). Setup refuses the home folder, any ancestor of it and the filesystem root, and never writes through a symlink.
+- These commands write nothing to the factory store, so they print no `RECORD` line. Agents may run `doctor` and `setup`; a raw installer or runner for the package (`uvx`, `uv tool|pip|run|add`, `pipx`, `pip`, `python -m pip`, also `graphify` without the second y or a git+ URL) is denied for agents and asks you when the main session runs it.

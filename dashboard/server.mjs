@@ -26,7 +26,7 @@ let demoData = null;
 if (DEMO) {
   const dir = mkdtempSync(join(tmpdir(), 'aih-demo-'));
   const dd = await import('./demo-data.mjs');
-  dd.buildDemo(dir); demoData = { products: dd.DEMO_PRODUCTS, previews: dd.demoPreviews(), details: dd.demoApprovalDetails() };
+  dd.buildDemo(dir); demoData = { products: dd.DEMO_PRODUCTS, previews: dd.demoPreviews(), details: dd.demoApprovalDetails(), factory: dd.demoFactory() };
   process.env.AI_HOUSE_ROOT = dir; process.env.AI_HOUSE_AGENTS = join(dir, 'agents'); delete process.env.AI_HOUSE_LIB;
   process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } });
   process.on('SIGINT', () => process.exit(0)); process.on('SIGTERM', () => process.exit(0));
@@ -52,6 +52,8 @@ const STATIC = {
   '/agenti.css': ['agenti.css', 'text/css; charset=utf-8'],
   '/shell.js': ['shell.js', 'text/javascript; charset=utf-8'],
   '/preview-view.js': ['preview-view.js', 'text/javascript; charset=utf-8'],
+  '/factory-view.js': ['factory-view.js', 'text/javascript; charset=utf-8'],
+  '/factory.css': ['factory.css', 'text/css; charset=utf-8'],
   // Mission Control (E2-1): tokens, components, icons and navigation model (shared source for both control apps)
   '/mc/tokens.css': ['mc/tokens.css', 'text/css; charset=utf-8'],
   '/mc/mc.css': ['mc/mc.css', 'text/css; charset=utf-8'],
@@ -113,7 +115,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(r.status, r.headers); return res.end(r.body);
     }
     // demo mode is read-only; the ONLY allow-list: the preview list, ticket issue (synthetic mockups) and the review call (which answers "demo - read only")
-    const demoOk = (req.method === 'GET' && p === '/api/agents/previews') || (req.method === 'POST' && (p === '/api/agents/preview-ticket' || p === '/api/agents/preview-review'));
+    const demoOk = (req.method === 'GET' && ['/api/agents/previews', '/api/agents/factory', '/api/agents/factory-product'].includes(p)) || (req.method === 'POST' && (p === '/api/agents/preview-ticket' || p === '/api/agents/preview-review'));
     if (DEMO && (req.method !== 'GET' || p.startsWith('/api/agents/')) && !demoOk) return send(403, { error: E('demo') });
     if (req.method === 'GET' && p.startsWith('/api/agents/')) {
       if (!tokenOk(req.headers['x-aih-token'])) return send(403, { error: E('token') });
