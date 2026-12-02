@@ -1,6 +1,0 @@
-#!/bin/sh
-if [ "$1" = "--version" ]; then echo 8.0.100; exit 0; fi
-mkdir -p bin/Release/net8/publish
-echo EXE > bin/Release/net8/app.exe
-echo EXE > bin/Release/net8/publish/app.exe
-echo "fake dotnet $@"
