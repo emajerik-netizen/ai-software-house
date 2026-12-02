@@ -16,19 +16,27 @@ let M = null;
 const mg = async () => (M ||= await import(pathToFileURL(MANAGE).href));
 // server texts: ai-house/lib/messages/{en,sk}.json through lib/i18n.mjs (falls back to English keys when the library is not installed)
 let I18N = null;
+let WL = null; // i18n.withLanguage (pins the language for one request)
 export async function i18n() {
-  if (!I18N) { const f = LIB.replace(/analytics\.mjs$/, 'i18n.mjs'); try { const m = existsSync(f) ? await import(pathToFileURL(f).href) : null; I18N = m ? { t: m.t, lang: m.currentLanguage } : { t: (k) => k, lang: () => 'en' }; } catch { I18N = { t: (k) => k, lang: () => 'en' }; } }
+  if (!I18N) { const f = LIB.replace(/analytics\.mjs$/, 'i18n.mjs'); try { const m = existsSync(f) ? await import(pathToFileURL(f).href) : null; WL = m && m.withLanguage ? m.withLanguage : null; I18N = m ? { t: m.t, lang: m.currentLanguage } : { t: (k) => k, lang: () => 'en' }; } catch { I18N = { t: (k) => k, lang: () => 'en' }; } }
   return I18N;
 }
+// the client may ask for a language (the UI language of the host page, e.g. a vendored dashboard whose server config differs): ?lang=sk|en
+export async function i18nFor(lang) {
+  const base = await i18n(); if (lang !== 'sk' && lang !== 'en') return base;
+  return { t: (k, v) => base.t(k, v || {}, lang), lang: () => lang };
+}
+const langOf = (params) => { const l = params && params.get && params.get('lang'); return l === 'sk' || l === 'en' ? l : null; };
 let cache = { at: 0, key: '', data: null };
 let lastFresh = 0;
 let A = null;
 const TTL = 8000;
 
-export async function agentsData({ days = 30, fresh = false } = {}) {
+export async function agentsData(o = {}) { await i18n(); const l = o.lang === 'sk' || o.lang === 'en' ? o.lang : null; return WL && l ? WL(l, () => agentsDataInner(o)) : agentsDataInner(o); }
+async function agentsDataInner({ days = 30, fresh = false, lang: reqLang = null } = {}) {
   days = Math.min(Math.max(Number(days) || 30, 1), 365);
   if (fresh && Date.now() - lastFresh < 3000) fresh = false; if (fresh) lastFresh = Date.now();
-  const tt = await i18n(); const lang = tt.lang(); // the language is read per request: changing config.language takes effect without a restart
+  const tt = await i18nFor(reqLang); const lang = tt.lang(); // the language is read per request: changing config.language takes effect without a restart
   const ckey = days + ':' + lang;
   if (!fresh && cache.data && cache.key === ckey && Date.now() - cache.at < TTL) return cache.data;
   if (!existsSync(LIB)) return { available: false, reason: tt.t('dash.notInstalled') };
@@ -66,6 +74,7 @@ export async function agentsData({ days = 30, fresh = false } = {}) {
         const st = stats[r.agent_type]; const n = st ? st.done : 0;
         return { ...r, eta: n >= 3 && st.median_ms ? { typical_ms: st.median_ms, n, quality: 'ESTIMATED', basis: tt.t('dash.etaBasis') } : { typical_ms: null, n, quality: 'UNAVAILABLE', reason: n ? tt.t('dash.etaOnly', { n }) : tt.t('dash.etaNone') } };
       }),
+      groups: A.groupRunning(m.runs),
       recent: m.runs.filter((r) => r.status === 'COMPLETED').sort((a, b) => (a.finished < b.finished ? 1 : -1)).slice(0, 15),
     },
     org: { departments: configs.departments, people: configs.people, agents: configs.agents.map((a) => ({ ...a, stats: stats[a.id] })), builtIn: Object.values(stats).filter((s) => s.builtIn) },
@@ -139,16 +148,18 @@ export async function agentsAction(path, body, ctx = {}) {
   const result = await fn(body || {}, await mg(), ctx); cache = { at: 0, key: '', data: null };
   return { ok: true, result };
 }
-export async function agentsGet(path, params) {
+export async function agentsGet(path, params) { await i18n(); const l = langOf(params); return WL && l ? WL(l, () => agentsGetInner(path, params)) : agentsGetInner(path, params); }
+async function agentsGetInner(path, params) {
   const X = await mg();
   if (path === 'prompt') return X.agentPrompt(String(params.get('name') || ''));
   if (path === 'export') return X.exportConfig();
   if (path === 'previews') return previewsData(params);
-  if (path === 'factory') return factoryCtx().then(FA.factoryList);
-  if (path === 'factory-product') return factoryCtx().then((c) => FA.factoryProduct(c, String(params.get('id') || ''))).catch((e) => { throw safeErr(e); });
-  if (path === 'design-compare') return designCtx().then((c) => DA.designCompare(c, String(params.get('id') || ''))).catch((e) => { throw safeErr(e); });
-  if (path === 'design') return designCtx().then(DA.designList);
-  if (path === 'design-product') return designCtx().then((c) => DA.designProduct(c, String(params.get('id') || ''), params.get('days'))).catch((e) => { throw safeErr(e); });
+  const L = langOf(params);
+  if (path === 'factory') return factoryCtx(L).then(FA.factoryList);
+  if (path === 'factory-product') return factoryCtx(L).then((c) => FA.factoryProduct(c, String(params.get('id') || ''))).catch((e) => { throw safeErr(e); });
+  if (path === 'design-compare') return designCtx(L).then((c) => DA.designCompare(c, String(params.get('id') || ''))).catch((e) => { throw safeErr(e); });
+  if (path === 'design') return designCtx(L).then(DA.designList);
+  if (path === 'design-product') return designCtx(L).then((c) => DA.designProduct(c, String(params.get('id') || ''), params.get('days'))).catch((e) => { throw safeErr(e); });
   throw Object.assign(new Error('not found'), { code: 'INVALID' });
 }
 
@@ -158,8 +169,8 @@ let DEMO = false; let DEMO_DATA = null; let PV = null; let ST = null;
 // Factory tab (P1d): data functions live in factory-api.mjs; this builds their read-only context
 const FA = await import('./factory-api.mjs');
 const DA = await import('./design-api.mjs'); // Design Studio (E3): the same read-only context, with the demo design data in demo mode
-async function designCtx() { return { ...(await factoryCtx()), demo: DEMO && DEMO_DATA ? DEMO_DATA.design || null : null }; }
-async function factoryCtx() { return { lib: (n) => lib(n), mg, tt: await i18n(), analytics: async () => (A ||= await import(pathToFileURL(LIB).href)), demo: DEMO && DEMO_DATA ? DEMO_DATA.factory || null : null }; }
+async function designCtx(lang) { return { ...(await factoryCtx(lang)), demo: DEMO && DEMO_DATA ? DEMO_DATA.design || null : null }; }
+async function factoryCtx(lang) { return { lib: (n) => lib(n), mg, tt: await i18nFor(lang), analytics: async () => (A ||= await import(pathToFileURL(LIB).href)), demo: DEMO && DEMO_DATA ? DEMO_DATA.factory || null : null }; }
 // GET /api/agents/preview-image?product=&preview= -> { buf, sha256 } of a PNG (token + route checks are in server.mjs); throws { status, code } on any refusal
 export async function previewImage(product, preview) { return DA.compareImage(await designCtx(), String(product || ''), String(preview || '')); }
 export function setDemo(on, data) { DEMO = !!on; DEMO_DATA = data || null; }

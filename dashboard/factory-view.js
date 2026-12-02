@@ -69,7 +69,7 @@
   root.append(headBox, listBox, detailBox, live);
 
   async function api(path) {
-    const r = await fetch('/api/agents/' + path, { headers: { [host().tokenHeader || 'X-AIH-Token']: token() }, cache: 'no-store' });
+    const r = await fetch('/api/agents/' + path + (path.includes('?') ? '&' : '?') + 'lang=' + (window.AIH_LANG === 'sk' ? 'sk' : 'en'), { headers: { [host().tokenHeader || 'X-AIH-Token']: token() }, cache: 'no-store' });
     let j = {}; try { j = await r.json(); } catch { /* empty */ }
     if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status });
     return j;
@@ -90,17 +90,17 @@
   }
   function tableOf(list) {
     const rows = list.map((c) => h('tr', { class: c.id === S.sel ? 'sel' : null }, h('th', { scope: 'row', class: 'fa-rowh' }, h('button', { type: 'button', class: 'fa-link', 'data-fid': c.id, 'aria-pressed': String(c.id === S.sel), onclick: () => select(c.id) }, c.name)),
-      h('td', null, platformOf(c)), h('td', { class: 'mono' }, c.version || NA), h('td', null, c.phase ? chip(phaseName(c.phase), 'ac') : NA),
+      h('td', null, platformOf(c)), h('td', { class: 'mono mc-nw' }, c.version || NA), h('td', null, c.phase ? chip(phaseName(c.phase), 'ac') : NA),
       h('td', null, h('span', { class: 'fa-mini' }, (c.gates || []).map((g) => { const [t, cl, i] = stOf(g.status); return h('span', { class: 'fa-mg ' + cl }, ico(i), h('span', null, gateName(g.gate)), h('span', { class: 'mc-sr' }, ': ' + t)); }))),
-      h('td', null, c.deliveryReady ? chip(T('ready for handover'), 'ok', 'okc') : c.codeVerified ? chip(T('code verified'), 'ok', 'okc') : chip(T('not verified'), 'ln', 'circ')),
-      h('td', { class: 'mono' }, c.tokens && c.tokens.value != null ? fmtTok(c.tokens.value) : NA)));
+      h('td', null, c.deliveryReady ? chip(T('Ready'), 'ok', 'okc') : c.codeVerified ? chip(T('code verified'), 'ok', 'okc') : chip(T('not verified'), 'ln', 'circ')),
+      h('td', { class: 'mono mc-nw' }, c.tokens && c.tokens.value != null ? fmtTok(c.tokens.value) : NA)));
     return h('section', { class: 'mc-panel', 'aria-labelledby': 'fa-all-h' }, h('div', { class: 'fa-ph' }, h('h2', { id: 'fa-all-h' }, T('All products'))),
-      h('div', { class: 'mc-tblwrap' }, h('table', { class: 'mc-tbl' }, h('caption', { class: 'mc-sr' }, T('All products')),
+      h('div', { class: 'mc-tblwrap', role: 'region', tabindex: '0', 'aria-label': T('All products') + ' - ' + T('scrollable') }, h('table', { class: 'mc-tbl' }, h('caption', { class: 'mc-sr' }, T('All products')),
         h('thead', null, h('tr', null, [T('Product'), T('Platform'), T('Version'), T('Phase'), T('Gates'), T('Readiness'), T('Tokens')].map((x) => h('th', { scope: 'col' }, x)))), h('tbody', null, rows))));
   }
   function renderHead() {
     const n = S.list ? S.list.products.length : 0;
-    const seg = expert() ? h('div', { class: 'mc-seg', role: 'group', 'aria-label': T('View') }, [['cards', T('Cards'), 'grid'], ['table', T('Table'), 'checklist']].map(([k, label, i]) => h('button', { type: 'button', 'aria-pressed': String(S.view === k), onclick: () => { S.view = k; renderList(); renderHead(); } }, ico(i), label))) : null;
+    const seg = h('div', { class: 'mc-seg', role: 'group', 'aria-label': T('View') }, [['cards', T('Cards'), 'grid'], ['table', T('Table'), 'checklist']].map(([k, label, i]) => h('button', { type: 'button', 'aria-pressed': String(S.view === k), onclick: () => { S.view = k; renderList(); renderHead(); } }, ico(i), label)));
     headBox.replaceChildren(h('div', { class: 'mc-page-h' }, h('div', null, h('h1', null, T('Factory')), h('p', { class: 'mc-sub' }, T('Products, phases and readiness for handover') + ' · ' + TP('1 product', '{0} products', n))), seg));
   }
   function renderList() {
@@ -109,7 +109,7 @@
     const list = (S.list && S.list.products) || [];
     if (!list.length) { listBox.replaceChildren(h('div', { class: 'mc-panel fa-empty' }, h('p', { role: 'status' }, T('No product yet. When you ask for a new app, the product appears here.')))); return; }
     const cards = h('ul', { class: 'fa-cards', 'aria-label': T('Products') }, list.map((c) => h('li', null, cardBtn(c))));
-    listBox.replaceChildren(...[cards, S.view === 'table' && expert() ? tableOf(list) : null].filter(Boolean));
+    listBox.replaceChildren(S.view === 'table' ? tableOf(list) : cards);
     if (focus) { const el = listBox.querySelector('[data-fid="' + focus + '"]'); if (el) el.focus({ preventScroll: true }); }
   }
 
@@ -154,7 +154,7 @@
   function approvalsBlock(d) {
     const pend = d.pending || []; const all = d.approvals || [];
     return h('section', { class: 'mc-panel fa-sec', 'aria-labelledby': 'fa-ap-h' }, h('div', { class: 'fa-ph' }, h('h3', { id: 'fa-ap-h' }, T('Approvals'), pend.length ? h('span', { class: 'fa-cnt' }, String(pend.length)) : null),
-      pend.length && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => window.AIH_NAVIGATE('schvalenia') }, T('Open approvals')) : null),
+      pend.length && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => window.AIH_NAVIGATE('schvalenia') }, ico('shield'), T('Open approvals')) : null),
       listOf(pend.map((a) => [chip(KIND[a.kind] || a.kind || NA, 'wa', 'okc'), ' ', a.title || a.id]), T('No approval is waiting.')),
       expert() && all.length ? h('details', { class: 'ag-det' }, h('summary', null, TF('History of approvals ({0})', all.length)), h('div', { class: 'ag-det-b' }, listOf(all.map((a) => [chip(a.status || NA, a.status === 'APPROVED' ? 'ok' : a.status === 'PENDING' ? 'wa' : 'ln'), ' ', (KIND[a.kind] || a.kind || '') + ': ' + (a.title || a.id) + (a.decidedVia ? ' · ' + a.decidedVia : '')]), ''))) : null);
   }
@@ -188,7 +188,7 @@
     const team = d.team || [];
     const teamL = team.length ? h('ul', { class: 'fa-list' }, team.map((m) => h('li', null, h('b', null, m.agent), ' ', m.planned ? chip(T('in the plan'), 'ln') : null, ' ', (m.attestedOn || []).length ? T('confirmed for') + ' ' + m.attestedOn.map(gateName).join(', ') : null))) : h('p', { class: 'mc-why' }, T('No team recorded yet.'));
     return h('section', { class: 'mc-panel fa-sec fa-adv', 'aria-labelledby': 'fa-adv-h' }, h('div', { class: 'fa-ph' }, h('h3', { id: 'fa-adv-h' }, T('For advanced users'))),
-      h('div', { class: 'fa-advb' }, h('h4', null, T('Evidence per gate')), evT, h('h4', null, T('Build and test history')), histL, h('div', { class: 'fa-cols' }, h('div', null, h('h4', null, T('Team')), teamL), h('div', null, h('h4', null, T('Environment')), envL))));
+      h('div', { class: 'fa-advb' }, h('details', { class: 'ag-det fa-ev' }, h('summary', null, T('Evidence per gate')), h('div', { class: 'ag-det-b' }, evT)), h('h4', null, T('Build and test history')), histL, h('div', { class: 'fa-cols' }, h('div', null, h('h4', null, T('Team')), teamL), h('div', null, h('h4', null, T('Environment')), envL))));
   }
   function renderDetail() {
     const d = S.detail; const c = ((S.list && S.list.products) || []).find((x) => x.id === S.sel);

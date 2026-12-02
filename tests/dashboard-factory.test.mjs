@@ -119,3 +119,16 @@ test('readiness texts follow the state (view source): the positive sentences are
   assert.match(js, /d\.deliveryReady \? T\('Everything needed for handover is in place\.'\)/);
   assert.ok(!/T\('Readiness'\) \+ ' 1'/.test(js));
 });
+
+// E5 round 2 (#1): the client asks for its UI language (?lang=sk) - the server config language (en here) must not leak into reasons / hints / notes.
+const EN_REASONS = ['the command failed', 'does not exist yet', 'no result recorded yet', 'out of date', 'you have not approved the release', 'an open critical design defect', 'Run: house.mjs', 'non-zero exit code'];
+test('?lang=sk renders Factory + Design API reasons, hints and notes in Slovak although the server config is en', async () => {
+  const en = (await get(live, tokL, 'factory-product?id=' + pa.id)).text; assert.ok(/failed/i.test(en), 'without ?lang the config language (en) is used');
+  for (const p of ['factory?lang=sk', 'factory-product?id=' + pa.id + '&lang=sk', 'design?lang=sk', 'design-product?id=' + pa.id + '&lang=sk']) {
+    const r = await get(live, tokL, p); if (r.status !== 200) continue; // a non-UI product may have no design view
+    for (const s of EN_REASONS) assert.ok(!r.text.includes(s), p + ' must not contain "' + s + '"');
+  }
+  const sk = JSON.parse((await get(live, tokL, 'factory-product?id=' + pa.id + '&lang=sk')).text);
+  assert.ok(sk.allBlockers.length > 0 && sk.allBlockers.every((b) => b.text === null || /[áäčďéíĺľňóôŕšťúýž]|nie|bol|chýba|zatiaľ|ešte/i.test(b.text)), 'blocker texts are Slovak');
+  assert.equal((await get(live, tokL, 'factory?lang=xx')).status, 200, 'an unknown language is ignored');
+});

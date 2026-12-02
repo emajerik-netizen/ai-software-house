@@ -164,3 +164,12 @@
   .cm-prov, .cm-frame { border: 1px solid CanvasText; }
   .cm-ring { border-color: Highlight; }
 }
+.cm-filters > summary { cursor: pointer; min-height: 32px; display: inline-flex; align-items: center; font-size: .8125rem; color: var(--mc-text-2); font-weight: 600; }
+.cm-filters[open] > summary { margin-bottom: 8px; }
+
+/* E5 r4 N10: rows with actions - actions always in one right column, text clamped to 2 lines */
+.ds-list > li { flex-wrap: nowrap; align-items: center; }
+.ds-list > li > .ds-txt { flex: 1 1 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+.ds-list > li > :not(.ds-txt) { flex: none; }
+.ds-list > li > .mc-btn, .ds-list > li > .btn { margin-left: auto; }
+@media (max-width: 720px) { .ds-list > li { flex-wrap: wrap; } .ds-list > li > .ds-txt { flex: 1 1 100%; order: 3; } }

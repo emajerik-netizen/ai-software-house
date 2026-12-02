@@ -85,7 +85,7 @@ Every metric carries a quality label:
 | Tool found on this computer (version, path) | **MEASURED** | `env` probe; nothing is installed |
 | Agent review (code-review, security, design-review) | **ATTESTED** | `gate set --type agent-review`; the hook confirms the agent identity, the content is the agent's claim |
 | Declared document (requirements, architecture, docs) | **MEASURED** for the file (SHA-256 re-checked); **the content is not verified** | `gate set --type declared --ref` |
-| Owner decisions (acceptance, release, design, N/A) | **MANUAL** | Control Center only, each stored with its channel |
+| Owner decisions (acceptance, release, design, N/A) | **MANUAL** | Control Center or chat (with the owner's quote), each stored with its channel |
 | Gate state (valid, stale, failed, missing, not applicable) | **DERIVED** | computed from the records, the approvals and the rev |
 | Readiness labels "kód overený" and "pripravené na odovzdanie" | **DERIVED** | from the gate states and rules in `factory/gates.json` |
 | Readiness score (%) | **DERIVED** | `round(100 · Σ weight · state / Σ weight)`; the weights are in `factory/gates.json` (state: 1 valid and fresh, 0.5 valid but stale, 0 otherwise; not-applicable gates are left out) |

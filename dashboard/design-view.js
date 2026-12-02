@@ -77,7 +77,7 @@
   const root = h('div', { class: 'ds-root' });
   const headBox = h('div'), tabsBox = h('div'), content = h('div', { class: 'ds-content' });
   const live = h('div', { class: 'mc-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
-  root.append(tabsBox, headBox, content, live); // the tab strip sits directly under the toolbar, as in prototype 04
+  root.append(headBox, tabsBox, content, live); // E5 r4 N10: the tab strip sits below the page header, as in Organizácia / Live
   const orig = window.AIH_VIEWS && window.AIH_VIEWS.nahlad; // the Control Center's own preview tab (agenti.js + preview-view.js): shown as the "Previews" sub-view
   const products = () => (S.list && S.list.products) || [];
   const card = () => products().find((x) => x.id === S.sel) || null;
@@ -86,7 +86,7 @@
   const visibleViews = () => views().filter((v) => expert() || v[2]);
 
   async function api(path) {
-    const r = await fetch('/api/agents/' + path, { headers: { [host().tokenHeader || 'X-AIH-Token']: token() }, cache: 'no-store' });
+    const r = await fetch('/api/agents/' + path + (path.includes('?') ? '&' : '?') + 'lang=' + (window.AIH_LANG === 'sk' ? 'sk' : 'en'), { headers: { [host().tokenHeader || 'X-AIH-Token']: token() }, cache: 'no-store' });
     let j = {}; try { j = await r.json(); } catch { /* empty */ }
     if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status });
     return j;
@@ -98,12 +98,13 @@
   const sec = (id, title, right, ...body) => h('section', { class: 'mc-panel ds-sec', 'aria-labelledby': id }, h('div', { class: 'ds-ph' }, h('h2', { id }, title), right || null), ...body);
   const empty = (text) => h('p', { class: 'mc-why ds-pad', role: 'status' }, text);
   const sevCounts = (f) => [['critical', f.openCritical], ['major', f.openMajor], ['minor', f.openMinor]].filter((x) => x[1] > 0).map(([k, n]) => { const [t, c, i] = SEV[k]; return chip(n + ' × ' + t, c, i); });
+  // one plain sentence (E5 m10); the measured / AI split is in the tooltip and in the Design quality tab
   function dqsLine(c) {
     const d = c.dqs; if (!d) return NA;
     const b = d.blended;
-    if (!b.complete) return T('Design quality: incomplete') + ' · ' + T('Measured') + ' ' + score(d.measured.value) + ' · ' + T('AI assessment – subjective') + ' ' + score(d.assessed.value);
-    return T('Design quality') + ': ' + score(b.value) + ' / 100 · ' + T('Measured') + ' ' + score(d.measured.value) + ' · ' + T('AI assessment – subjective') + ' ' + score(d.assessed.value);
+    return b.complete ? TF('Design quality: {0} of 100', score(b.value)) : T('Design quality cannot be confirmed yet - some checks are still missing.');
   }
+  const dqsTip = (c) => { const d = c.dqs; return d ? T('Measured') + ' ' + score(d.measured.value) + ' · ' + T('AI assessment – subjective') + ' ' + score(d.assessed.value) : ''; };
   const reasonOf = (line, d) => {
     const gateOf = { direction: 'design-direction', a11y: 'accessibility' }[line.id];
     const g = gateOf && d && (d.gates || []).find((x) => x.gate === gateOf);
@@ -147,7 +148,7 @@
     return h('button', { type: 'button', class: 'ds-card', 'aria-pressed': String(c.id === S.sel), 'data-pid': c.id, onclick: () => select(c.id) },
       h('span', { class: 'ds-card-h' }, h('span', { class: 'ds-ico' }, ico('layers')), h('span', { class: 'ds-card-t' }, h('b', null, c.name), h('small', null, platformOf(c) + ' · ' + (c.version || NA))), chip((PHASES.find((p) => p[0] === c.designPhase) || [0, NA])[1], 'ac')),
       c.error ? chip(T('Could not be read'), 'er', 'warn') : [
-        h('span', { class: 'ds-q' }, dqsLine(c)),
+        h('span', { class: 'ds-q', title: dqsTip(c) || null }, dqsLine(c)),
         gates.length ? h('span', { class: 'ds-mini' }, gates.map((g) => { const [t, cl, i] = stOf(g.status); return h('span', { class: 'ds-mg ' + cl }, ico(i), h('span', null, GATE[g.gate] || g.gate), h('span', { class: 'mc-sr' }, ': ' + t)); })) : null,
         h('span', { class: 'ds-chips' }, c.findings && c.findings.open ? chip(TP('1 open finding', '{0} open findings', c.findings.open), 'wa', 'warn') : chip(T('No open finding'), 'ok', 'okc'),
           c.pending && c.pending.length ? chip(TP('1 approval waiting', '{0} approvals waiting', c.pending.length), 'wa', 'okc') : null)]);
@@ -177,13 +178,13 @@
   }
   function findingsBlock(d) {
     const f = d.findings || {}; const parts = sevCounts(f);
-    return sec('ds-fn-h', T('Open findings'), h('button', { type: 'button', class: 'mc-btn sm', onclick: () => setView('nalezy', true) }, T('Show the findings')),
+    return sec('ds-fn-h', T('Open findings'), h('button', { type: 'button', class: 'mc-btn sm', onclick: () => setView('nalezy', true) }, ico('list'), T('Show the findings')),
       h('div', { class: 'ds-pad ds-chips' }, f.open ? [parts, f.openUnverified ? chip(TP('1 not verified', '{0} not verified', f.openUnverified), 'wa', 'info') : null] : chip(T('No open finding'), 'ok', 'okc'), f.resolved ? chip(TP('1 resolved', '{0} resolved', f.resolved), 'ln', 'okc') : null));
   }
   function approvalsBlock(d) {
     const pend = d.pending || [];
-    return sec('ds-ap-h', T('Design approvals'), pend.length && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => window.AIH_NAVIGATE('schvalenia') }, T('Open approvals')) : null,
-      pend.length ? h('ul', { class: 'ds-list' }, pend.map((a) => h('li', null, chip(STAGE[a.stage] || a.stage, 'wa', 'okc'), h('span', { class: 'ds-txt' }, a.title || a.id), a.previewId ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(a.previewId) }, T('Open the preview') + ' ' + a.previewId) : null))) : empty(T('No design approval is waiting.')));
+    return sec('ds-ap-h', T('Design approvals'), pend.length && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => window.AIH_NAVIGATE('schvalenia') }, ico('shield'), T('Open approvals')) : null,
+      pend.length ? h('ul', { class: 'ds-list' }, pend.map((a) => h('li', null, chip(STAGE[a.stage] || a.stage, 'wa', 'okc'), h('span', { class: 'ds-txt' }, a.title || a.id), a.previewId ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(a.previewId) }, ico('img'), T('Open the preview') + ' ' + a.previewId) : null))) : empty(T('No design approval is waiting.')));
   }
   function teamBlock(d) {
     const team = d.team || [];
@@ -196,9 +197,10 @@
     return sec('ds-ar-h', T('Concepts and designs'), h('span', { class: 'mc-why' }, TP('1 item', '{0} items', pv.total || 0)),
       rows.length ? h('ul', { class: 'ds-list' }, rows.map(([k, x]) => h('li', null, provChip(), h('span', { class: 'ds-txt' }, h('b', null, x.title || NA), ' ', h('span', { class: 'mc-why' }, [k === 'concept' ? T('Concept') : T('Mockup'), x.direction, x.screen].filter(Boolean).join(' · '))),
         x.status ? chip(({ draft: T('Draft'), 'in-review': T('Waiting for your decision'), approved: T('Approved'), 'changes-requested': T('Changes requested'), rejected: T('Rejected') })[x.status] || x.status, x.status === 'approved' ? 'ok' : 'ln') : null,
-        x.id && k === 'mockup' ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(x.id) }, T('Open the preview')) : null))) : empty(T('No concept or design has been added yet.')),
+        x.id && k === 'mockup' ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(x.id) }, ico('img'), T('Open the preview')) : null))) : empty(T('No concept or design has been added yet.')),
       h('p', { class: 'mc-why ds-pad' }, T('Every image here is a design (mockup), not a screenshot of the real app.')));
   }
+  const evQuality = (ev) => { const qs = [...new Set(Object.values(ev.quality || {}).map((x) => QUALITY[x] || NA))]; return qs.length === 1 ? qs[0] : qs.join(' / '); };
   function utilisationBlock(d) {
     if (!expert()) return null; const u = d.utilisation; if (!u) return null;
     const rows = (u.agents || []).map((a) => h('tr', null, h('th', { scope: 'row' }, AGENT[a.agent] || a.agent), h('td', { class: 'mono' }, a.runs == null ? NA : String(a.runs)), h('td', { class: 'mono' }, fmtTok(a.tokens)), h('td', { class: 'mono' }, fmtDur(a.avgMs)), h('td', null, a.lastRun ? fmtWhen(a.lastRun) : NA)));
@@ -207,7 +209,7 @@
       h('div', { class: 'mc-tblwrap' }, h('table', { class: 'mc-tbl' }, h('caption', { class: 'mc-sr' }, T('Design agents at work')),
         h('thead', null, h('tr', null, [T('Agent'), T('Runs'), T('Tokens'), T('Average time per run'), T('Last run')].map((x) => h('th', { scope: 'col' }, x)))), h('tbody', null, rows))),
       h('p', { class: 'mc-why ds-pad' }, T('All projects together. A dash means the activity log has no data.')),
-      ev ? h('div', { class: 'ds-pad' }, h('h3', { class: 'ds-h3' }, T('Design events of this project')), h('ul', { class: 'ds-evs' }, Object.entries(EVT).map(([k, label]) => h('li', null, h('span', null, label), h('b', { class: 'mono' }, String(ev.counts[k] == null ? NA : ev.counts[k])), chip(QUALITY[ev.quality[k]] || NA, 'ln'))))) : h('p', { class: 'mc-why ds-pad' }, T('No design event was recorded for this project yet.')));
+      ev ? h('div', { class: 'ds-pad' }, h('div', { class: 'ds-ph' }, h('h3', { class: 'ds-h3' }, T('Design events of this project')), chip(evQuality(ev), 'ln')), h('ul', { class: 'ds-evs' }, Object.entries(EVT).map(([k, label]) => h('li', null, h('span', null, label), h('b', { class: 'mono' }, String(ev.counts[k] == null ? NA : ev.counts[k])))))) : h('p', { class: 'mc-why ds-pad' }, T('No design event was recorded for this project yet.')));
   }
   function renderOverview() {
     const list = products();
@@ -223,7 +225,7 @@
 
   // ---------------------------------------------------------------- Findings
   function evidenceCell(e) {
-    if (e.previewId) return h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(e.previewId) }, T('Preview') + ' ' + e.previewId);
+    if (e.previewId) return h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(e.previewId) }, ico('img'), T('Preview') + ' ' + e.previewId);
     if (e.recId) return h('span', { class: 'mono ds-id' }, T('Record') + ' ' + e.recId);
     if (e.file) return h('span', { class: 'mono ds-id' }, e.file);
     return NA;

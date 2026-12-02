@@ -41,7 +41,7 @@
 
   // ---- data access
   async function apiJson(path) {
-    const r = await fetch('/api/agents/' + path, { headers: { [host().tokenHeader || 'X-AIH-Token']: token() }, cache: 'no-store' });
+    const r = await fetch('/api/agents/' + path + (path.includes('?') ? '&' : '?') + 'lang=' + (window.AIH_LANG === 'sk' ? 'sk' : 'en'), { headers: { [host().tokenHeader || 'X-AIH-Token']: token() }, cache: 'no-store' });
     let j = {}; try { j = await r.json(); } catch { /* empty */ }
     if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status });
     return j;
@@ -221,7 +221,7 @@
           : cap.baseline === 'pending' ? h('p', null, T('The owner has not decided yet. The decision is made in the Approvals tab, never in the chat.'))
             : cap.baseline === 'rejected' ? h('p', null, T('The owner rejected this capture as a baseline.'))
               : h('p', null, T('This capture is not a baseline. A baseline is requested with a command and approved by the owner in the Approvals tab (this view writes nothing).')),
-        cap.baseline === 'pending' && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => window.AIH_NAVIGATE('schvalenia') }, T('Open approvals')) : null,
+        cap.baseline === 'pending' && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => window.AIH_NAVIGATE('schvalenia') }, ico('shield'), T('Open approvals')) : null,
         cap.baseline === 'none' || cap.baseline === 'unknown' ? h('code', { class: 'mono cm-cmd' }, 'house.mjs design visual baseline-request --product ' + C.pid + ' --preview ' + cap.id) : null));
   }
 
@@ -255,10 +255,12 @@
       s.versions.length ? select(T('Version'), s.cap ? s.cap.id : '', s.versions.map((c) => [c.id, 'v' + c.iteration + ' · ' + when(c.ts) + ' · ' + c.id + (c.baseline === 'approved' ? ' · ' + T('baseline') : '')]), (v) => { C.version = v; paint(); }) : null,
       s.cap ? select(T('Reference'), s.ref, s.opts, (v) => { C.ref = v; paint(); }) : null,
       s.cap ? seg(T('Mode'), 'md', C.mode, MODES, (v) => { C.mode = v; say(T('Showing') + ': ' + (MODES.find((m) => m[0] === v) || [0, v])[1]); }) : null);
+    // filters in a disclosure (open on wide screens, closed on a phone) so the picture comes first (E5 m9)
+    const filters = h('details', { class: 'cm-filters', open: C.fOpen == null ? window.innerWidth >= 720 : C.fOpen, ontoggle: (e) => { C.fOpen = e.target.open; } }, h('summary', null, T('Filters')), controls);
     const body = s.cap ? modeBody(s) : [h('p', { class: 'mc-why ds-pad', role: 'status' }, T('There is no real screenshot of this screen yet, so nothing can be compared.'),
       s.sc.mockups.length ? [' ', T('Only designs exist for it: open them in the Previews view.')] : null)];
     const note = s.htmlOnly && !s.opts.some((o) => o[0].startsWith('m:')) ? h('p', { class: 'mc-why ds-pad' }, T('The design of this screen is HTML. It opens in the Previews view; only picture (PNG) designs can be laid over a screenshot.')) : null;
-    root.replaceChildren(h('section', { class: 'mc-panel ds-sec', 'aria-labelledby': 'cm-h' }, title, h('div', { class: 'ds-pad cm-body' }, controls, ...body), note,
+    root.replaceChildren(h('section', { class: 'mc-panel ds-sec', 'aria-labelledby': 'cm-h' }, title, h('div', { class: 'ds-pad cm-body' }, filters, ...body), note,
       h('p', { class: 'mc-why ds-pad' }, T('Every image here shows its origin above it. A design is a plan, a real screenshot is the running app. Screenshots are shown from synthetic data declared by the person who made them; this is not checked.'))),
       s.cap ? baselineBlock(s) : null, s.cap ? findingsList(s) : null, live);
   }

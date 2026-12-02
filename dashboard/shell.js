@@ -137,6 +137,7 @@
   }
   function paintPeriod() { const a = A(); const dd = a ? a.days() : 30; refs.period.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-days')) === dd))); }
   function paintCrumbs() {
+    document.documentElement.setAttribute('data-group', cur ? cur.split('/')[0] : ''); // Create views have their own project picker: the global one is hidden there (E5 m10)
     const it = cur && tbl.byRoute[cur]; if (!it) { refs.crumbs.replaceChildren(); return; }
     const g = NAV.build(T).find((x) => cur.startsWith(x.id + '/'));
     refs.crumbs.replaceChildren(h('ol', null, h('li', null, g ? g.label : ''), h('li', null, ic('right', 'sm'), h('span', { 'aria-current': 'page' }, labelOf(it)))));
@@ -196,6 +197,8 @@
     paintPeriod(); paintProjects(); paintNotif(); applyFilter();
   }
   window.AIH_NAVIGATE = (sub) => { const it = tbl.bySub[sub]; if (it) { const to = '#' + it.route; if (location.hash === to) show(); else location.hash = to; } };
+  // skip link: focus the main content, never change the route (href="#app" alone would load the default route)
+  const skip = document.querySelector('.mc-skip'); if (skip) skip.addEventListener('click', (e) => { e.preventDefault(); app.focus(); });
   window.addEventListener('hashchange', () => { closeDrawer(false); show(); app.focus({ preventScroll: true }); window.scrollTo(0, 0); });
 
   document.addEventListener('keydown', (e) => {

@@ -141,8 +141,8 @@ export function demoFactory() {
     noAcc: dtx('you have not confirmed the real app yet', 'skutočnú appku si ešte nepotvrdil'), noRel: dtx('you have not approved the release yet', 'zatiaľ nemáš schválenie vydania'),
     tool: dtx('the tool for this gate does not exist yet (a later stage)', 'nástroj pre túto bránu zatiaľ neexistuje (neskoršia etapa)'), exit: dtx('the command failed (non-zero exit code)', 'príkaz zlyhal (nenulový návratový kód)'),
     stale: dtx('out of date: the files changed after this result', 'zastarané: súbory sa po tomto výsledku zmenili'), att: dtx('the hook did not confirm which agent ran it', 'hook nepotvrdil, že ho spustil daný agent'),
-    a11y: dtx('the browser accessibility checks (focus, keyboard, touch targets, motion) have not been run yet', 'kontroly dostupnosti v prehliadači (fokus, klávesnica, veľkosť tlačidiel, pohyb) sa ešte nespustili'),
-    dq: dtx('the accessibility checks are not complete or failed, so the design quality cannot be confirmed', 'kontroly dostupnosti nie sú dokončené alebo zlyhali, preto sa kvalita dizajnu nedá potvrdiť'),
+    a11y: dtx('the browser accessibility checks (focus, keyboard, touch targets, motion) have not been run yet', 'kontroly prístupnosti v prehliadači (fokus, klávesnica, veľkosť tlačidiel, pohyb) sa ešte nespustili'),
+    dq: dtx('the accessibility checks are not complete or failed, so the design quality cannot be confirmed', 'kontroly prístupnosti nie sú dokončené alebo zlyhali, preto sa kvalita dizajnu nedá potvrdiť'),
     phaseV: dtx('Run: house.mjs design check a11y | responsive | interaction --url http://127.0.0.1:<port>', 'Spustite: house.mjs design check a11y | responsive | interaction --url http://127.0.0.1:<port>'),
     prev: dtx('an approved preview is not the check of the real app', 'schválený náhľad nenahradí kontrolu skutočnej appky'),
   };
@@ -200,7 +200,7 @@ export function demoDesign() {
   const dqsNotes = { profile: 'default', threshold: 75, measured: { value: 100, coverage: 15 }, assessed: { value: null, coverage: 0 }, blended: { value: null, rawValue: 100, coverage: 15, complete: false, minCoverage: 60 }, meetsThreshold: null,
     categories: [cat('usability', null, null, null), cat('visual', null, null, null), cat('consistency', [100, 2, 0], null, 100), cat('a11y', null, null, null), cat('platform', null, null, null), cat('responsive', null, null, null), cat('interaction', null, null, null)] };
   const T = {
-    a11y: dtx('the browser accessibility checks (focus, keyboard, touch targets, motion) have not been run yet', 'kontroly dostupnosti v prehliadači (fokus, klávesnica, veľkosť tlačidiel, pohyb) sa ešte nespustili'),
+    a11y: dtx('the browser accessibility checks (focus, keyboard, touch targets, motion) have not been run yet', 'kontroly prístupnosti v prehliadači (fokus, klávesnica, veľkosť tlačidiel, pohyb) sa ešte nespustili'),
     crit: dtx('an open critical design defect (F-0001) must be fixed first', 'najprv sa musí opraviť otvorená kritická chyba dizajnu (F-0001)'),
     noNote: dtx('no design direction has been recorded yet (a design director\'s note with the decision and its reason is needed)', 'zatiaľ nie je zapísaný smer dizajnu (treba poznámku riaditeľa dizajnu s rozhodnutím a dôvodom)'),
     v: dtx('Run: house.mjs design check a11y | responsive | interaction --url http://127.0.0.1:<port>', 'Spustite: house.mjs design check a11y | responsive | interaction --url http://127.0.0.1:<port>'),
@@ -350,6 +350,22 @@ export function buildDemo(dir) {
     add({ type: 'task.assigned', ts: iso(now - ago * min), session_id: live, project: lp, task_id: tid, tool_use_id: tid, meta: { subagent: ag, description: LIVE_TASK[ag], background: true } });
     add({ type: 'agent.started', ts: iso(now - ago * min), session_id: live, project: lp, agent_id: 'demo-live-run-' + ag, agent_type: ag, status: 'RUNNING' });
     add({ type: 'model.usage', ts: iso(now - 1 * min), session_id: live, project: lp, scope: 'agent', agent_id: 'demo-live-run-' + ag, agent_type: ag, task_id: tid, model: MODEL_ID.sonnet, usage: fin(usageOf('sonnet', 1)) });
+  }
+  // internal Claude Code helper runs (not delegations): the overview feed hides them behind "+N internal sessions"
+  for (const [i, ago] of [[1, 20], [2, 16], [3, 11]]) {
+    const aid = 'demo-internal-' + i;
+    add({ type: 'agent.started', ts: iso(now - ago * min), session_id: live, project: lp, agent_id: aid, agent_type: 'internal-compact', status: 'RUNNING' });
+    add({ type: 'agent.completed', ts: iso(now - (ago - 1) * min), session_id: live, project: lp, agent_id: aid, agent_type: 'internal-compact', status: 'COMPLETED', duration_ms: 40e3, meta: {} });
+  }
+  // parallel instances: the same agent type works in two more chats / projects at the same time (3 concurrent runs of backend-developer)
+  for (const [i, [pj, task, ago]] of [[projects[1], 'Add the offline sync endpoint', 9], [projects[2], 'Write the note-sharing migration', 4]].entries()) {
+    const sid = 'demo-sess-par-' + (i + 1), tid = 't-par-' + (i + 1);
+    add({ type: 'session.started', ts: iso(now - (ago + 5) * min), session_id: sid, project: pj, model: MODEL_ID.sonnet, status: 'RUNNING', meta: { mode: 'BALANCED' } });
+    add({ type: 'prompt.submitted', ts: iso(now - (ago + 3) * min), session_id: sid, project: pj, meta: { chars: 180 } });
+    add({ type: 'task.assigned', ts: iso(now - ago * min), session_id: sid, project: pj, task_id: tid, tool_use_id: tid, meta: { subagent: 'backend-developer', description: task, background: true } });
+    add({ type: 'agent.started', ts: iso(now - ago * min), session_id: sid, project: pj, agent_id: 'demo-live-par-' + (i + 1), agent_type: 'backend-developer', status: 'RUNNING' });
+    add({ type: 'model.usage', ts: iso(now - 1 * min), session_id: sid, project: pj, scope: 'agent', agent_id: 'demo-live-par-' + (i + 1), agent_type: 'backend-developer', task_id: tid, model: MODEL_ID.sonnet, usage: fin(usageOf('sonnet', 1)) });
+    add({ type: 'agent.progress', ts: iso(now - 1.5 * min), session_id: sid, project: pj, agent_type: 'backend-developer', source: 'agent-report', quality: 'ESTIMATED', meta: { done: i + 1, total: 4, text: i ? 'migration drafted, adding the RLS policy' : 'endpoint stubbed, writing the conflict handling' } });
   }
   // self-reported progress of the running agents (house.mjs progress); git-manager has not reported yet
   const rp = (ag, ago, done, total, text) => add({ type: 'agent.progress', ts: iso(now - ago * min), session_id: live, project: lp, agent_type: ag, source: 'agent-report', quality: 'ESTIMATED', meta: { done, total, text } });

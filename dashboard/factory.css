@@ -86,3 +86,10 @@
   .fa-card[aria-pressed="true"] { outline: 2px solid Highlight; }
   .fa-card, .fa-tile, .fa-dot { border-color: CanvasText; }
 }
+
+/* E5 r4 N7/N11: tiles + Blockers stay, the evidence table sits behind a disclosure; clamped gate text; gap between panels; version strings never wrap */
+.fa-tile p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+.fa-ev .mc-tbl td { max-width: 36ch; overflow-wrap: break-word; }
+.fa-ev .mc-tbl td:last-child { display: table-cell; }
+#fa-detail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.fa-chips .mc-chip, .fa-sub, .mono.mc-nw { white-space: nowrap; }

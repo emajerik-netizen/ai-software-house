@@ -118,11 +118,11 @@ test('preview-image refuses bad input: ids, traversal, unknown, non-PNG (HTML mo
   assert.equal((await img(live, tokL, pa.id, v1.id)).status, 200, 'the untouched picture still works');
 });
 
-test('Approvals: a pending baseline approval carries the picture id, its sha256 and what it shows; it is decided by the existing POST (strict Origin + token), via gui; chat cannot', async () => {
+test('Approvals: a pending baseline approval carries the picture id, its sha256 and what it shows; it is decided by the existing POST (strict Origin + token), via gui; chat only with a quote', async () => {
   const view = JSON.parse((await call(live, '/api/agents')).text); const req = view.approvals.requests.find((r) => r.id === pendingReq.approvalId);
   assert.ok(req, 'listed'); assert.equal(req.status, 'PENDING');
   assert.deepEqual(req.detail, { kind: 'design', productId: pa.id, previewId: dk.id, stage: 'baseline', sha: dk.sha256, screen: 'Home', theme: 'dark', width: 64 });
-  assert.throws(() => M.approvalDecide(pendingReq.approvalId, 'APPROVED', 'chat words', 'owner', { via: 'chat', quote: 'chat words' }), /Control Center/);
+  assert.throws(() => M.approvalDecide(pendingReq.approvalId, 'APPROVED', 'x', 'owner', { via: 'chat' }), /words|quote/i); // chat needs the owner's literal words (2026-12-02: chat is allowed for every kind)
   const body = JSON.stringify({ id: pendingReq.approvalId, decision: 'APPROVED', note: 'looks right' }); const hd = (x) => ({ 'Content-Type': 'application/json', 'X-AIH-Token': tokL, ...x });
   const origin = 'http://127.0.0.1:' + live.port;
   assert.equal((await call(live, '/api/agents/approval/decide', { method: 'POST', headers: hd({}), body })).status, 403, 'no Origin');
