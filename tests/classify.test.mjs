@@ -55,8 +55,9 @@ test('reportsTo = department lead (lowest level <= 2, else the usual superior), 
   assert.equal(cls('release-bot').reportsTo, 'ceo'); // operations: the git-manager reports to the CEO
   assert.equal(leadOf('nothing', ORG_AGENTS), null);
   assert.equal(cls('foo-bar').reportsTo, 'solution-architect');
-  const ud = ORG_AGENTS.find((n) => n.id === 'ui-designer'); assert.ok(ud, 'ui-designer is shipped in org.json'); assert.equal(ud.department, 'design'); assert.equal(ud.reportsTo, 'solution-architect'); assert.equal(ud.tier, 'standard');
-  assert.equal(cls('x-design-bot').reportsTo, 'solution-architect', 'design department agents report to the architect');
+  const ud = ORG_AGENTS.find((n) => n.id === 'ui-designer'); assert.ok(ud, 'ui-designer is shipped in org.json'); assert.equal(ud.department, 'design'); assert.equal(ud.reportsTo, 'design-director'); assert.equal(ud.tier, 'standard');
+  const dd = ORG_AGENTS.find((n) => n.id === 'design-director'); assert.ok(dd, 'design-director is shipped in org.json'); assert.equal(dd.department, 'design'); assert.equal(dd.tier, 'senior'); assert.equal(dd.level, 2);
+  assert.equal(cls('x-design-bot').reportsTo, 'design-director', 'design department agents report to the design director (department lead)');
 });
 
 test('plugin ids "plugin:agent" are classified by the agent part; built-in names are recognised', () => {

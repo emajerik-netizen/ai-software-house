@@ -250,12 +250,27 @@
       ]
     },
     {
+      "id": "design-director",
+      "tier": "senior",
+      "name": "Design Director (Chief Design Officer / Design Critic)",
+      "kind": "agent",
+      "department": "design",
+      "level": 2,
+      "reportsTo": "ceo",
+      "roles": [
+        "Chief Design Officer",
+        "Design Critic",
+        "Screenshot and Consistency Reviewer",
+        "Design Quality Gate recommendation"
+      ]
+    },
+    {
       "id": "ui-designer",
       "tier": "standard",
       "kind": "agent",
       "department": "design",
       "level": 3,
-      "reportsTo": "solution-architect",
+      "reportsTo": "design-director",
       "roles": [
         "UX/UI Designer",
         "Design review",

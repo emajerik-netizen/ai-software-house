@@ -1,7 +1,7 @@
 // AI Software House - factory CLI (Extension 4, slice P1a). Called by an early dispatch in bin/house.mjs (before the event scan).
 //   house.mjs product init|status|list|set|export|lock|archive      house.mjs approval record <id> APPROVED|REJECTED --via chat --quote "..."
 //   house.mjs team plan --product <id>|--targets <t,..> --level L0-L4 [--ui] [--json]   (lib/team.mjs)
-//   house.mjs env|exec|gate|readiness|preview ...                  stubs: "available in slice ..." (exit 2) until the later tasks fill them in
+//   house.mjs env|exec|gate|readiness ...   slice P1c (lib/factory-exec-cli.mjs)     house.mjs preview ...   slice P1b (lib/preview-cli.mjs)
 // Exit codes: 0 ok · 1 refused or failed (validation, not found, wrong approval, integrity) · 2 usage error or not yet available ·
 //             3 `product status` only: the hash chain has a break (the output says where).
 // Every mutating command ends with the line `RECORD <recId> <nonce>` (the nonce is for the hook's attestation, plan 2.3).
@@ -12,8 +12,9 @@ import * as S from './factory-store.mjs';
 import * as M from './manage.mjs';
 
 // command word -> slice that implements it. A later task removes its entry here and registers a handler in HANDLERS.
-export const STUB_SLICES = { env: 'P1c', exec: 'P1c', gate: 'P1c', readiness: 'P1c' };
-export const FACTORY_WORDS = ['product', 'team', 'preview', ...Object.keys(STUB_SLICES)];
+export const STUB_SLICES = {}; // every slice is filled in now (P1c: exec, env, gate, readiness -> lib/factory-exec-cli.mjs)
+export const P1C_WORDS = ['env', 'exec', 'gate', 'readiness'];
+export const FACTORY_WORDS = ['product', 'team', 'preview', ...P1C_WORDS, ...Object.keys(STUB_SLICES)];
 export const isFactoryCommand = (cmd, sub) => FACTORY_WORDS.includes(cmd) || (cmd === 'approval' && sub === 'record');
 
 const PRODUCT_FLAGS = {
@@ -44,6 +45,7 @@ export async function factoryCommand({ cmd, sub, rest = [], out, error, lang = c
   const usage = (why) => { if (why) error(T('factory.usage.bad', { why })); error(T('factory.usage')); return 2; };
   const finish = (rec) => { if (rec) out.push(`RECORD ${rec.recId} ${rec.nonce}`); return 0; };
   try {
+    if (P1C_WORDS.includes(cmd)) return (await import('./factory-exec-cli.mjs')).p1cCommand({ cmd, sub, rest, out, error, lang }); // slice P1c
     if (STUB_SLICES[cmd]) { error(T('factory.stub', { cmd, slice: STUB_SLICES[cmd] })); return 2; }
     if (cmd === 'preview') return (await import('./preview-cli.mjs')).previewCommand({ sub, rest, out, error, lang, projectKey }); // slice P1b; its texts live in messages/preview.*.json
     if (cmd === 'team') return (await import('./team.mjs')).teamCommand({ sub, rest, out, error, lang }); // `team plan` (task A2); its texts live in messages/models.*.json
@@ -108,10 +110,19 @@ export async function factoryCommand({ cmd, sub, rest = [], out, error, lang = c
       return finish(r.record);
     }
     if (sub === 'lock') {
-      if (flags.standard) { error(T('factory.stub', { cmd: 'product lock --standard', slice: 'P1c' })); return 2; }
+      if (flags.standard) { // re-lock without a new approval: only when every command is profile-standard and the approved plan is unchanged (plan 3.1 step 4)
+        if (flags.approval) return usage(T('factory.usage.standardonly'));
+        const bd = (await import('./exec-runner.mjs')).currentBuildDef(S.requireProduct(id));
+        if (!bd.hash) return usage(T('factory.usage.nobuilddef'));
+        const r = S.relockStandard(id, { hash: bd.hash, files: bd.files });
+        out.push(T('factory.relock.ok', { id, n: Object.keys(r.product.commandsLocked).length, files: bd.files.length }));
+        return finish(r.record);
+      }
       if (!flags.approval) return usage(T('factory.usage.approval'));
       const r = S.lockCommands(id, M.getApproval(flags.approval));
       M.approvalMarkConsumed(flags.approval, id); // single use: the same approval cannot lock again
+      const bd = (await import('./exec-runner.mjs')).currentBuildDef(r.product); // plan 3.1 step 5: the build-definition files are part of what is locked
+      if (bd.hash) S.setBuildDef(id, { hash: bd.hash, files: bd.files });
       out.push(T('factory.lock.ok', { id, n: Object.keys(r.product.commandsLocked).length, via: r.product.lockedBy.via }));
       return finish(r.record);
     }

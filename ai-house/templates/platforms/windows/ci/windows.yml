@@ -1,0 +1,47 @@
+# AI House – example GitHub Actions workflow for a Windows desktop app.
+# ASSUMPTION until the P3 pilot: adjust the .NET version, solution name and project folder to the real product.
+# Its results are NOT imported as factory evidence in P1c; check the uploaded artifact yourself.
+name: windows-build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+      - name: Set up the .NET SDK (ASSUMPTION - match the project's target framework)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build and publish (log kept in build.log)
+        id: build
+        shell: pwsh
+        working-directory: samples/WindowsSample   # ASSUMPTION - replace with the real project folder
+        run: |
+          dotnet build WindowsSample.sln -c Release > build.log 2>&1
+          if ($LASTEXITCODE -ne 0) { Get-Content build.log -Tail 80; exit $LASTEXITCODE }
+          dotnet publish WindowsSample.sln -c Release -r win-x64 --self-contained false -o publish >> build.log 2>&1
+          if ($LASTEXITCODE -ne 0) { Get-Content build.log -Tail 80; exit $LASTEXITCODE }
+          Get-ChildItem publish -Recurse -File | Measure-Object | ForEach-Object { "Published files: $($_.Count)" }
+      - name: Upload the published app
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app-${{ github.run_number }}
+          path: samples/WindowsSample/publish/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload the build log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-log-${{ github.run_number }}
+          path: samples/WindowsSample/build.log
+          if-no-files-found: warn
+          retention-days: 14

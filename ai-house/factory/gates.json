@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_comment": "Minimal gate catalog (slice P1a, data only). Source: ARCHITECTURE-PLAN 3.7 (writer matrix) and 3.8 (gate x level). Slice P1c extends it (weights, success checks, artifact globs).",
+  "_comment": "Gate catalog (P1a minimal; P1c adds weight, freshness [rev = stale when the product rev changes, ref = follows the recorded document, design = follows the preview approval, none], successChecks and the types declared / env-probe). Source: ARCHITECTURE-PLAN 3.7 (writer matrix) and 3.8 (gate x level). Slice P1c extends it (weights, success checks, artifact globs).",
   "levels": ["L0", "L1", "L2", "L3", "L4"],
   "levelValues": {
     "mandatory": "the gate must be satisfied",
@@ -13,35 +13,37 @@
     "DELIVERY": ["package", "checksums", "release", "sbom", "licences", "rollback", "handover", "signing"]
   },
   "gates": {
-    "requirements": { "group": "CODE", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "architecture": { "group": "CODE", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "environment": { "group": "CODE", "requiresExec": false, "independent": false, "autoSetBy": "env-probe", "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "build": { "group": "CODE", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "unit-tests": { "group": "CODE", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "code-review": { "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "docs": { "group": "CODE", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "security": { "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "auth-data-pii" } },
-    "visual-qa": { "group": "CODE", "requiresExec": false, "independent": false, "ownerAcceptance": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
-    "design-review": { "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "optional", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
+    "requirements": { "weight": 1, "freshness": "ref",  "group": "CODE", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "architecture": { "weight": 1, "freshness": "ref",  "group": "CODE", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "environment": { "weight": 1, "freshness": "none",  "group": "CODE", "requiresExec": false, "independent": false, "autoSetBy": "env-probe", "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "build": { "weight": 3, "freshness": "rev", "successChecks": { "exitCode": 0, "artifactGlob": true }, "group": "CODE", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "unit-tests": { "weight": 3, "freshness": "rev", "successChecks": { "exitCode": 0, "report": true, "minTests": 1 }, "group": "CODE", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "code-review": { "weight": 2, "freshness": "rev",  "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "docs": { "weight": 1, "freshness": "ref",  "group": "CODE", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "security": { "weight": 2, "freshness": "rev",  "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "auth-data-pii" } },
+    "visual-qa": { "weight": 2, "freshness": "rev",  "group": "CODE", "requiresExec": false, "independent": false, "ownerAcceptance": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
+    "design-review": { "weight": 1, "freshness": "design",  "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "optional", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
 
-    "package": { "group": "DELIVERY", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "checksums": { "group": "DELIVERY", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "release": { "group": "DELIVERY", "requiresExec": false, "independent": false, "approvalKind": "release", "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "sbom": { "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "licences": { "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "rollback": { "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "handover": { "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
-    "signing": { "group": "DELIVERY", "requiresExec": false, "independent": false, "ownerOnly": true, "approvalKind": "signing", "blockedUntil": "owner-gui-approval", "levels": { "L0": "na", "L1": "na", "L2": "optional", "L3": "optional", "L4": "optional" }, "appliesWhen": null }
+    "package": { "weight": 2, "freshness": "rev", "successChecks": { "exitCode": 0, "artifactGlob": true }, "group": "DELIVERY", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "checksums": { "weight": 1, "freshness": "rev", "successChecks": { "artifactsOfGate": "package" }, "group": "DELIVERY", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "release": { "weight": 2, "freshness": "rev",  "group": "DELIVERY", "requiresExec": false, "independent": false, "approvalKind": "release", "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "sbom": { "weight": 1, "freshness": "rev",  "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "licences": { "weight": 1, "freshness": "rev",  "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "rollback": { "weight": 1, "freshness": "rev",  "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "handover": { "weight": 1, "freshness": "rev",  "group": "DELIVERY", "requiresExec": false, "independent": false, "toolAvailableFrom": "P2", "levels": { "L0": "na", "L1": "na", "L2": "na", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
+    "signing": { "weight": 0, "freshness": "rev",  "group": "DELIVERY", "requiresExec": false, "independent": false, "ownerOnly": true, "approvalKind": "signing", "blockedUntil": "owner-gui-approval", "levels": { "L0": "na", "L1": "na", "L2": "optional", "L3": "optional", "L4": "optional" }, "appliesWhen": null }
   },
-  "writers": ["exec-runner", "gate-set", "gate-import-ci", "dashboard-post", "cli"],
+  "writers": ["exec-runner", "gate-set", "gate-import-ci", "dashboard-post", "cli", "env-probe"],
   "evidenceTypes": {
     "local-build": { "writer": "exec-runner", "requiresLockedArgv": true, "satisfies": ["build", "unit-tests", "package", "checksums"] },
     "local-run": { "writer": "exec-runner", "requiresLockedArgv": true, "hostMustMatchTarget": true, "satisfies": ["build", "unit-tests", "package", "checksums"], "also": ["run"], "note": "visual-qa only together with a capture (slice P2)" },
-    "cross-build": { "writer": "exec-runner", "requiresLockedArgv": true, "hostMustDifferFromTarget": true, "satisfies": ["build", "package"], "note": "never run / visual-qa" },
+    "cross-build": { "writer": "exec-runner", "requiresLockedArgv": true, "hostMustDifferFromTarget": true, "satisfies": ["build", "package", "checksums"], "note": "never run / visual-qa; the checksums of a cross-built package are plain file hashes and count (CR-10)" },
     "ci": { "writer": "gate-import-ci", "availableFrom": "P2", "satisfies": ["build", "package"] },
     "agent-review": { "writer": "gate-set", "requiresAttestation": true, "satisfies": ["code-review", "security", "design-review"], "note": "design-review needs a vision-capable reviewer model (plan 4.4)" },
     "manual-owner": { "writer": "dashboard-post", "satisfies": ["design-review", "visual-qa", "uat"], "also": ["mandatory-na-decision"], "note": "design approval -> design-review only; acceptance -> visual-qa + UAT" },
     "simulation": { "writer": "cli", "satisfies": [], "note": "never counts as UAT (AC-09)" },
+    "declared": { "writer": "gate-set", "requiresRef": true, "satisfies": ["requirements", "architecture", "docs"], "note": "the agent names the document (--ref); its sha256 is recorded and re-checked; freshness follows that file, not the code rev" },
+    "env-probe": { "writer": "env-probe", "satisfies": ["environment"], "note": "written only by house.mjs env (catalog probes)" },
     "adhoc": { "writer": "exec-runner", "requiresLockedArgv": false, "satisfies": [], "note": "shown with its argv; satisfies nothing mandatory" }
   }
 }

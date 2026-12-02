@@ -9,6 +9,7 @@ Every metric carries a quality label:
 | **ESTIMATED** | an estimate (e.g. work avoided thanks to an advisor) - always with a source |
 | **MANUAL** | entered by the owner (effort baseline, escalation outcome, rating, UAT) |
 | **UNAVAILABLE** | neither Claude Code nor Graphify provides it - shown as N/A with a reason |
+| **ATTESTED** (P1c, Factory) | a tool wrote the record and the hook confirms which agent ran the command; the content of a review is still the agent's own claim, not measured |
 
 ## Sources
 
@@ -72,6 +73,28 @@ Every metric carries a quality label:
 - **Compared only within the same model class**, so routine work is not mixed with architecture.
 - **Success and quality weigh more** than tokens and speed, so the score does not reward skipping tests and reviews.
 - **The score is informational**; routing does not use it.
+
+## Factory evidence and readiness (P1c)
+
+| Value | Quality | How it is produced |
+|---|---|---|
+| Build, unit-test and package result (PASS / FAIL, reason, exit code, duration) | **MEASURED** | the `exec` runner runs the locked command and reads the exit code and the clock |
+| Test count | **MEASURED** only when a report parser exists and the report is fresh; otherwise UNAVAILABLE (no count, a warning is printed) | parsed from the report file, its SHA-256 recorded |
+| Artifact SHA-256 and size | **MEASURED** | computed from the files after the run |
+| Stale-during-run | **MEASURED** | fingerprint of the product files before and after the run differs |
+| Tool found on this computer (version, path) | **MEASURED** | `env` probe; nothing is installed |
+| Agent review (code-review, security, design-review) | **ATTESTED** | `gate set --type agent-review`; the hook confirms the agent identity, the content is the agent's claim |
+| Declared document (requirements, architecture, docs) | **MEASURED** for the file (SHA-256 re-checked); **the content is not verified** | `gate set --type declared --ref` |
+| Owner decisions (acceptance, release, design, N/A) | **MANUAL** | Control Center only, each stored with its channel |
+| Gate state (valid, stale, failed, missing, not applicable) | **DERIVED** | computed from the records, the approvals and the rev |
+| Readiness labels "kód overený" and "pripravené na odovzdanie" | **DERIVED** | from the gate states and rules in `factory/gates.json` |
+| Readiness score (%) | **DERIVED** | `round(100 · Σ weight · state / Σ weight)`; the weights are in `factory/gates.json` (state: 1 valid and fresh, 0.5 valid but stale, 0 otherwise; not-applicable gates are left out) |
+| Open issues | **UNAVAILABLE** | not tracked yet; the readiness output says so |
+
+Rules for reading these numbers:
+- The score and the labels are derived from evidence. They show what was checked, not that the app is good. The owner checking the real app is the real control.
+- Changing a weight in `gates.json` changes the score for all products. Note such a change in the CHANGELOG.
+- A **SIMULATION** record counts for nothing; it is never UAT.
 
 ## UNAVAILABLE and why
 

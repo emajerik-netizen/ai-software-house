@@ -121,7 +121,7 @@ Details are in the README. A backup of every file the installer changes is store
 
 ## 10. Factory: products, team plan, approvals and models (P1a)
 
-**Status (P1a):** product records, the team plan, plan approvals, the guard and model checks work. Not yet: running builds and tests with evidence, previews and the Factory tab (later slices). Nothing here marks an app as ready.
+**Status (P1a):** product records, the team plan, plan approvals, the guard and model checks work. Evidence and readiness (builds, tests, packages, labels) are in section 11 (P1c). Previews and the Factory tab come in later slices. A product is ready only when `readiness` says so (section 11).
 
 Commands below run as `node ~/.claude/ai-house/bin/house.mjs ...`.
 
@@ -131,7 +131,7 @@ Commands below run as `node ~/.claude/ai-house/bin/house.mjs ...`.
 3. Make the plan: `team plan --product <id> --level L2 [--ui] [--auth-data-pii]`. It shows the team, one line per gate, and the standard commands (the argv is under "advanced"). Add `--json` to get the `commandsHash` and `planHash` for step 4. If you later change the level, UI flag, targets or the auth/data/PII flag, the lock is cleared and the plan needs a new approval.
    - Exit 0: plan produced. Exit 1: BLOCKED (the reason and a hint are printed; fix it and run again). Exit 2: usage error.
    - Targets with data in P1a: Android, Windows and M365. Web and backend have data only. iOS, cross-platform, database and AI come later.
-   - Custom commands (`--command`) are not available yet (P1c). Commands come from the built-in profiles.
+   - Custom commands (`--command`) are not available yet. Commands come from the built-in profiles.
 4. Ask for plan approval: `approval request plan "<title>" --product <id> --commands-hash <hash> --plan-hash <hash> --reason ".." --risks ".." --alternatives ".."`.
 5. Decide: in the Control Center (`house.mjs dashboard`, Approvals), or in chat with `approval record <id> APPROVED --via chat --quote "<your words>"`.
 6. Lock the commands: `product lock <id> --approval <approval-id>`. It works only with an approved plan, and only for the approval's exact commands. Only the main session can do it.
@@ -170,3 +170,86 @@ Anthropic-only installs are unchanged. For a gateway (`ANTHROPIC_BASE_URL` is se
 | Reading status (`/api/state`, GET requests), searching the code | allowed | allowed |
 
 The guard is friction against careless models, not a sandbox. See `SECURITY.md` ("AI House Factory – threat model") for what is covered and what is not.
+
+## 11. Evidence, readiness and packaging (P1c)
+
+**Status:** the P1c code is in place (slice C1). Its tests (C3) and the security and code review (C4) are still pending. The commands below are what the code prints; an end-to-end run on a real product is not verified yet (P3 pilot).
+
+Commands run as `node ~/.claude/ai-house/bin/house.mjs ...`. Exit codes: 0 ok / PASS, 1 refused / FAIL / not ready, 2 usage error, 4 a background run is still running.
+
+### 11.1 Run builds, tests and packages (`exec`)
+1. Primary: `exec run --product <id> --gate build|unit-tests|package [--timeout <minutes>]`. For long builds the assistant starts it in the background and reads the output when it finishes. No command after `--` = the command locked for that gate.
+2. Fallback: `exec start --product <id> --gate <g>`, then `exec wait <runId> --product <id> --max <s>` (exit 4 = still running, run it again) or `exec status <runId> --product <id>`.
+3. Timeout: a whole number of minutes, 1-180 (`--timeout 1.5` is refused). Defaults: build and unit-tests 30, package 60. A run ends when the command exits (plus a short grace for its output); a leftover process that keeps the output open is stopped and the warning `orphan-output-holder` is recorded - the exit code is kept.
+4. Success checks:
+   - build: exit 0 and the artifact pattern matches at least one file (its SHA-256 is recorded).
+   - unit-tests: exit 0, a fresh test report that can be parsed, at least one test and no failed test. A report older than the run does not count.
+   - package: exit 0 and an artifact.
+5. Any other command after `--` is an **ad-hoc** run: it is recorded with its command and satisfies no gate.
+6. Output: the verdict and reason, exit code, duration, a log path (redacted before saving), the test count if a parser exists, artifacts with SHA-256, and the last 30 log lines.
+7. If the files change while a run is going, it is marked `stale-during-run` and counts for half.
+
+### 11.2 Environment (`env`)
+- `env [--product <id>] [--all] [--json] [--no-record]` checks the tools from the catalog (`ai-house/factory/probes.json`) and writes the `environment` gate. `--no-record` only prints.
+- It never installs anything. A missing required tool gives BLOCKED with the source, the version to check and, where known, the install command. Installing needs your approval.
+- Observed on the owner's Mac (2026-12-01, `command -v`): java, sdkmanager and xcodebuild found; gradle, adb, emulator and dotnet missing.
+
+### 11.3 Who may write which evidence
+
+| Evidence type | Written by | Satisfies | Notes |
+|---|---|---|---|
+| `local-build`, `local-run` | `exec run` / `exec start` only (locked command) | build, unit-tests, package, checksums | `local-run` only on the matching OS |
+| `cross-build` | `exec` only, target OS differs from this computer | build, package, checksums | never run or visual QA; the checksums of a cross-built package are plain file hashes and count |
+| `ci` | not available (P2) | build, package on another OS | the import command refuses it |
+| `agent-review` | `gate set --type agent-review` (attested by the hook) | code-review, security, design-review | PASS or FAIL with `--note` |
+| `declared` | `gate set --type declared --ref <file>` | requirements, architecture, docs | the file's SHA-256 is recorded and re-checked |
+| `simulation` | `gate set --type simulation` | nothing | labelled SIMULATION; never acceptance or UAT |
+| `env-probe` | `env` only | environment | |
+| `adhoc` | `exec` with a command that is not the locked one | nothing | |
+| owner decisions | Control Center only | visual-qa and release (acceptance / release approvals), design-review (design approval), mandatory N/A (not wired to the dashboard yet) | a design approval never replaces the real-app check |
+
+The writer checks refuse any other combination (for example `gate set --type local-build` is refused with GATE_EXEC_ONLY).
+
+### 11.4 Readiness and the two labels
+- `readiness --product <id> [--json]` computes the state from the evidence records and approvals. It writes `readiness.json` into the product store. Exit 0 only when ready for handover.
+- Label **"kód overený"** (code verified): all mandatory CODE gates have fresh, valid evidence.
+- Label **"pripravené na odovzdanie"** (ready for handover): code verified, all mandatory DELIVERY gates valid, a release approval from the Control Center for the current version, and no open issue of high severity.
+
+What blocks each label:
+
+| Missing item | Blocks | Who acts |
+|---|---|---|
+| build, unit-tests, environment, requirements, architecture, docs | code verified | assistant / developer agent; owner for tools |
+| code-review, security (if auth, data or PII) | code verified | a different agent (attested) |
+| visual-qa (UI products) | code verified | you: open the real app on the device and confirm it in the Control Center |
+| design-review (UI, L3+) | code verified | you approve the preview, or an independent review passes |
+| package, checksums | ready for handover | assistant (`exec`) |
+| release approval | ready for handover | you, in the Control Center; it counts only for the current version |
+| sbom, licences, rollback, handover (L3/L4) | ready for handover | BLOCKED (tool-not-yet-available) until P2 |
+| signing | nothing (optional) | you only, in the Control Center |
+| evidence chain broken | both | re-run the affected gates |
+
+- A passed gate becomes STALE when the product files change. The fingerprint covers the product folder. **Tracked files (git) always count** - a source folder that happens to be called `lib`, `bin` or `build` is never ignored. Only untracked files (and a folder scan without git) skip build output: tool folders (`.gradle`, `.kotlin`, `.idea`, `node_modules`, ...) anywhere, and `build`, `dist`, `out` at the product root, `build` next to a Gradle/Maven file, `bin`/`obj` next to a .NET project file, plus the profile's root-anchored entries (for example `/lib`, `/temp`, `/release` for SharePoint). The record stores which method was used (git or folder scan); a result made with the other method is "rev-mode-changed", not simply stale.
+- The independence of a review is proven by the hook's attestation of who built and tested the version. When a build or test record was not attested, the review stays valid but readiness shows the derived warning "builder unknown" - independence is then not proven. `exec run` prints its `RECORD` line at the start so even a killed run can be attested.
+- An approval for release or acceptance cannot be tied to a version that is too large to fingerprint (`rev-too-large`).
+- The score in percent is DERIVED from the gate weights in `gates.json`. It is not a quality measure.
+
+### 11.5 Checksums and the package
+- `exec checksums --product <id>` computes SHA-256 and the size of the artifacts of the latest successful `package` run. It fails with EXEC_NO_PACKAGE if there is none.
+- The package is unsigned. Signing and publishing are your decisions in the Control Center.
+- `product export <id>` writes a read-only summary into the project folder (`.ai-house/`). AI House never reads it back.
+
+### 11.6 Windows CI example (ASSUMPTION)
+`ai-house/templates/platforms/windows/ci/windows.yml` is a GitHub Actions example that builds a sample Windows app and uploads the artifact and the build log. It is an **ASSUMPTION** until the P3 pilot. Its results are not imported as evidence in P1c. Use it to get a Windows build when you have no Windows computer at hand, and check the artifact yourself.
+
+### 11.7 Honest limits (P1c)
+- Not run in P1c: a Windows host, real Gradle or .NET builds. Tests use fixtures.
+- The hook does not see `house.mjs` calls as its own events, so the check that an attestation belongs to a tool call is only a presence check (known gap).
+- Open issues are not tracked yet. The "no serious open issue" condition is not checked, and readiness says so (issues-not-tracked).
+- An m365 unit-test run has no report parser: a PASS is possible with the test count unknown (a warning is printed).
+- Custom commands need a plan approval from the Control Center. `product lock --standard` re-locks WITHOUT a new approval only when every command is profile-standard and the approved plan (level, UI, auth/data/PII, targets) is unchanged - use it after scaffolding or a build-file change; it records the build-definition hash anew. A custom command is refused with a hint to ask for a new plan approval.
+- The owner's "mandatory gate is N/A" decision is not wired to the Control Center dashboard yet: until it is, a mandatory gate cannot be marked N/A at all.
+- Log redaction is pattern-based (known token, key and password formats, PEM blocks, quoted values): a secret in an unknown format is not recognised. Open the log yourself before you share it.
+- On Windows a lost background runner is not killed automatically (its process cannot be verified safely); on macOS/Linux it is killed only after its command line is verified.
+- CI evidence import (`gate import-ci`) is P2.
+- The readiness store is per machine (see section 10). The evidence is tamper-evident, not tamper-proof (see `SECURITY.md`).
