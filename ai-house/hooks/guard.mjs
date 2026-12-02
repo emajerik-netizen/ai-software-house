@@ -13,6 +13,7 @@ const HOME = homedir();
 const IS_WIN = process.platform === 'win32';
 // The Windows / path rules live in guard-win.mjs. If that file is missing or broken the POSIX rules below still work (no Windows rules, POSIX file rules inline).
 let winVerdict = () => ({ verdict: null, why: null });
+let isWriterCommand = (c) => /(>|tee|mv|cp|rm|ln|sed -i|perl -i|python|node)/.test(c); // fallback only if guard-win.mjs is missing
 let factoryShellVerdict = () => ({ verdict: null, why: null }); // Extension 4 shell rules (guard-win.mjs)
 let fileVerdict = ({ filePath, mode, isAgent }) => {
   const R = (...x) => resolve(...x).replace(/\\/g, '/'); // forward slashes so the same checks work on a Windows host
@@ -24,7 +25,7 @@ let fileVerdict = ({ filePath, mode, isAgent }) => {
   if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
   return { verdict: null, why: null };
 };
-try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; if (typeof g.factoryShellVerdict === 'function') factoryShellVerdict = g.factoryShellVerdict; } catch { /* keep the fallbacks */ }
+try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; if (typeof g.factoryShellVerdict === 'function') factoryShellVerdict = g.factoryShellVerdict; if (typeof g.isWriterCommand === 'function') isWriterCommand = g.isWriterCommand; } catch { /* keep the fallbacks */ }
 const p = await readStdin();
 const mode = process.argv[2] || 'default';
 const ti = p.tool_input || {};
@@ -122,7 +123,7 @@ try {
     // inline scripts, project agent definitions + Claude Code settings, Control Center token / POST decisions / preview-frame. Agents deny, the main session is asked.
     const fsv = factoryShellVerdict(cmd, { isAgent: !!p.agent_id, aihRoot: ROOT });
     if (fsv.verdict === 'deny') decide('deny', fsv.why);
-    if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && /(>|tee|mv|cp|rm|ln|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
+    if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && isWriterCommand(cmd)) decide('deny', 'guard.deny.agent_config_shell'); // writer words only as real command tokens, never inside a path (mkdtemp names like aih-test-xrm3cp)
     // a subagent must not change the model map, the mode or stop the Control Center through the CLI (reading / progress / items stay allowed)
     // also catches wrapper / quoted forms: bash -c 'aih models reset', aih 'models' set …, "aih" "mode" MAX
     if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|set-cap|check|reset|detect)\b|mode\b|approval["']?\s+["']?record\b|product["']?\s+["']?(lock|archive)\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
