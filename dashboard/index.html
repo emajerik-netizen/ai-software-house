@@ -4,19 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Software House - Control Center</title>
+<link rel="stylesheet" href="/mc/tokens.css">
+<link rel="stylesheet" href="/mc/mc.css">
 <link rel="stylesheet" href="/base.css">
 <link rel="stylesheet" href="/agenti.css">
+<link rel="stylesheet" href="/factory.css">
+<link rel="stylesheet" href="/design.css">
 </head>
 <body>
-<header class="top">
-  <span class="brand">AI Software House</span>
-  <span class="sub" data-i18n="Control Center - local only (127.0.0.1)">Control Center - local only (127.0.0.1)</span>
-  <span class="sp"></span>
-  <button type="button" class="btn sm" id="theme-toggle" aria-label="Toggle light / dark theme" data-i18n="Theme" data-i18n-aria="Toggle light / dark theme">Theme</button>
-</header>
-<main id="app"></main>
+<a class="mc-skip" href="#app" data-i18n="Skip to content">Skip to content</a>
+<nav class="mc-side" id="mc-side"></nav>
+<header class="top"></header>
+<main id="app" tabindex="-1"></main>
+<div class="mc-scrim" id="mc-scrim" hidden></div>
+<div class="mc-tip" id="mc-tip" role="tooltip" hidden></div>
 <script src="/i18n.js"></script>
-<script src="/agenti.js"></script>
+<script src="/mc/icons.js"></script>
+<script src="/mc/nav-model.js"></script>
 <script src="/shell.js"></script>
+<script src="/preview-view.js"></script>
+<script src="/factory-view.js"></script>
+<script src="/agenti.js"></script>
+<script src="/compare-view.js"></script>
+<script src="/design-view.js"></script>
 </body>
 </html>

@@ -8,10 +8,10 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   const lsGet = (k) => { try { return localStorage.getItem(LS + k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(LS + k, v); } catch { /* no storage */ } };
 
-  const SUBS = [['prehlad', T('Overview')], ['live', T('Live agents')], ['org', T('Organization')], ['ulohy', T('Tasks')], ['sessions', T('Sessions')], ['tokeny', T('Tokens and costs')], ['uspora', T('Time savings')], ['efektivita', T('Efficiency')], ['fable', T('Advisor')], ['graphify', 'Graphify'], ['kvalita', T('Quality')], ['schvalenia', T('Approvals')], ['nastavenia', T('Settings')]];
+  const SUBS = [['prehlad', T('Overview')], ['live', T('Live agents')], ['org', T('Organization')], ['ulohy', T('Tasks')], ['nahlad', T('App preview')], ['sessions', T('Sessions')], ['tokeny', T('Tokens and costs')], ['uspora', T('Time savings')], ['efektivita', T('Efficiency')], ['fable', T('Advisor')], ['graphify', 'Graphify'], ['kvalita', T('Quality')], ['schvalenia', T('Approvals')], ['nastavenia', T('Settings')]];
   const PERIODS = [1, 7, 30, 90];
   // simple mode (default): five tabs; "Advanced" reveals every detailed view (SUBS)
-  const SIMPLE_SUBS = [['prehlad', T('Overview')], ['ulohy', T('Tasks')], ['org', T('Team')], ['spotreba', T('Usage')], ['nastavenia', T('Settings')]];
+  const SIMPLE_SUBS = [['prehlad', T('Overview')], ['ulohy', T('Tasks')], ['nahlad', T('App preview')], ['org', T('Team')], ['spotreba', T('Usage')], ['nastavenia', T('Settings')]];
   const EMPTY = T('No data yet - the activity log fills from new Claude Code sessions');
   const STATUS_SK = { IDLE: T('idle'), QUEUED: T('queued'), RUNNING: T('running'), WAITING: T('waiting'), BLOCKED: T('blocked'), REVIEWING: T('in review'), APPROVAL_REQUIRED: T('waiting for approval'), COMPLETED: T('completed'), FAILED: T('failed'), CANCELLED: T('cancelled'), UNKNOWN: T('unknown'), STALE: T('stale') };
   STATUS_SK.IN_PROGRESS = T('running'); STATUS_SK.DONE = T('done'); // task states shown on the Tasks board
@@ -23,10 +23,10 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
 
   const st = {
     data: null, err: '', loading: false, days: PERIODS.includes(Number(lsGet('days'))) ? Number(lsGet('days')) : 30,
-    sub: [...SUBS.map((x) => x[0]), 'spotreba'].includes(QS.get('sub') || lsGet('sub')) ? (QS.get('sub') || lsGet('sub')) : 'prehlad', expert: lsGet('expert') === '1' || QS.get('expert') === '1' || (!!QS.get('sub') && !SIMPLE_SUBS.some(([id]) => id === QS.get('sub'))), openDet: new Set(), orgMode: ['active', 'teams'].includes(QS.get('mode')) ? QS.get('mode') : 'tree', orgSel: QS.get('sel') || null,
+    sub: [...SUBS.map((x) => x[0]), 'spotreba'].includes(QS.get('sub') || lsGet('sub')) ? (QS.get('sub') || lsGet('sub')) : 'prehlad', expert: lsGet('expert') === '1' || QS.get('expert') === '1' || (!!QS.get('sub') && !SIMPLE_SUBS.some(([id]) => id === QS.get('sub'))), openDet: new Set(), orgMode: ['active', 'teams'].includes(QS.get('mode')) ? QS.get('mode') : 'tree', orgSel: QS.get('sel') || null, gView: lsGet('gview') === 'graph' || lsGet('gview') === 'list' ? lsGet('gview') : (window.matchMedia && window.matchMedia('(max-width: 720px)').matches ? 'list' : 'graph'), gFilter: 'all', gAll: false, gCollapsed: new Set(), feedPaused: false, feedFrozen: null, feedSeen: null, feedPend: [], feedTimer: 0, announcer: null,
     fSess: { project: '', family: '', q: '' }, fTask: { project: '', agent: '', q: '', status: '' }, tv: lsGet('tv') === 'list' ? 'list' : 'board', showEmpty: lsGet('showEmpty') === '1', openTask: new Set(), colMore: {}, listMore: 0,
-    zoom: (() => { const z = lsGet('zoom'); const n = Number(z); return z && z !== 'fit' && n >= 30 && n <= 200 ? n : 'fit'; })(), fitPct: 100, lastKey: '', seq: 0, timer: 0, root: null, head: null, body: null, tabs: null,
-    draft: {}, busy: new Set(), toast: null, toastEl: null, editItem: null, openEff: new Set(), modal: null, modalEl: null,
+    zoom: (() => { const z = lsGet('zoom'); const n = Number(z); return z && z !== 'fit' && n >= 80 && n <= 200 ? n : 'fit'; })(), fitPct: 100, lastKey: '', seq: 0, timer: 0, root: null, head: null, body: null, tabs: null,
+    draft: {}, blSha: {}, busy: new Set(), toast: null, toastEl: null, editItem: null, openEff: new Set(), modal: null, modalEl: null,
   };
 
   function h(tag, attrs, ...kids) {
@@ -42,7 +42,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
     return n;
   }
-  const NA = 'N/A';
+  const NA = '–';
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
   const fmtN = (v) => (num(v) == null ? NA : v.toLocaleString(LOCALE));
   // simple mode: rounded numbers and "≈" for money; advanced mode: exact values
@@ -115,7 +115,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   const repShort = (p) => { const n = stepOf(p); return (n ? n + ' · ' : '') + (p.text || ''); };
   const latestRep = (r) => (r && r.progress && r.progress.at ? r.progress : null);
   const ageEl = (p, stale) => h('span', { class: 'ag-rep-age', 'data-rep-at': p.at }, ageText(p.at), stale === false ? null : h('span', { class: 'ag-rep-stale ag-chip ag-c-amber', hidden: !repStale(p.at) }, T('no report for a long time')));
-  const repQ = () => h('span', { class: 'ag-q ag-q-estimated', title: REP_TIP }, st.expert ? 'ESTIMATED' : T('estimate'));
+  const repQ = () => h('span', { class: 'ag-q ag-q-estimated', title: REP_TIP }, st.expert ? qLabel('ESTIMATED') : T('estimate'));
   const repBlock = (p) => h('div', { class: 'ag-rep', title: REP_TIP }, h('span', { class: 'ag-rep-t' }, repLine(p)), h('span', { class: 'ag-rep-m' }, ageEl(p), ' ', repQ()));
   const repCell = (r) => {
     if (r.status !== 'RUNNING') return NA;
@@ -151,31 +151,45 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   const epochOrIso = (v) => (typeof v === 'number' ? new Date(v * 1000).toISOString() : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? new Date(Number(v) * 1000).toISOString() : v);
   const fmtAge = (hours) => (num(hours) == null ? NA : hours < 48 ? hours + ' h' : Math.round(hours / 24) + ' d');
   const pct = (v) => (num(v) == null ? NA : nf(v * 100, 1) + ' %');
-  const family = (m) => { const s = String(m || '').toLowerCase(); return s.includes('fable') ? T('Advisor') : s.includes('opus') ? 'Opus' : s.includes('sonnet') ? 'Sonnet' : s.includes('haiku') ? 'Haiku' : m ? T('Other') : 'N/A'; };
+  const family = (m) => { const s = String(m || '').toLowerCase(); return s.includes('fable') ? T('Advisor') : s.includes('opus') ? 'Opus' : s.includes('sonnet') ? 'Sonnet' : s.includes('haiku') ? 'Haiku' : m ? T('Other') : NA; };
   const median = (a) => { const s = a.filter((x) => typeof x === 'number').sort((x, y) => x - y); if (!s.length) return null; const i = s.length >> 1; return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
 
   const QUAL = { MEASURED: T('measured'), DERIVED: T('derived'), ESTIMATED: T('estimated'), MANUAL: T('entered manually'), UNAVAILABLE: T('unavailable') };
   // simple mode shows only the "estimate" marker; advanced mode shows the full quality label (MEASURED / DERIVED / ...)
-  const q = (k) => (!st.expert ? (k === 'ESTIMATED' ? h('span', { class: 'ag-q ag-q-estimated', title: T('Data quality: ') + QUAL.ESTIMATED }, T('estimate')) : null) : h('span', { class: 'ag-q ag-q-' + k.toLowerCase(), title: T('Data quality: ') + (QUAL[k] || k) }, k));
-  const what = (t) => (st.expert ? null : h('p', { class: 'ag-what' }, h('b', null, T('What you see here: ')), t));
+  const qLabel = (k) => (SKL ? String(QUAL[k] || k).toUpperCase() : k); // the badge follows the UI language (sk: MERANÉ, ODHAD, ...)
+  const q = (k) => (!st.expert ? (k === 'ESTIMATED' ? h('span', { class: 'ag-q ag-q-estimated', title: T('Data quality: ') + QUAL.ESTIMATED }, T('estimate')) : null) : h('span', { class: 'ag-q ag-q-' + k.toLowerCase(), title: T('Data quality: ') + (QUAL[k] || k) }, qLabel(k)));
+  const what = () => null; // E5 M9: the single context line lives in the PageHeader (SUBLINE)
   const det = (key, summary, ...kids) => h('details', { class: 'ag-det', open: st.openDet.has(key), ontoggle: (e) => { if (e.target.open) st.openDet.add(key); else st.openDet.delete(key); } }, h('summary', null, summary), h('div', { class: 'ag-det-b' }, ...kids));
   const noh = (c) => { const x = c && c.querySelector && c.querySelector(':scope > h3'); if (x) x.remove(); return c; };
-  const chip = (status) => h('span', { class: 'ag-chip ag-c-' + (STATUS_COLOR[status] || 'slate') }, h('i', { 'aria-hidden': 'true' }), STATUS_SK[status] || status || T('unknown'));
+  const STATUS_ICON = { IN_PROGRESS: 'act', RUNNING: 'act', DONE: 'okc', COMPLETED: 'okc', IDLE: 'pause', QUEUED: 'clock', WAITING: 'clock', BLOCKED: 'xc', REVIEWING: 'search', APPROVAL_REQUIRED: 'warn', FAILED: 'xc', CANCELLED: 'pause', UNKNOWN: 'info', STALE: 'warn' };
+  // E5 r4 M2: Slovak labels for the default organization (departments and role lines come from ai-house/defaults/org.json, English); unknown/custom text passes through unchanged
+  const ORG_SK = { Board: 'Vedenie', Management: 'Riadenie', 'Business and processes': 'Biznis a procesy', Design: 'Dizajn', Engineering: 'Vývoj', Quality: 'Kvalita', Security: 'Bezpečnosť', 'Operations and release': 'Prevádzka a vydania', 'Knowledge and documentation': 'Znalosti a dokumentácia',
+    Requester: 'Zadávateľ', 'Product owner': 'Vlastník produktu', 'Final decisions': 'Finálne rozhodnutia', Orchestration: 'Orchestrácia', 'Routing L0–L4': 'Smerovanie L0–L4', 'Product/Project Manager': 'Produktový/projektový manažér', Consolidation: 'Konsolidácia', 'Human Owner': 'Ľudský vlastník',
+    'Chairman/CTO': 'Predseda/CTO', 'Critical Problem Solver': 'Riešiteľ kritických problémov', 'Senior Code Reviewer': 'Senior revízor kódu', 'Solution Architect': 'Architekt riešení', 'Business/Process Analyst': 'Biznis/procesný analytik', Requirements: 'Požiadavky', BPMN: 'BPMN',
+    'Chief Design Officer': 'Hlavný dizajnér', 'UX/UI Designer': 'UX/UI dizajnér', 'Design Critic': 'Dizajnový kritik', 'Design review': 'Revízia dizajnu', 'Mockups and design tokens': 'Návrhy a dizajnové tokeny', 'Screenshot and Consistency Reviewer': 'Revízia snímok a konzistencie', 'Design Quality Gate recommendation': 'Odporúčanie brány kvality dizajnu',
+    'Engineering Lead': 'Vedúci vývoja', Backend: 'Backend', Frontend: 'Frontend', 'Data/Performance': 'Dáta/výkon', 'Android Developer': 'Android vývojár', 'Windows Developer': 'Windows vývojár', 'iOS & macOS Developer': 'iOS a macOS vývojár', 'SharePoint/SPFx Developer': 'SharePoint/SPFx vývojár', 'SharePoint Architect': 'SharePoint architekt',
+    'Power Platform': 'Power Platform', 'Power Automate': 'Power Automate', Integration: 'Integrácia', 'Data Architect': 'Dátový architekt', 'Security Architect': 'Bezpečnostný architekt', 'Security Engineer': 'Bezpečnostný inžinier', 'Compliance/GDPR': 'Súlad/GDPR', 'Red Team': 'Red Team', 'Secret check before commit': 'Kontrola tajomstiev pred commitom',
+    QA: 'QA', 'Unit/Integration/E2E/Regression': 'Unit/integračné/E2E/regresné', 'End User Simulator': 'Simulátor koncového používateľa', 'Performance review': 'Revízia výkonu', DevOps: 'DevOps', 'Git & version control': 'Git a verzovanie', 'Commits/branches/PRs': 'Commity/vetvy/PR', 'Cost & Licensing': 'Náklady a licencie',
+    'Technical Writer': 'Technický pisateľ', 'User Docs': 'Používateľské dokumenty', 'Knowledge Manager': 'Správca znalostí', 'Graphify Knowledge Manager': 'Správca znalostí Graphify', Graph: 'Graf', 'Impact analysis': 'Analýza dopadu', 'Graphify setup & install (after owner approval)': 'Nastavenie a inštalácia Graphify (po schválení vlastníkom)', 'Project graph setup': 'Nastavenie grafu projektu',
+    'Strategic Advisor': 'Strategický poradca', 'Product Owner support': 'Podpora vlastníka produktu', 'Requester view': 'Pohľad zadávateľa', '.NET/WinUI/WPF': '.NET/WinUI/WPF', 'Electron/Tauri': 'Electron/Tauri', 'MSIX/installers': 'MSIX/inštalátory', 'Kotlin/Jetpack': 'Kotlin/Jetpack', 'adb testing': 'Testovanie cez adb', 'WebView/hybrid': 'WebView/hybrid', 'WKWebView': 'WKWebView', 'Swift/SwiftUI/AppKit': 'Swift/SwiftUI/AppKit', 'Menu-bar apps': 'Aplikácie v lište' };
+  const OL = (x) => (SKL && typeof x === 'string' && Object.hasOwn(ORG_SK, x) ? ORG_SK[x] : x), OLS = (list, sep) => (list || []).map(OL).join(sep);
+  const ico = (name) => (window.AIH_ICON ? window.AIH_ICON(name, 'sm') : h('i', { 'aria-hidden': 'true' }));
+  const chip = (status) => h('span', { class: 'ag-chip ag-c-' + (STATUS_COLOR[status] || 'slate') }, ico(STATUS_ICON[status] || 'circ'), STATUS_SK[status] || status || T('unknown'));
   const badge = (text, color) => h('span', { class: 'ag-chip ag-c-' + color }, text);
   const empty = (t) => h('p', { class: 'ag-empty' }, t || EMPTY);
   const card = (title, quality, ...kids) => h('section', { class: 'glass ag-card' }, title ? h('h3', null, title, quality ? q(quality) : null) : null, ...kids);
   function table(cols, rows, label) {
     if (!rows.length) return empty();
-    return h('div', { class: 'tablewrap ag-table', tabindex: '0', role: 'region', 'aria-label': label || T('Table') },
-      h('table', null, h('thead', null, h('tr', null, cols.map((c) => h('th', { class: c.num ? 'ag-num' : null }, h('span', { class: 'ag-th' }, c.h))))),
-        h('tbody', null, rows.map((r) => h('tr', null, r.map((c, i) => h('td', { class: cols[i] && cols[i].num ? 'ag-num' : null }, c)))))));
+    return h('div', { class: 'tablewrap ag-table mc-tblwrap', tabindex: '0', role: 'region', 'aria-label': label || T('Table') },
+      h('table', null, h('caption', { class: 'mc-sr' }, label || T('Table')), h('thead', null, h('tr', null, cols.map((c) => h('th', { scope: 'col', class: c.num ? 'ag-num' : c.nw ? 'mc-nw' : null }, h('span', { class: 'ag-th' }, c.h))))),
+        h('tbody', null, rows.map((r) => h('tr', null, r.map((c, i) => h('td', { class: cols[i] && cols[i].num ? 'ag-num' : cols[i] && cols[i].nw ? 'mc-nw' : null }, c)))))));
   }
   const kpi = (label, value, note, quality, opts = {}) => h('div', { class: 'glass ag-kpi' + (opts.warn ? ' ag-warn' : '') }, h('div', { class: 'ag-kpi-l' }, label, quality ? q(quality) : null), h('div', { class: 'ag-kpi-v' }, value), note ? h('div', { class: 'ag-kpi-n' }, note) : null);
 
   async function load(fresh) {
     const my = ++st.seq; st.loading = !st.data; if (st.loading) paint();
     try {
-      const r = await fetch('/api/agents?days=' + st.days + (fresh ? '&fresh' : ''), { cache: 'no-store' });
+      const r = await fetch('/api/agents?days=' + st.days + (fresh ? '&fresh' : '') + '&lang=' + (window.AIH_LANG === 'sk' ? 'sk' : 'en'), { cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
       if (my !== st.seq) return;
@@ -184,6 +198,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     st.loading = false;
     const key = st.data ? JSON.stringify(st.data, (k, v) => (k === 'generated' ? undefined : v)) + '|' + st.err : st.err;
     if (key !== st.lastKey) { st.lastKey = key; paint(); } else { paintHead(); tickDur(); }
+    notify();
   }
   function active() { return st.root && st.root.isConnected && !document.hidden; }
   function ensureTimer() {
@@ -201,39 +216,30 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   function paintHead() {
     const d = st.data, tel = d && d.telemetry;
     const status = tel ? tel.status : st.err ? 'OFF' : 'NO_DATA';
-    if (!st.expert) {
-      const secs = d && d.generated ? Math.max(0, Math.round((Date.now() - Date.parse(d.generated)) / 1000)) : null;
-      const txt = !tel ? (st.err ? T('Monitoring unavailable') : T('Loading…')) : status === 'OK' ? T('Monitoring is running') : (tel.reason || (status === 'STALE' ? T('Monitoring is outdated') : T('Monitoring problem')));
-      st.head.replaceChildren(
-        h('div', { class: 'ag-strip glass ag-strip-s' },
-          h('div', { class: 'ag-strip-i' }, h('span', { class: 'ag-chip ag-c-' + (TEL_COLOR[status] || 'slate'), role: 'status' }, h('i', { 'aria-hidden': 'true' }), txt)),
-          d && d.config ? h('div', { class: 'ag-strip-i' }, h('small', null, T('Mode') + ':'), h('b', null, String(d.config.mode))) : null,
-          h('div', { class: 'ag-strip-i' }, h('small', { id: 'ag-per' }, T('Period')),
-            h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'ag-per' }, PERIODS.map((p) => h('button', { type: 'button', 'aria-pressed': String(st.days === p), onclick: () => { if (st.days === p) return; st.days = p; lsSet('days', String(p)); st.data = null; st.lastKey = ''; load(true); } }, p === 1 ? T('1 day') : p + T(' days'))))),
-          h('div', { class: 'ag-strip-i ag-grow' }, secs != null ? h('span', { class: 'ag-faint' }, T('updated ') + (secs < 60 ? TF('{0} s ago', secs) : relT(d.generated))) : null,
-            h('button', { type: 'button', class: 'btn sm', 'aria-label': T('Refresh agent data'), onclick: () => load(true) }, T('Refresh')))));
-      return;
-    }
-    st.head.replaceChildren(...[
-      h('div', { class: 'ag-strip glass' },
-        h('div', { class: 'ag-strip-i' }, h('small', null, T('Activity log')),
-          h('span', { class: 'ag-chip ag-c-' + (TEL_COLOR[status] || 'slate'), role: 'status' }, h('i', { 'aria-hidden': 'true' }), tel ? TELN[status] || status : st.err ? T('ERROR') : T('LOADING')),
-          tel && tel.reason ? h('span', { class: 'ag-reason' }, tel.reason) : null,
-          tel ? h('span', { class: 'ag-faint' }, T('last event ') + fmtFull(tel.lastEvent)) : null),
-        h('div', { class: 'ag-strip-i' }, h('small', null, T('Mode')), h('b', null, d && d.config ? String(d.config.mode) : NA)),
-        h('div', { class: 'ag-strip-i' }, h('small', { id: 'ag-per' }, T('Period')),
-          h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'ag-per' }, PERIODS.map((p) => h('button', { type: 'button', 'aria-pressed': String(st.days === p), onclick: () => { if (st.days === p) return; st.days = p; lsSet('days', String(p)); st.data = null; st.lastKey = ''; load(true); } }, p === 1 ? T('1 day') : p + T(' days'))))),
-        h('div', { class: 'ag-strip-i ag-grow' }, d ? h('span', { class: 'ag-faint' }, T('generated ') + fmtFull(d.generated)) : null,
-          h('button', { type: 'button', class: 'btn sm', 'aria-label': T('Refresh agent data'), onclick: () => load(true) }, T('Refresh')))),
-      status === 'STALE' ? h('p', { class: 'ag-banner ag-b-amber', role: 'alert' }, T('The activity log is outdated: ') + (tel.reason || T('the data may be outdated.'))) : null].filter(Boolean));
+    // E5 M9: the telemetry strip is folded into the status pill of the PageHeader; only a stale log keeps a banner
+    st.head.replaceChildren(...[status === 'STALE' ? h('p', { class: 'ag-banner ag-b-amber', role: 'alert' }, T('The activity log is outdated: ') + ((tel && tel.reason) || T('the data may be outdated.'))) : null].filter(Boolean));
   }
-  function paintTabs() {
-    st.tabs.replaceChildren(...visibleSubs().map(([id, label]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(st.sub === id), 'aria-label': id === 'schvalenia' && st.data && st.data.approvals && st.data.approvals.pending > 0 ? label + ' ' + st.data.approvals.pending + T(' waiting for approval') : null, 'data-sub': id, onclick: () => { st.sub = id; lsSet('sub', id); st.orgSel = null; st.toast = null; st.editItem = null; paint(); const t = st.tabs.querySelector('[data-sub="' + CSS.escape(id) + '"]'); if (t) t.focus(); } }, label,
-      id === 'schvalenia' && st.data && st.data.approvals && st.data.approvals.pending > 0 ? h('span', { class: 'ag-pend', 'aria-hidden': 'true' }, ' ' + String(st.data.approvals.pending)) : null)),
-      h('button', { type: 'button', class: 'ag-expert', 'data-sub': '__expert', 'aria-pressed': String(st.expert), title: T('Show all technical tabs'), onclick: () => { st.expert = !st.expert; lsSet('expert', st.expert ? '1' : '0'); st.orgSel = null; paint(); } }, T('Advanced')));
+  const pillState = () => {
+    const d = st.data, tel = d && d.telemetry, status = tel ? tel.status : st.err ? 'OFF' : 'NO_DATA';
+    const secs = d && d.generated ? Math.max(0, Math.round((Date.now() - Date.parse(d.generated)) / 1000)) : null;
+    const txt = !tel ? (st.err ? T('Monitoring unavailable') : T('Loading…')) : status === 'OK' ? T('Monitoring is running') : (tel.reason || (status === 'STALE' ? T('Monitoring is outdated') : T('Monitoring problem')));
+    const tip = [tel ? T('Activity log') + ': ' + (TELN[status] || status) : null, tel && tel.lastEvent ? T('last event ') + fmtFull(tel.lastEvent) : null, d && d.config ? T('Mode') + ': ' + d.config.mode : null, secs != null ? T('updated ') + (secs < 60 ? TF('{0} s ago', secs) : relT(d.generated)) : null].filter(Boolean).join(' · ');
+    return { cls: status === 'OK' ? 'ok' : status === 'STALE' || status === 'NO_DATA' ? 'wa' : 'er', txt, tip };
+  };
+  // page title of the current view (the sidebar / breadcrumbs of the shell show where we are; the h1 names the view)
+  const ALL_SUBS = [...SUBS.map((x) => x[0]), 'spotreba'];
+  const viewTitle = () => (st.sub === 'prehlad' ? T('AI overview') : st.sub === 'nahlad' ? T('Design Studio') : st.sub === 'spotreba' ? T('Usage') : st.sub === 'org' && !st.expert ? T('Team') : (SUBS.find(([id]) => id === st.sub) || [0, T('Overview')])[1]);
+  // E5 M9: ONE PageHeader on every view: title, one context line, actions on the right (status pill + refresh)
+  const SUBLINE = { prehlad: T('A quick summary - whether everything is fine, what the agents are doing right now and what it cost.'), live: T('Who is working right now and who delegated to whom.'), org: T('Who is on the team and who reports to whom.'), ulohy: T('The tasks the agents received and their state.'), sessions: T('Claude Code sessions and what ran in them.'), schvalenia: T('Requests from agents that need your consent.'), spotreba: T('How many tokens the agents used and what that would cost.'), nastavenia: T('Mode, switches and agents - changes are written locally and audited.'),
+    tokeny: T('How many tokens the agents used, by day, model and project, and the API-equivalent cost.'), uspora: T('How much working time the agents saved against your own estimate of the work without AI.'), efektivita: T('How well each agent performs: success, quality, tokens and speed combined into one score.'), fable: T('When the advisor model was called and how the advice turned out.'), graphify: T('How often the project knowledge graphs are queried and how fresh they are.'), kvalita: T('Tests, escalations and skills the agents used.') };
+  function paintTitle() {
+    const ps = pillState(), line = SUBLINE[st.sub] || null;
+    st.titleEl.replaceChildren(h('div', { class: 'mc-ph-main' }, h('h1', null, viewTitle()), line ? h('p', { class: 'mc-sub' }, line) : null),
+      h('div', { class: 'mc-ph-acts' }, h('span', { class: 'mc-pill ' + ps.cls, role: 'status', title: ps.tip }, h('i', { 'aria-hidden': 'true' }), ps.txt),
+        h('button', { type: 'button', class: 'btn', 'aria-label': T('Refresh agent data'), onclick: () => load(true) }, ico('refresh'), T('Refresh'))));
   }
   const pendingN = () => (st.data && st.data.approvals && st.data.approvals.pending) || 0;
-  const visibleSubs = () => (st.expert ? SUBS : SIMPLE_SUBS.concat(pendingN() > 0 ? [['schvalenia', T('Approvals')]] : []));
+  
 
   function paint() {
     if (!st.root) return;
@@ -242,37 +248,54 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const sy = window.scrollY;
     const scrolls = [...st.body.querySelectorAll('.ag-table')].map((n) => n.scrollLeft);
     const ae = document.activeElement, inBody = ae && st.body.contains(ae);
-    const fNode = inBody ? ae.getAttribute('data-node') : null, fSub = ae && st.tabs && st.tabs.contains(ae) ? ae.getAttribute('data-sub') : null, fClose = inBody && ae.id === 'ag-close';
+    const fNode = inBody ? ae.getAttribute('data-node') : null, fClose = inBody && ae.id === 'ag-close';
     const box = (sel) => { const n = st.body.querySelector(sel); return n ? [n.scrollLeft, n.scrollTop] : null; };
     const colSc = [...st.body.querySelectorAll('.ag-colbody')].map((n) => [n.getAttribute('data-col'), n.scrollTop]);
-    const bx = { k: box('.ag-kanban'), o: box('.ag-org'), d: box('.ag-detail') };
-    if (!visibleSubs().some(([id]) => id === st.sub)) st.sub = 'prehlad';
-    paintHead(); paintTabs(); paintToast();
+    const bx = { k: box('.ag-kanban'), o: box('.ag-org'), d: box('.ag-detail'), g: box('.ag-g') };
+    if (!ALL_SUBS.includes(st.sub)) st.sub = 'prehlad';
+    paintHead(); paintTitle(); paintToast();
     const d = st.data; let out;
     if (st.err && !d) out = [h('div', { class: 'glass ag-card ag-err', role: 'alert' }, h('h3', null, T('Could not load agent data')), h('p', null, st.err), h('button', { type: 'button', class: 'btn', onclick: () => load(true) }, T('Try again')))];
     else if (!d) out = [h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('Loading…')))];
     else if (d.available === false) out = [h('div', { class: 'glass ag-card ag-warn' }, h('h3', null, T('AI Agent Control Center is not available')), h('p', null, d.reason || T('No data available.')))];
-    else out = (VIEWS[st.sub] || VIEWS.prehlad)(d).flat(Infinity).filter((x) => x != null && x !== false);
+    else {
+      out = (VIEWS[st.sub] || VIEWS.prehlad)(d).flat(Infinity).filter((x) => x != null && x !== false);
+      if (st.sub === 'prehlad') out = [h('div', { class: 'ag-cols2' }, h('div', { class: 'ag-stack' }, out), feedPanel(d))];
+    }
     if (st.err && d) out.unshift(h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, T('The last refresh failed (') + st.err + T('). Showing the previous data.')));
-    st.body.replaceChildren(...out);
+    // the live preview (an iframe with a one-time ticket) must never be detached and re-attached: that would reload it. Keep its root in place.
+    const pvRoot = st.sub === 'nahlad' && window.AIH_PREVIEW ? window.AIH_PREVIEW.root : null;
+    if (pvRoot && pvRoot.parentNode === st.body && out.includes(pvRoot)) { [...st.body.childNodes].forEach((n) => { if (n !== pvRoot) n.remove(); }); out.slice(0, out.indexOf(pvRoot)).forEach((n) => st.body.insertBefore(n, pvRoot)); }
+    else st.body.replaceChildren(...out);
     [...st.body.querySelectorAll('.ag-table')].forEach((n, i) => { if (scrolls[i]) n.scrollLeft = scrolls[i]; });
     window.scrollTo(0, sy);
     const setBox = (sel, v) => { const n = v && st.body.querySelector(sel); if (n) { n.scrollLeft = v[0]; n.scrollTop = v[1]; } };
     if (st.sub === 'org') applyOrgZoom();
+    if (st.sub === 'live') layoutGraph();
     for (const [c, t] of colSc) { const n = st.body.querySelector('.ag-colbody[data-col="' + CSS.escape(c) + '"]'); if (n && t) n.scrollTop = t; }
-    setBox('.ag-kanban', bx.k); setBox('.ag-org', bx.o); setBox('.ag-detail', bx.d);
+    setBox('.ag-kanban', bx.k); setBox('.ag-org', bx.o); setBox('.ag-detail', bx.d); setBox('.ag-g', bx.g);
+    if (bx.g) layoutGraph();
     if (fNode) { const n = st.body.querySelector('[data-node="' + CSS.escape(fNode) + '"]'); if (n) n.focus({ preventScroll: true }); }
     else if (fClose) { const n = st.body.querySelector('#ag-close'); if (n) n.focus({ preventScroll: true }); }
-    else if (fSub) { const n = st.tabs.querySelector('[data-sub="' + CSS.escape(fSub) + '"]'); if (n) n.focus({ preventScroll: true }); }
     if (fk) { const n = st.body.querySelector('[data-fk="' + CSS.escape(fk) + '"]'); if (n) { n.focus(); try { n.setSelectionRange(selR[0], selR[1]); } catch { /* */ } } }
+    titleTruncated();
+    if (window.AIH_HOST && window.AIH_HOST.afterPaint) window.AIH_HOST.afterPaint();
+  }
+  // E5 r2 #12: every truncated text (ellipsis / line clamp) gets the full text as a tooltip
+  function titleTruncated() {
+    for (const n of st.body.querySelectorAll('.ag-node-task, .ag-meta1, .ag-ti-t, .ag-ti-p, .ag-gn-t, .ag-gn-p, .ag-gn-m, .ag-trunc, .ag-table td, .ag-kpi-n')) {
+      if (n.title || !n.offsetParent) continue;
+      if (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1) n.title = (n.textContent || '').trim().slice(0, 400);
+    }
   }
 
   const dr = (k, def) => (k in st.draft ? st.draft[k] : def == null ? '' : def);
   const dropDraft = (prefix) => { for (const k of Object.keys(st.draft)) if (k.startsWith(prefix)) delete st.draft[k]; };
   const inp = (k, def, attrs) => h('input', { ...attrs, 'data-fk': k, value: dr(k, def), oninput: (e) => { st.draft[k] = e.target.value; } });
   const sel = (k, def, opts, attrs) => h('select', { ...attrs, 'data-fk': k, onchange: (e) => { st.draft[k] = e.target.value; } }, opts.map(([v, l]) => h('option', { value: v, selected: String(dr(k, def)) === String(v) }, l)));
-  const chk = (k, def, label) => h('label', { class: 'ag-tog' }, h('input', { type: 'checkbox', 'data-fk': k, checked: dr(k, def) === true || dr(k, def) === 'true', onchange: (e) => { st.draft[k] = e.target.checked; } }), h('span', null, label));
+  const chk = (k, def, label, tip) => h('label', { class: 'ag-tog', title: tip || null }, h('input', { type: 'checkbox', 'data-fk': k, checked: dr(k, def) === true || dr(k, def) === 'true', onchange: (e) => { st.draft[k] = e.target.checked; } }), h('span', null, label));
   const lab = (text, ...kids) => h('label', { class: 'ag-f' }, h('span', null, text), ...kids);
+  const labT = (text, tip, ...kids) => h('label', { class: 'ag-f', title: st.expert ? null : tip }, h('span', null, text), ...kids); // human label, the technical key is in the tooltip (E5 m8)
   const RESTART = T('Applies from a new Claude Code session - running sessions do not pick up the change.');
   function paintToast() {
     if (!st.toastEl) return;
@@ -296,7 +319,9 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     st.busy.delete(key);
     st.lastKey = ''; await load(true); paint();
   }
-  const btn = (label, key, onclick, cls, extra) => h('button', { type: 'button', class: 'btn ' + (cls || 'sm'), disabled: st.busy.has(key), 'data-fk': 'b:' + key, onclick, ...(extra || {}) }, st.busy.has(key) ? T('Working…') : label);
+  // one button component: every action button carries an icon (default by label), the same 32 px height comes from the shared .btn / .mc-btn rule
+  const BTN_ICON = { [T('Acknowledge')]: 'check', [T('Acknowledge all')]: 'checklist', [T('Add task')]: 'plus', [T('Approve')]: 'okc', [T('Change')]: 'set', [T('Disable')]: 'pause', [T('Enable')]: 'play', [T('Export configuration')]: 'dl', [T('Other')]: 'dots', [T('Rate')]: 'check', [T('Record')]: 'plus', [T('Refresh')]: 'refresh', [T('Reject')]: 'xc', [T('Save settings')]: 'check', [T('Save weights')]: 'check', [T('Save')]: 'check' };
+  const btn = (label, key, onclick, cls, extra) => { const { icon, ...rest } = extra || {}; const ic = icon || BTN_ICON[label]; return h('button', { type: 'button', class: 'btn ' + (cls || 'sm'), disabled: st.busy.has(key), 'data-fk': 'b:' + key, onclick, ...rest }, st.busy.has(key) ? T('Working…') : [ic ? ico(ic) : null, label]); };
 
   let modalReturn = null;
   function closeModal() { st.modal = null; if (st.modalEl) { st.modalEl.remove(); st.modalEl = null; } if (modalReturn && modalReturn.isConnected) modalReturn.focus(); modalReturn = null; }
@@ -317,7 +342,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
 
   const sumTok = (rows) => (rows || []).reduce((x, r) => x + ((r.usage && r.usage.total) || 0), 0);
   const sumUsd = (rows) => { const ok = (rows || []).filter((r) => r.usdKnown !== false && num(r.usd) != null); return ok.length ? ok.reduce((x, r) => x + r.usd, 0) : null; };
-  const goSub = (id) => { if (!visibleSubs().some(([x]) => x === id)) { st.expert = true; lsSet('expert', '1'); } st.sub = id; lsSet('sub', id); st.orgSel = null; paint(); };
+  const goSub = (id) => { st.orgSel = null; if (window.AIH_NAVIGATE) window.AIH_NAVIGATE(id); else { st.sub = id; lsSet('sub', id); paint(); } };
   const decideApproval = (r, decision) => act('approval/decide', { id: r.id, decision, note: (st.draft['ap:' + r.id] || '').trim() || undefined }, { key: 'ap:' + r.id, ok: decision === 'APPROVED' ? T('Request approved.') : T('Request rejected.'), draft: 'ap:' + r.id });
   // Time saved is NOT a measurement: baseline (the CEO's own estimate or your manual one) minus the human time with AI
   const savedTile = (d) => { const Tt = (d.timeSavings && d.timeSavings.totals) || {}; return Tt.withData > 0 ? fmtDur(Tt.saved_ms) : T('not measured yet'); };
@@ -327,6 +352,50 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       Tt.withData > 0 ? h('span', { class: 'ag-faint' }, ' · ' + TP('1 item with your own baseline (MANUAL)', '{0} items with your own baseline (MANUAL)', Tt.manualBaselines || 0) + ', ' + TP('1 with the CEO estimate (ESTIMATED)', '{0} with the CEO estimate (ESTIMATED)', Tt.estimatedBaselines || 0)) : null,
       ' ', h('button', { type: 'button', class: 'btn sm', onclick: () => goSub('uspora') }, T('Time savings')));
   };
+  // E5 M6: a one-line summary in the tile, the method (baselines, counts) in an info tooltip
+  const infoTip = (id, text) => { const tip = h('span', { class: 'ag-info-t', id, role: 'tooltip', hidden: true }, text); const b = h('button', { type: 'button', 'aria-label': T('How this is estimated'), 'aria-describedby': id, onclick: () => { tip.hidden = !tip.hidden; }, onblur: () => { tip.hidden = true; }, onkeydown: (e) => { if (e.key === 'Escape') tip.hidden = true; }, onmouseenter: () => { tip.hidden = false; }, onmouseleave: () => { tip.hidden = true; } }, 'i'); return h('span', { class: 'ag-info' }, b, tip); };
+  const savedBrief = (d) => {
+    const Tt = (d.timeSavings && d.timeSavings.totals) || {};
+    const how = T("estimate - based on the CEO's own baseline estimates; edit baselines in Time savings") + (Tt.withData > 0 ? ' · ' + TP('1 item with your own baseline (MANUAL)', '{0} items with your own baseline (MANUAL)', Tt.manualBaselines || 0) + ', ' + TP('1 with the CEO estimate (ESTIMATED)', '{0} with the CEO estimate (ESTIMATED)', Tt.estimatedBaselines || 0) : '');
+    return h('span', null, T('estimate from baselines'), infoTip('ag-saved-tip', how), ' ', h('button', { type: 'button', class: 'btn sm ghost', onclick: () => goSub('uspora') }, T('Time savings')));
+  };
+  // ---- live activity feed (overview, right column; A11Y F5): newest runs first; the list itself is aria-live="off" and a separate polite announcer
+  // gets at most ONE batched message per ~5 s; "Pause" freezes both the list and the announcements (WCAG 2.2.2) ----
+  const feedEvents = (d) => {
+    const L = d.live || {}, out = [];
+    for (const r of L.agents || []) out.push({ key: 'a:' + r.agent_id + ':' + r.status, at: r.started, st: r.status, who: r.agent_type || 'agent', text: r.description || '', sub: r.project || '' });
+    for (const r of L.recent || []) out.push({ key: 'r:' + r.agent_id + ':' + r.status, at: r.finished || r.started, st: r.status, who: r.agent_type || 'agent', text: r.description || '', sub: r.project || '' });
+    return out.filter((e) => !isNaN(Date.parse(e.at))).sort((x, y) => Date.parse(y.at) - Date.parse(x.at));
+  };
+  // internal Claude Code helper runs (not delegations) stay out of the feed by default (E5 M6, like F6 on the Prehľad home)
+  const isInternalRun = (e) => /^internal|^unknown$/.test(String(e.who));
+  const FEED_MAX = 12;
+  const feedLine = (e) => e.who + ' - ' + (STATUS_SK[e.st] || e.st);
+  function feedAnnounce(list) {
+    const ids = list.map((e) => e.key);
+    if (!st.feedSeen) { st.feedSeen = new Set(ids); return; }
+    const fresh = list.filter((e) => !st.feedSeen.has(e.key)); fresh.forEach((e) => st.feedSeen.add(e.key));
+    if (st.feedPaused || !fresh.length) return;
+    st.feedPend.push(...fresh);
+    if (!st.feedTimer) st.feedTimer = setTimeout(() => {
+      st.feedTimer = 0; const p = st.feedPend.splice(0); if (!p.length || st.feedPaused || !st.announcer) return;
+      st.announcer.textContent = TP('1 new event', '{0} new events', p.length) + ': ' + feedLine(p[0]);
+    }, 5000);
+  }
+  function feedPanel(d) {
+    const all = st.feedPaused && st.feedFrozen ? st.feedFrozen : feedEvents(d);
+    const internalN = all.filter(isInternalRun).length, list = (st.feedInternal ? all : all.filter((e) => !isInternalRun(e))).slice(0, FEED_MAX);
+    if (!st.feedPaused) feedAnnounce(list);
+    const tm = (iso) => { const t = new Date(iso), td = new Date(); return (t.toDateString() === td.toDateString() ? '' : t.toLocaleDateString(LOCALE, { day: 'numeric', month: 'numeric' }) + ' ') + t.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', second: st.feedPaused ? '2-digit' : undefined }); };
+    const tone = { COMPLETED: 'ok', RUNNING: 'ac', FAILED: 'er', BLOCKED: 'er', WAITING: 'wa', STALE: 'wa', APPROVAL_REQUIRED: 'wa' };
+    return h('aside', { class: 'mc-panel ag-feed', 'aria-labelledby': 'ag-feed-h' },
+      h('div', { class: 'mc-ph' }, h('h2', { id: 'ag-feed-h' }, T('Live activity')), st.feedPaused ? h('span', { class: 'mc-why' }, T('Paused')) : h('span', { class: 'mc-live' }, h('i', { 'aria-hidden': 'true' }), T('Live')),
+        h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn sm', 'data-fk': 'feedpause', 'aria-pressed': String(st.feedPaused), onclick: () => { st.feedPaused = !st.feedPaused; st.feedFrozen = st.feedPaused ? all : null; st.feedPend = []; paint(); } }, T('Pause')))),
+      list.length ? h('ul', { class: 'mc-feed', role: 'log', 'aria-live': 'off', 'aria-label': T('Live activity') }, list.map((e) => h('li', { 'data-q': '1' },
+        h('span', { class: 'mono ag-feed-t' }, tm(e.at)), h('span', { class: 'ag-feed-b' }, h('span', { class: 'ag-feed-who' }, e.who), h('span', { class: 'ag-st ag-feed-st ' + (tone[e.st] || 'id') }, ico(STATUS_ICON[e.st] || 'circ'), STATUS_SK[e.st] || e.st), e.text ? h('span', { class: 'ag-feed-x' }, e.text) : null, e.sub ? h('span', { class: 'mono ag-feed-x' }, e.sub) : null))))
+        : h('p', { class: 'ag-empty' }, EMPTY),
+      internalN ? h('div', { class: 'ag-feed-more' }, h('button', { type: 'button', class: 'btn sm ghost', 'aria-pressed': String(!!st.feedInternal), onclick: () => { st.feedInternal = !st.feedInternal; paint(); } }, st.feedInternal ? T('Hide internal sessions') : TP('+1 internal session', '+{0} internal sessions', internalN))) : null);
+  }
   // Simple overview: is everything fine, who is working now, what the period cost. (Advanced mode keeps the detailed overview below.)
   VIEWS.prehlad = (d) => {
     if (st.expert) return VIEWS.prehladExpert(d);
@@ -343,26 +412,26 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const ackBtn = (t) => btn(T('Acknowledge'), 'ack:' + t.task_id, () => act('ack', { ids: [t.task_id] }, { key: 'ack:' + t.task_id, ok: T('Task acknowledged.') }), 'sm');
     const todo = [
       ...pend.map((r) => h('li', { class: 'ag-todo-i' }, h('div', null, h('b', null, T('Approve? ') + (r.title || r.id)), r.reason ? h('small', { class: 'ag-faint' }, ' - ' + r.reason) : null),
-        h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decideApproval(r, 'APPROVED'), 'sm pri'), btn(T('Reject'), 'ap:' + r.id + ':r', () => decideApproval(r, 'REJECTED'), 'sm')))),
+        h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decideApproval(r, 'APPROVED'), 'sm pri', { icon: 'okc' }), btn(T('Reject'), 'ap:' + r.id + ':r', () => decideApproval(r, 'REJECTED'), 'sm', { icon: 'xc' })))),
       ...failed.slice(0, 3).map((t) => h('li', { class: 'ag-todo-i' }, h('div', null, h('b', null, T('Task failed: ')), t.description || T('(no description)'), h('small', { class: 'ag-faint' }, ' - ' + (t.agent || NA) + ', ' + relT(t.created))), h('div', { class: 'ag-actions' }, t.task_id ? ackBtn(t) : null))),
       failed.length > 3 ? h('li', { class: 'ag-todo-i' }, h('span', null, TP('...and 1 more failed task', '...and {0} more failed tasks', failed.length - 3)),
         h('div', { class: 'ag-actions' }, btn(T('Acknowledge all'), 'ack:all', () => act('ack', { ids: failed.map((t) => t.task_id).filter(Boolean).slice(0, 50) }, { key: 'ack:all', ok: T('Tasks acknowledged.') }), 'sm'), h('button', { type: 'button', class: 'btn sm', onclick: () => showFailed() }, T('Show in Tasks')))) : null,
       telBad ? h('li', { class: 'ag-todo-i' }, h('div', null, h('b', null, T('The activity log is not healthy')), h('small', { class: 'ag-faint' }, ' - ' + (tel.reason || T('the data may be outdated.'))))) : null,
     ].filter(Boolean);
     return [
-      what(T('a quick summary - whether everything is fine, what the agents are doing right now and what it cost.')),
-      h('p', { class: 'ag-banner ag-big ' + (n ? 'ag-b-amber' : 'ag-b-green'), role: 'status' }, n ? TP('{0} thing is waiting for you', '{0} things are waiting for you', n) : T('All fine - nothing is waiting for you')),
-      todo.length ? card(T('Waiting for you'), null, h('ul', { class: 'ag-todo' }, todo)) : null,
+      // E5 M6: no second big banner - one line that links to the action
+      h('p', { class: 'ag-linkbar ' + (n ? 'warn' : 'okay'), role: 'status' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), n ? [TP('{0} thing is waiting for you', '{0} things are waiting for you', n), h('button', { type: 'button', class: 'ag-lnk', onclick: () => { const t = st.body.querySelector('#ag-todo'); if (t) { t.scrollIntoView({ block: 'start' }); t.focus({ preventScroll: true }); } } }, T('Show'))] : T('All fine - nothing is waiting for you')),
+      h('h3', { class: 'ag-sec' }, T('For the period')),
+      h('div', { class: 'ag-grid ag-grid4' },
+        kpi(T('Tasks done'), fmtN(o.tasksDone), o.tasksOpen ? T('in progress: ') + fmtN(o.tasksOpen) : null),
+        kpi(T('Time saved'), savedTile(d), savedBrief(d), 'ESTIMATED'),
+        kpi(T('Token usage'), fmtTok(sumTok(fams)), o.tokensToday && num(o.tokensToday.value) != null ? T('today ') + fmtTok(o.tokensToday.value) : null),
+        kpi(T('Cost'), fmtUsd(sumUsd(fams), true), T('API equivalent, not an invoice'))),
+      todo.length ? h('section', { class: 'glass ag-card', id: 'ag-todo', tabindex: '-1' }, h('h3', null, T('Waiting for you')), h('ul', { class: 'ag-todo' }, todo)) : null,
       hiddenN > 0 ? h('p', { class: 'ag-faint ag-hidden' }, TP('1 failed task hidden (retried, acknowledged or older than 7 days)', '{0} failed tasks hidden (retried, acknowledged or older than 7 days)', hiddenN) + ' ', h('button', { type: 'button', class: 'btn sm', onclick: () => showFailed() }, T('Show failed tasks'))) : null,
       card(T('Working now'), null, running.length
         ? h('ul', { class: 'ag-run' }, running.map((r) => { const p = latestRep(r); return h('li', null, h('b', null, r.agent_type || 'agent'), r.description ? h('span', null, ' - ' + r.description) : null, h('small', { class: 'ag-faint' }, [p ? repShort(p) : '', T('running')].filter(Boolean).join(' · ')), h('small', { class: 'ag-faint' }, durCell(r))); }))
         : h('p', { class: 'ag-faint' }, T('No agent is working right now.'))),
-      h('h3', { class: 'ag-sec' }, T('For the period')),
-      h('div', { class: 'ag-grid' },
-        kpi(T('Tasks done'), fmtN(o.tasksDone), o.tasksOpen ? T('in progress: ') + fmtN(o.tasksOpen) : null),
-        kpi(T('Time saved'), savedTile(d), savedNote(d), 'ESTIMATED'),
-        kpi(T('Token usage'), fmtTok(sumTok(fams)), o.tokensToday && num(o.tokensToday.value) != null ? T('today ') + fmtTok(o.tokensToday.value) : null),
-        kpi(T('Cost'), fmtUsd(sumUsd(fams), true), T('API equivalent, not an invoice'))),
       recs.length ? card(T('Recommendations'), null, h('ul', { class: 'ag-list' }, recs.map((i) => h('li', null, i.text)))) : null,
     ];
   };
@@ -389,8 +458,8 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       h('div', { class: 'ag-grid' },
         kpi(T('Tokens'), fmtTok(tot), null),
         kpi(T('Cost'), fmtUsd(sumUsd(U.byFamily), true), T('API equivalent, not an invoice')),
-        kpi(T('Advisor share'), num(fa.share) == null ? NA : Math.round(fa.share * 100) + ' %', num(fa.activations) ? T('activations: ') + fa.activations : null, null, { warn: fa.unplanned > 0 }),
-        kpi(T('Time saved'), savedTile(d), savedNote(d), 'ESTIMATED')),
+        kpi(T('Advisor share'), num(fa.share) == null ? NA : Math.round(fa.share * 100) + ' %', [num(fa.activations) ? T('activations: ') + fa.activations : null, fa.unplanned > 0 ? h('span', { class: 'ag-kpi-flag' }, ' · ' + T('unplanned: ') + fa.unplanned) : null]),
+        kpi(T('Time saved'), savedTile(d), savedBrief(d), 'ESTIMATED')),
       block(T('Who used how much'), bars(U.byAgent, 8, T('Usage by agent'))),
       block(T('By project'), bars(U.byProject, 6, T('Usage by project'))),
       block(T('By model'), fam.length ? h('div', null, bars(fam, 8, T('Usage by model'), (k) => family(k)), opus ? h('p', { class: 'ag-faint' }, T('Opus is the most expensive - it should only do planning and review.')) : null) : null),
@@ -429,30 +498,197 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   function rateForm(r) {
     if (!r.agent_id) return NA;
     const k = 'rt:' + r.agent_id;
-    return h('span', { class: 'ag-inl' }, sel(k + ':s', '', [['', '—'], ...[1, 2, 3, 4, 5].map((n) => [String(n), String(n)])], { 'aria-label': T('Run rating ') + r.agent_id }),
-      btn(T('Rate'), k, () => { const v = Number(st.draft[k + ':s']); if (!(v >= 1 && v <= 5)) { st.toast = { kind: 'err', text: T('Choose a rating 1-5.') }; paint(); return; } act('rating', { run: r.agent_id, score: v }, { key: k, ok: T('Rating recorded (MANUAL).'), draft: k }); }));
+    // E5 r4 N9: ONE inline control - five score buttons, a click records the rating (no select + extra button)
+    return h('span', { class: 'ag-inl ag-rate', role: 'group', 'aria-label': T('Rate') + ' ' + r.agent_id }, [1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', class: 'btn sm', 'aria-label': T('Run rating ') + r.agent_id + ': ' + n, onclick: () => act('rating', { run: r.agent_id, score: n }, { key: k, ok: T('Rating recorded (MANUAL).'), draft: k }) }, String(n))));
   }
+  // ---- live agent graph (PLAN 4.5, prototype 02): tiers as rows, state indicator + word, current task, duration (MEASURED), delegation edges ----
+  // Accessible alternative (A11Y F2): "List" = a real tree (role="tree", aria-level / posinset / setsize) with the same data; both support the keyboard,
+  // every node is one control with a full name ("Developer A, Standard, Running, Task: ..., delegated by: Architect"); edges are aria-hidden, the delegation is in the name.
+  const TIER_ORDER = ['top', 'senior', 'standard', 'light'];
+  const TIER_CLS = { top: 'pr', senior: 'ac', standard: 'te', light: 'ln' };
+  const tierName = (t) => (t === 'top' ? T('Top tier') : t === 'senior' ? T('Senior tier') : t === 'standard' ? T('Standard tier') : t === 'light' ? T('Light tier') : T('No tier'));
+  const G_STATE = { RUNNING: [T('running'), 'ok', 'act'], WAITING: [T('waiting'), 'wa', 'clock'], FAILED: [T('failed'), 'er', 'xc'], IDLE: [T('idle'), 'id', 'pause'], NEVER: [T('not used yet'), 'id', 'circ'] };
+  const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+  const WAIT_ST = ['WAITING', 'QUEUED', 'APPROVAL_REQUIRED', 'BLOCKED', 'REVIEWING', 'STALE'];
+  function gModel(d) {
+    const O = d.org || { people: [], agents: [] }, L = d.live || { agents: [], recent: [], sessions: [] };
+    const ceo = (O.people || []).find((p) => p.id === 'ceo');
+    const ids = new Set((O.agents || []).map((a) => a.id));
+    const failedAg = new Set(((d.attention && d.attention.failed) || []).map((t) => t.agent)); // unacknowledged failed tasks of the agent (server side: retried / old ones are already left out)
+    const nodes = [], reps = new Map();
+    const sessRun = (L.sessions || []).some((s) => s.status === 'RUNNING');
+    nodes.push({ id: 'ceo', name: ceo ? ceo.name : T('CEO / Chief Orchestrator'), tier: 'top', role: OL((ceo && ceo.roles && ceo.roles[0]) || ''), state: sessRun ? 'RUNNING' : 'IDLE', task: '', start: null, model: '', parent: null, root: true, a: { id: 'ceo', name: ceo ? ceo.name : T('CEO / Chief Orchestrator'), roles: ceo ? ceo.roles : [], pseudo: true } });
+    for (const a of O.agents || []) {
+      const runs = (L.agents || []).filter((r) => r.agent_type === a.id);
+      const run = runs.filter((r) => r.status === 'RUNNING').sort((x, y) => Date.parse(x.started) - Date.parse(y.started))[0];
+      const last = (L.recent || []).filter((r) => r.agent_type === a.id).sort((x, y) => (Date.parse(y.finished || y.started) || 0) - (Date.parse(x.finished || x.started) || 0))[0];
+      const state = run ? 'RUNNING' : runs.some((r) => WAIT_ST.includes(r.status)) ? 'WAITING' : failedAg.has(a.id) ? 'FAILED' : a.stats && a.stats.runs > 0 ? 'IDLE' : 'NEVER';
+      const p = run ? latestRep(run) : null, wr = run || runs[0] || last;
+      const par = reportsToOf(a).find((x) => x !== a.id && ids.has(x)) || 'ceo';
+      const grp = instGroup(a.id, d), base = a.name && a.name !== a.id ? a.name : a.id, tier = TIER_ORDER.includes(a.tier) ? a.tier : null;
+      if (grp.total >= 2) {
+        grp.runs.forEach((r, i) => { const rp = latestRep(r); nodes.push({ id: instId(a.id, r), name: base + ' ' + (i + 1) + '/' + grp.total, tier, role: OL((a.roles || [])[0] || ''), state: 'RUNNING', task: (rp && rp.text) || r.description || '', start: r.started, model: r.model || (a.model && a.model !== 'inherit' ? a.model : ''), project: r.project || '', parent: par, a, inst: { run: r, i: i + 1, n: grp.total } }); });
+        if (grp.more) nodes.push({ id: a.id + '#more', name: base, tier, role: OL((a.roles || [])[0] || ''), state: 'RUNNING', task: MORE_TXT(grp.more), start: null, model: '', parent: par, a, more: grp.more });
+        reps.set(a.id, instId(a.id, grp.runs[0])); continue;
+      }
+      nodes.push({ id: a.id, name: a.name && a.name !== a.id ? a.name : a.id, tier: TIER_ORDER.includes(a.tier) ? a.tier : null, role: OL((a.roles || [])[0] || ''), state, task: (p && p.text) || (wr && wr.description) || '', start: run ? run.started : null, model: (run && run.model) || (a.model && a.model !== 'inherit' ? a.model : ''), parent: par, a });
+    }
+    for (const n of nodes) if (reps.has(n.parent)) n.parent = reps.get(n.parent); // the reporting line of an agent with several instances ends at its first instance
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    // depth in the reporting hierarchy (cycle-safe) and "active + their parents" (E5 M4 default view)
+    for (const n of nodes) { let dpt = 0, c = n, guard = 0; while (c && c.parent && byId.has(c.parent) && guard++ < 20) { c = byId.get(c.parent); dpt++; } n.depth = dpt; }
+    for (const n of nodes) if (n.root || ['RUNNING', 'WAITING', 'FAILED'].includes(n.state)) { let c = n, guard = 0; while (c && guard++ < 20) { c.act = true; c = c.parent ? byId.get(c.parent) : null; } }
+    return { nodes, byId, hiddenN: nodes.filter((n) => !n.act).length };
+  }
+  const gVis = (n) => (st.gFilter === 'all' ? st.gAll || !!n.act : n.state === st.gFilter);
+  function gLabel(n, byId) {
+    const p = n.parent && byId.get(n.parent);
+    return [n.name, tierName(n.tier), cap(G_STATE[n.state][0]), n.task ? T('Task: ') + n.task : null, n.project ? T('Project: ') + n.project : null, p ? (n.state === 'RUNNING' ? T('delegated by') : T('reports to')) + ': ' + p.name : null].filter(Boolean).join(', ');
+  }
+  const nodeKey = (n) => (n.more ? n.a.id : n.id);
+  function pickNode(id) { st.orgSel = st.orgSel === id ? null : id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); }
+  const gState = (n) => { const [w, c, i] = G_STATE[n.state]; return h('span', { class: 'ag-st ' + c }, ico(i), cap(w)); };
+  const gDur = (n) => (n.state === 'RUNNING' && n.start ? h('span', { class: 'mono', 'data-live-start': n.start }, liveDur(n.start)) : null);
+  function gNodeEl(n, byId, tab) {
+    return h('button', { type: 'button', class: 'ag-gn ag-tier-' + (n.tier || 'none') + (st.orgSel === nodeKey(n) ? ' on' : ''), 'data-node': n.id, 'data-parent': n.parent, 'data-q': '1', 'data-inst': n.inst ? '1' : null, 'aria-pressed': String(st.orgSel === nodeKey(n)), 'aria-label': gLabel(n, byId), tabindex: tab ? '0' : '-1', hidden: !gVis(n), onclick: () => pickNode(nodeKey(n)) },
+      h('span', { class: 'ag-gn-n' }, n.name),
+      n.tier || n.role ? h('span', { class: 'mc-chip ' + (TIER_CLS[n.tier] || 'ln') }, (n.tier ? tierName(n.tier) : '') + (n.tier && n.role ? ' · ' : '') + (n.role || '')) : null,
+      h('span', { class: 'ag-gn-s' }, gState(n), gDur(n)),
+      n.model ? h('span', { class: 'mono ag-gn-m' }, n.model) : null,
+      n.project ? h('span', { class: 'ag-gn-p' }, n.project) : null,
+      h('span', { class: 'ag-gn-t' }, n.task || T('No current task')));
+  }
+  function svgEl(tag, attrs) { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); return e; }
+  function gGraph(m) {
+    // levels top-down (depth in the reporting tree), siblings side by side in tree order, so a parent's children stay together
+    const kids = new Map(); for (const n of m.nodes) if (!n.root) (kids.get(n.parent) || kids.set(n.parent, []).get(n.parent)).push(n);
+    const order = [], seenN = new Set(), dfs = (n) => { if (seenN.has(n.id)) return; seenN.add(n.id); order.push(n); (kids.get(n.id) || []).forEach(dfs); }; dfs(m.nodes[0]); m.nodes.forEach(dfs);
+    const byDepth = new Map(); for (const n of order) (byDepth.get(n.depth) || byDepth.set(n.depth, []).get(n.depth)).push(n);
+    const rows = [...byDepth.entries()].sort((x, y) => x[0] - y[0]).map(([dp, l]) => [dp, l]).filter(([, l]) => l.length);
+    const first = (m.nodes.find((n) => nodeKey(n) === st.orgSel && gVis(n)) || m.nodes.find(gVis) || {}).id;
+    const host = h('div', { class: 'ag-g', role: 'region', tabindex: '0', 'aria-label': T('Organization chart') + ' - ' + T('scrollable'), },
+      svgEl('svg', { class: 'ag-g-edges', 'aria-hidden': 'true', focusable: 'false' }),
+      // E5 r2 #2: inactive nodes are NOT rendered (a `hidden` attribute would be reset by the search filter, which toggles every [data-q] element)
+      rows.filter(([, l]) => l.some(gVis)).map(([dp, l]) => h('div', { class: 'ag-g-row', role: 'group', 'aria-label': dp === 0 ? T('Orchestrator') : T('Level ') + dp }, l.filter(gVis).map((n) => gNodeEl(n, m.byId, n.id === first)))));
+    host.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+      const b = e.target.closest && e.target.closest('.ag-gn'); if (!b) return;
+      const all = [...host.querySelectorAll('.ag-gn')].filter((x) => !x.hidden), box = (x) => x.getBoundingClientRect(), c = box(b), mid = (r) => r.left + r.width / 2;
+      let to = null;
+      if (e.key === 'Home') to = all[0]; else if (e.key === 'End') to = all[all.length - 1];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const row = all.filter((x) => Math.abs(box(x).top - c.top) < 8).sort((x, y) => box(x).left - box(y).left), i = row.indexOf(b);
+        to = row[i + (e.key === 'ArrowRight' ? 1 : -1)];
+      } else {
+        const dir = e.key === 'ArrowDown' ? 1 : -1, cand = all.filter((x) => (box(x).top - c.top) * dir > 8);
+        if (cand.length) { const rowTop = cand.reduce((a, x) => (Math.abs(box(x).top - c.top) < Math.abs(a - c.top) ? box(x).top : a), box(cand[0]).top); to = cand.filter((x) => Math.abs(box(x).top - rowTop) < 8).sort((x, y) => Math.abs(mid(box(x)) - mid(c)) - Math.abs(mid(box(y)) - mid(c)))[0]; }
+      }
+      if (to) { e.preventDefault(); all.forEach((x) => { x.tabIndex = -1; }); to.tabIndex = 0; to.focus(); }
+    });
+    return host;
+  }
+  // edges are measured from the laid-out nodes (so wrapping / zoom never breaks them); a dashed, moving edge = an open delegation (the child has a RUNNING run)
+  function layoutGraph() {
+    const host = st.body && st.body.querySelector('.ag-g'); if (!host) return;
+    const svg = host.querySelector('svg.ag-g-edges'); if (!svg) return;
+    svg.replaceChildren(); svg.setAttribute('width', String(host.scrollWidth)); svg.setAttribute('height', String(host.scrollHeight));
+    const hb = host.getBoundingClientRect();
+    host.querySelectorAll('.ag-gn[data-parent]').forEach((el) => {
+      if (el.hidden) return; const par = host.querySelector('.ag-gn[data-node="' + CSS.escape(el.getAttribute('data-parent')) + '"]'); if (!par || par.hidden) return;
+      const pr = par.getBoundingClientRect(), cr = el.getBoundingClientRect(); if (cr.top <= pr.bottom) return;
+      const x1 = pr.left + pr.width / 2 - hb.left + host.scrollLeft, y1 = pr.bottom - hb.top + host.scrollTop, x2 = cr.left + cr.width / 2 - hb.left + host.scrollLeft, y2 = cr.top - hb.top + host.scrollTop, ym = Math.max(y1 + 6, y2 - 14);
+      svg.append(svgEl('path', { class: 'ag-edge' + (el.getAttribute('aria-label').includes(T('delegated by')) ? ' open' : ''), d: 'M' + x1 + ' ' + y1 + 'V' + ym + 'H' + x2 + 'V' + y2 }));
+    });
+  }
+  function gTree(m) {
+    const kids = new Map(); for (const n of m.nodes) if (!n.root) { (kids.get(n.parent) || kids.set(n.parent, []).get(n.parent)).push(n); }
+    const flat = [];
+    const walk = (n, level, pos, size, trail) => {
+      const ch = (kids.get(n.id) || []).filter((x) => !trail.has(x.id));
+      flat.push({ n, level, pos, size, ch: ch.length });
+      if (ch.length && !st.gCollapsed.has(n.id)) ch.forEach((c, i) => walk(c, level + 1, i + 1, ch.length, new Set([...trail, c.id])));
+    };
+    walk(m.nodes[0], 1, 1, 1, new Set(['ceo']));
+    const treeHidden = (x) => (st.gFilter === 'all' ? !gVis(x.n) : !gVis(x.n) && !x.ch);
+    const vis = flat.filter((x) => !treeHidden(x));
+    const first = (vis.find((x) => nodeKey(x.n) === st.orgSel) || vis[0] || flat[0]).n.id;
+    const li = (x) => {
+      const { n } = x, open = !st.gCollapsed.has(n.id);
+      return h('li', { role: 'treeitem', class: 'ag-ti ag-tier-' + (n.tier || 'none') + (st.orgSel === nodeKey(n) ? ' on' : ''), 'data-node': n.id, 'data-q': '1', style: '--lv:' + (x.level - 1), tabindex: n.id === first ? '0' : '-1', hidden: st.gFilter === 'all' ? !gVis(n) : !gVis(n) && !x.ch,
+        'aria-level': String(x.level), 'aria-posinset': String(x.pos), 'aria-setsize': String(x.size), 'aria-selected': String(st.orgSel === nodeKey(n)), 'aria-expanded': x.ch ? String(open) : null, 'aria-label': gLabel(n, m.byId),
+        onclick: () => pickNode(nodeKey(n)) },
+        x.ch ? ico(open ? 'down' : 'right') : h('span', { class: 'ag-ti-sp' }), h('b', null, n.name), n.tier ? h('span', { class: 'mc-chip ' + TIER_CLS[n.tier] }, tierName(n.tier)) : null, gState(n), gDur(n), n.project ? h('span', { class: 'ag-ti-p mono' }, n.project) : null, n.task ? h('span', { class: 'ag-ti-t' }, n.task) : null);
+    };
+    const tree = h('ul', { class: 'ag-tree', role: 'tree', 'aria-label': T('Organization chart') }, vis.map(li));
+    tree.addEventListener('keydown', (e) => {
+      const it = e.target.closest && e.target.closest('[role="treeitem"]'); if (!it) return;
+      const all = [...tree.querySelectorAll('[role="treeitem"]')].filter((x) => !x.hidden), i = all.indexOf(it), id = it.getAttribute('data-node'), lv = Number(it.getAttribute('aria-level'));
+      const go = (x) => { if (x) { e.preventDefault(); all.forEach((y) => { y.tabIndex = -1; }); x.tabIndex = 0; x.focus(); } };
+      const exp = it.getAttribute('aria-expanded');
+      if (e.key === 'ArrowDown') go(all[i + 1]); else if (e.key === 'ArrowUp') go(all[i - 1]); else if (e.key === 'Home') go(all[0]); else if (e.key === 'End') go(all[all.length - 1]);
+      else if (e.key === 'ArrowRight') { if (exp === 'false') { e.preventDefault(); st.gCollapsed.delete(id); paint(); } else if (exp === 'true') go(all[i + 1]); }
+      else if (e.key === 'ArrowLeft') { if (exp === 'true') { e.preventDefault(); st.gCollapsed.add(id); paint(); } else { let j = i - 1; while (j >= 0 && Number(all[j].getAttribute('aria-level')) >= lv) j--; go(all[j]); } }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickNode(id); }
+    });
+    return tree;
+  }
+  function liveGraph(d) {
+    const m = gModel(d), nodes = m.nodes, shown = nodes.filter(gVis).length;
+    const selN = st.orgSel ? (nodes.find((n) => n.id === st.orgSel) || nodes.find((n) => n.a && n.a.id === st.orgSel)) : null, sel = selN ? selN.a : null;
+    const seg = (label, opts, val, pick) => h('div', { class: 'mc-seg', role: 'group', 'aria-label': label }, opts.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(val === v), onclick: () => pick(v) }, l)));
+    const head = h('div', { class: 'mc-ph' }, h('h2', null, T('Organization and delegation')), h('span', { class: 'mc-live' }, h('i', { 'aria-hidden': 'true' }), T('Live')),
+      h('div', { class: 'r' }, TIER_ORDER.map((t) => h('span', { class: 'mc-chip ' + TIER_CLS[t] }, tierName(t))), h('span', { class: 'mc-why' }, T('A dashed line = an open delegation'))));
+    const ctl = h('div', { class: 'mc-acts ag-gctl' },
+      seg(T('State filter'), [['all', T('All')], ['RUNNING', cap(T('running'))], ['WAITING', cap(T('waiting'))], ['FAILED', cap(T('failed'))]], st.gFilter, (v) => { st.gFilter = v; paint(); }),
+      seg(T('Organization view'), [['graph', T('Graph')], ['list', T('List')]], st.gView, (v) => { st.gView = v; lsSet('gview', v); paint(); }),
+      h('span', { class: 'mc-why', role: 'status' }, shown + T(' of ') + nodes.length),
+      st.gFilter === 'all' && m.hiddenN ? h('button', { type: 'button', class: 'btn sm ghost', 'aria-pressed': String(st.gAll), onclick: () => { st.gAll = !st.gAll; paint(); } }, st.gAll ? T('Hide inactive') : TP('+1 hidden', '+{0} hidden', m.hiddenN)) : null);
+    const body = st.gView === 'list' ? gTree(m) : gGraph(m);
+    return h('div', { class: 'mc-has-detail' + (sel ? ' open' : '') }, h('section', { class: 'mc-panel', 'aria-label': T('Organization and delegation') }, head, h('div', { class: 'mc-pb' }, ctl), body), sel ? detail(sel, d, selN.inst) : null);
+  }
+
   VIEWS.live = (d) => {
     const L = d.live || { sessions: [], agents: [], recent: [] };
     const sCols = [{ h: T('Project') }, { h: T('Model') }, { h: T('State') }, { h: T('Start') }, { h: T('Last activity') }, { h: T('Duration') }, { h: T('Prompts'), num: 1 }, { h: T('Agents'), num: 1 }, { h: T('Tokens'), num: 1 }];
-    const runCols = [{ h: T('Agent type') }, { h: T('Project') }, { h: T('Description') }, { h: T('Model') }, { h: T('State') }, { h: T('Start') }, { h: T('Duration') }];
+    const runCols = [{ h: T('Agent type'), nw: 1 }, { h: T('Project'), nw: 1 }, { h: T('Description') }, { h: T('Model'), nw: 1 }, { h: T('State'), nw: 1 }, { h: T('Start'), nw: 1 }, { h: T('Duration'), nw: 1 }];
     const liveCols = [...runCols, { h: T('Estimate') }, { h: T('Report') }];
     const rateCols = [...runCols, { h: T('Rating 1-5') }];
     const runRow = (r) => [r.agent_type || T('(built-in / unknown)'), r.project || NA, r.description || NA, r.model || NA, chip(r.status), fmtT(r.started || r.finished), durCell(r)];
     return [
+      liveGraph(d),
       card(T('Active sessions'), 'MEASURED', table(sCols, (L.sessions || []).map((s) => [s.project || NA, s.model || NA, chip(s.status), fmtT(s.started), fmtT(s.lastActivity), s.status === 'RUNNING' ? durCell(s) : fmtDur(Date.parse(s.lastActivity) - Date.parse(s.started)), fmtN(s.prompts), fmtN(s.agents), fmtTok(s.usage && s.usage.total)]), T('Active sessions'))),
       card(T('Agent runs (RUNNING, STALE, UNKNOWN)'), 'MEASURED', table(liveCols, (L.agents || []).map((r) => [...runRow(r), etaEl(r, { dash: true }), repCell(r)]), T('Agent runs'))),
-      card(T('Recently completed runs'), 'MEASURED', table(rateCols, (L.recent || []).map((r) => [...runRow(r), rateForm(r)]), T('Completed runs'))),
+      card(T('Recently completed runs'), 'MEASURED', table(rateCols, (L.recent || []).filter((r) => !/^internal/.test(String(r.agent_type || '')) && r.agent_id).map((r) => [...runRow(r), rateForm(r)]), T('Completed runs'))),
       h('p', { class: 'ag-faint' }, T('Percentage progress is not shown - Claude Code does not report measurable agent steps, only state and duration. The remaining-time estimate is only the median of completed runs. The report column is the agent\'s own step (n/m), not a measurement.')),
     ];
   };
 
+  // parallel instances: one agent type with N RUNNING runs (other chats / sessions, parallel subagents) = N instance nodes; the list comes from live.groups (analytics.groupRunning), capped
+  const INST_CAP = 12;
+  const instId = (agentId, r) => agentId + '#' + r.agent_id;
+  function instGroup(id, d) {
+    const L = d.live || {}, all = (L.agents || []).filter((r) => r.agent_type === id && r.status === 'RUNNING');
+    const g = (L.groups || []).find((x) => x.agent_type === id), byId = new Map(all.map((r) => [r.agent_id, r]));
+    const runs = g ? g.ids.map((i) => byId.get(i)).filter(Boolean) : all.slice().sort((x, y) => (Date.parse(x.started) || 0) - (Date.parse(y.started) || 0)).slice(0, INST_CAP);
+    return { runs, total: g ? g.total : all.length, more: g ? g.more : Math.max(0, all.length - INST_CAP) };
+  }
+  const instOf = (agentId, selId, d) => { const g = instGroup(agentId, d); const i = g.runs.findIndex((r) => instId(agentId, r) === selId); return i < 0 ? null : { run: g.runs[i], i: i + 1, n: g.total }; };
+  const MORE_TXT = (n) => TP('+1 more instance', '+{0} more instances', n);
   const runningOf = (a, d) => ((d.live && d.live.agents) || []).filter((r) => r.agent_type === a.id && r.status === 'RUNNING');
   function agentStatus(a, d) {
     const live = ((d.live && d.live.agents) || []).some((r) => r.agent_type === a.id && r.status === 'RUNNING');
     if (live) return 'RUNNING';
     return a.stats && a.stats.runs > 0 ? 'IDLE' : 'NEVER';
   }
+  // placement badges: "auto" (guessed by keywords, tooltip says why and how to change it) and the source of agents that do not come from ~/.claude/agents.
+  // All texts come from untrusted agent files / logs -> only text nodes (h), never innerHTML.
+  const reasonText = (a) => { const r = String(a.assignReason || ''); const i = r.indexOf(':'); const kw = i > 0 ? r.slice(i + 1) : ''; return r.startsWith('id:') ? TF('name contains "{0}"', kw) : r.startsWith('description:') ? TF('description contains "{0}"', kw) : T('no keyword matched - default department'); };
+  const sourceText = (a) => (a.source === 'project' ? TF('project {0}', a.project || '?') : a.source === 'plugin' ? T('plugin') : a.source === 'telemetry' ? T('seen in runs only') : a.source === 'builtin' ? T('built-in') : null);
+  const autoTip = (a) => TF('Assigned automatically: {0}. Change: house.mjs assign {1} <department>', reasonText(a), a.id);
+  const nodeBadges = (a) => {
+    const src = sourceText(a); if (!a.autoAssigned && !src) return null;
+    return h('small', { class: 'ag-node-badges' }, a.autoAssigned ? h('em', { class: 'ag-tag ag-tag-auto', title: autoTip(a) }, T('auto')) : null, src ? h('em', { class: 'ag-tag', title: src }, src) : null);
+  };
   function closeDetail() { const id = st.orgSel; st.orgSel = null; paint(); const n = id && st.body.querySelector('[data-node="' + CSS.escape(id) + '"]'); if (n) n.focus(); }
   function subsSection(a, d) {
     const subs = subsOf(a.id, d); if (!subs.length) return null;
@@ -460,17 +696,19 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       h('ul', null, subs.map(({ a: sa, r, p }) => h('li', null, h('div', null, h('b', null, sa.id), h('span', { class: 'ag-faint' }, ' · ' + (r.project || NA))),
         p ? repBlock(p) : h('div', { class: 'ag-faint' }, T('no report'))))));
   }
-  function detail(a, d) {
+  function detail(a, d, inst) {
     const s = a.stats || {};
-    if (a.pseudo) return h('aside', { class: 'glass ag-detail', role: 'dialog', 'aria-label': T('Agent detail ') + a.id },
-      h('div', { class: 'ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
-      h('p', { class: 'ag-desc' }, (a.roles || []).join(' · ') || NA), subsSection(a, d) || h('p', { class: 'ag-faint' }, T('No subordinate agent is running right now.')));
+    if (a.pseudo) return h('aside', { class: 'mc-detail ag-detail', role: 'complementary', 'aria-label': T('Agent detail ') + a.id },
+      h('div', { class: 'mc-detail-h ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
+      h('p', { class: 'ag-desc' }, OLS(a.roles, ' · ') || NA), subsSection(a, d) || h('p', { class: 'ag-faint' }, T('No subordinate agent is running right now.')));
     const row = (k, v, qq) => h('div', { class: 'ag-dr' }, h('dt', null, k, qq ? q(qq) : null), h('dd', null, v == null || v === '' ? NA : v));
-    return h('aside', { class: 'glass ag-detail', role: 'dialog', 'aria-label': T('Agent detail ') + a.id },
-      h('div', { class: 'ag-detail-h' }, h('div', null, h('h3', null, a.name || a.id), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
+    const shownRuns = inst ? [inst.run] : runningOf(a, d).slice(0, 50);
+    return h('aside', { class: 'mc-detail ag-detail', role: 'complementary', 'aria-label': T('Agent detail ') + a.id },
+      h('div', { class: 'mc-detail-h ag-detail-h' }, h('div', null, h('h3', null, (a.name || a.id) + (inst ? ' ' + inst.i + '/' + inst.n : '')), h('code', null, a.id)), h('button', { type: 'button', class: 'btn sm', id: 'ag-close', 'aria-label': T('Close detail (Esc)'), onclick: closeDetail }, T('Close'))),
+      a.tier ? h('div', { class: 'ag-detail-chips' }, h('span', { class: 'mc-chip ' + (TIER_CLS[a.tier] || 'ln') }, tierName(a.tier))) : null,
       h('p', { class: 'ag-desc' }, a.description || NA),
-      runningOf(a, d).length ? h('section', { class: 'ag-running', 'aria-label': T('Running now') }, h('h4', null, T('Running now')),
-        h('ul', null, runningOf(a, d).map((r) => h('li', null, h('div', null, h('b', null, r.project || NA), h('span', { class: 'ag-faint' }, ' · ' + (r.description || NA))),
+      shownRuns.length ? h('section', { class: 'ag-running', 'aria-label': T('Running now') }, h('h4', null, T('Running now') + (inst ? ' - ' + T('instance ') + inst.i + '/' + inst.n : '')),
+        h('ul', null, shownRuns.map((r) => h('li', null, h('div', null, h('b', null, r.project || NA), h('span', { class: 'ag-faint' }, ' · ' + (r.description || NA))),
           h('div', { class: 'ag-run-m' }, h('span', null, T('running '), durCell(r)), etaEl(r)),
           latestRep(r) ? repBlock(latestRep(r)) : h('div', { class: 'ag-faint' }, T('no report')),
           repHist(r))))) : null,
@@ -478,7 +716,8 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       h('dl', null,
         row(T('State'), agentStatus(a, d) === 'NEVER' ? badge(T('not used yet'), 'faint') : chip(agentStatus(a, d))),
         row(T('Role tier'), a.tier), row(T('Model'), a.model), row(T('Effort'), a.effort), row(T('Tools'), a.tools), row(T('Disallowed tools'), a.disallowedTools),
-        row(T('Docs-only'), a.docsOnly ? T('yes') : T('no')), row(T('Roles'), (a.roles || []).join(', ')), row(T('Reports to'), a.reportsTo), row(T('Department'), a.department),
+        row(T('Docs-only'), a.docsOnly ? T('yes') : T('no')), row(T('Roles'), OLS(a.roles, ', ')), row(T('Reports to'), a.reportsTo), row(T('Department'), a.department),
+        row(T('Source'), sourceText(a) || T('your agents (~/.claude/agents)')), row(T('Placement'), a.autoAssigned ? autoTip(a) : a.manualOverride ? T('set manually (org.local.json)') : T('configured in org.json')), a.alsoIn && a.alsoIn.length ? row(T('Also in'), a.alsoIn.join(', ')) : null,
         row(T('Graphify-first'), a.graphify ? T('yes') : T('no')), row(T('AI House protocol'), a.protocol ? T('yes') : T('no')), row(T('Requires approval'), a.approval ? T('yes') : T('no')),
         row(T('File'), a.file), row(T('Modified'), fmtFull(a.modified)),
         row(T('Runs'), fmtN(s.runs), 'MEASURED'), row(T('Completed'), fmtN(s.done), 'MEASURED'), row(T('Running'), fmtN(s.running), 'MEASURED'), row(T('Unknown result'), fmtN(s.unknown), 'MEASURED'),
@@ -487,7 +726,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
         row(T('API equivalent (estimate, not an invoice)'), fmtUsd(s.usd, s.usdKnown), 'DERIVED')));
   }
   // ---- zoom of the organization chart (30-200 %, "fit to window" default, Ctrl/Cmd + wheel, drag to pan; CSSOM only, so CSP-safe) ----
-  const ZMIN = 30, ZMAX = 200;
+  const ZMIN = 80, ZMAX = 200; // E5 M5: never smaller than 80 % - the chart scrolls instead
   const zoomPct = () => (st.zoom === 'fit' ? st.fitPct : st.zoom);
   function setZoom(v) { st.zoom = v; lsSet('zoom', String(v)); paint(); }
   function stepZoom(dir) { const c = Math.round(zoomPct() / 10) * 10; setZoom(Math.min(ZMAX, Math.max(ZMIN, c + dir * 10))); }
@@ -503,10 +742,14 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       const cs = getComputedStyle(org), padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
       const nw = cv.offsetWidth || 1, nh = cv.offsetHeight || 1;
       z = Math.min(1, (org.clientWidth - padX) / nw, (availH - padY) / nh);
-      z = Math.min(ZMAX / 100, Math.max(ZMIN / 100, Math.floor(z * 100) / 100));
+      const zlo = window.innerWidth <= 720 ? 0.3 : ZMIN / 100; // narrow screens: fit the whole chart first (zoom in with +)
+      z = Math.min(ZMAX / 100, Math.max(zlo, Math.floor(z * 100) / 100));
       st.fitPct = Math.round(z * 100);
     }
     cv.style.zoom = String(z);
+    // E5 r4 N2: a chart wider than the viewport opens centred on Owner/CEO (not on the empty left edge); the edge shadows (css) show that it scrolls
+    requestAnimationFrame(() => { if (org.scrollWidth > org.clientWidth && !st.orgScrolled) org.scrollLeft = Math.round((org.scrollWidth - org.clientWidth) / 2); });
+    org.addEventListener('scroll', () => { if (org.scrollLeft > 0) st.orgScrolled = true; }, { passive: true, once: true });
     const lbl = st.body.querySelector('[data-zoomlbl]'); if (lbl) lbl.textContent = zoomPct() + ' %';
     org.addEventListener('wheel', (e) => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); stepZoom(e.deltaY < 0 ? 1 : -1); }, { passive: false });
     let drag = null;
@@ -520,7 +763,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     });
   }
   let rzT = 0;
-  window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { if (st.root && st.root.isConnected && st.sub === 'org' && st.data) paint(); }, 150); });
+  window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { if (st.root && st.root.isConnected && (st.sub === 'org' || st.sub === 'live') && st.data) paint(); }, 150); });
 
   VIEWS.org = (d) => {
     const O = d.org || { departments: [], people: [], agents: [], builtIn: [] };
@@ -543,8 +786,24 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       return h('button', { type: 'button', class: 'ag-node ag-n-' + sx.toLowerCase() + (st.orgSel === a.id ? ' on' : ''), 'data-node': a.id, 'aria-pressed': String(st.orgSel === a.id), 'aria-label': (a.name || a.id) + ' – ' + (sx === 'RUNNING' ? T('running') : sx === 'IDLE' ? T('idle') : T('not used yet')),
         onclick: () => { st.orgSel = st.orgSel === a.id ? null : a.id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } },
         h('i', { 'aria-hidden': 'true' }), st.expert
-          ? h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), a.tier ? h('small', null, T('tier') + ': ' + a.tier) : null, nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a))
-          : h('span', null, h('b', null, a.name || a.id), h('small', null, (a.roles || [])[0] || ''), nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a)));
+          ? h('span', null, h('b', null, a.id), h('small', null, a.name && a.name !== a.id ? a.name : ''), h('small', null, T('runs: ') + fmtN(a.stats && a.stats.runs)), a.tier ? h('small', null, T('tier') + ': ' + a.tier) : null, nodeBadges(a), nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a))
+          : h('span', null, h('b', null, a.name || a.id), h('small', null, OL((a.roles || [])[0] || '')), nodeBadges(a), nodeTask(a), nodeEta(a, d), nodeProg(a), subBadge(a)));
+    };
+    // an agent with N RUNNING runs = a group header ("Developer ×3") with N instance nodes (cap INST_CAP, then "+N more"); idle / single-run agents stay one node
+    const instNode = (a, r, i, n) => {
+      const rp = latestRep(r), id = instId(a.id, r), nm = (a.name || a.id) + ' ' + i + '/' + n;
+      return h('button', { type: 'button', class: 'ag-node ag-n-running ag-inst' + (st.orgSel === id ? ' on' : ''), 'data-node': id, 'data-inst': '1', 'aria-pressed': String(st.orgSel === id), 'aria-label': [nm, T('running'), r.project ? T('Project: ') + r.project : null, r.description ? T('Task: ') + r.description : null].filter(Boolean).join(', '),
+        onclick: () => { st.orgSel = st.orgSel === id ? null : id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } },
+        h('i', { 'aria-hidden': 'true' }), h('span', null, h('b', null, nm), h('small', null, r.project || NA), h('small', { class: 'ag-node-task' }, '▸ ' + (r.description || T('No current task'))),
+          h('small', null, durCell(r), r.model ? ' · ' + r.model : ''), rp ? h('small', { class: 'ag-node-prog', title: repLine(rp) + ' (' + REP_TIP + ')' }, repShort(rp)) : null, h('small', { class: 'ag-node-eta' }, etaEl(r))));
+    };
+    const nodes = (a) => {
+      const g = instGroup(a.id, d); if (g.total < 2) return node(a);
+      const nm = a.name || a.id;
+      return h('div', { class: 'ag-inst-group ag-tier-' + (TIER_ORDER.includes(a.tier) ? a.tier : 'none'), role: 'group', 'aria-label': nm + ' ×' + g.total },
+        h('div', { class: 'ag-inst-h' }, h('b', null, nm + ' ×' + g.total), h('small', null, OL((a.roles || [])[0] || ''))),
+        g.runs.map((r, i) => instNode(a, r, i + 1, g.total)),
+        g.more ? h('button', { type: 'button', class: 'ag-node ag-inst-more' + (st.orgSel === a.id ? ' on' : ''), 'aria-pressed': String(st.orgSel === a.id), 'aria-label': nm + ': ' + MORE_TXT(g.more), onclick: () => { st.orgSel = st.orgSel === a.id ? null : a.id; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } }, h('span', null, h('b', null, MORE_TXT(g.more)))) : null);
     };
     const onlyActive = st.orgMode === 'active';
     const agents = (O.agents || []).filter((a) => !onlyActive || agentStatus(a, d) === 'RUNNING');
@@ -552,15 +811,16 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const known = new Set((O.departments || []).map((x) => x.id));
     const rest = agents.filter((a) => !known.has(a.department));
     if (rest.length) deps.push({ dp: { id: 'unassigned', name: T('Unassigned') }, list: rest });
-    const sel = st.orgSel === 'ceo' ? ceoPseudo : (O.agents || []).find((a) => a.id === st.orgSel);
+    const selBase = String(st.orgSel || '').split('#')[0];
+    const sel = st.orgSel === 'ceo' ? ceoPseudo : (O.agents || []).find((a) => a.id === selBase), selInst = sel && !sel.pseudo && st.orgSel !== sel.id ? instOf(sel.id, st.orgSel, d) : null;
     const isInt = (b) => b.internal === true || /^internal/.test(String(b.id));
     const internal = (O.builtIn || []).filter(isInt), builtOnly = (O.builtIn || []).filter((b) => !isInt(b));
     const biTable = (list, label) => table([{ h: 'Typ' }, { h: T('Runs'), num: 1 }, { h: T('Completed'), num: 1 }, { h: T('Tokens'), num: 1 }, { h: T('Projects') }, { h: T('Last run') }],
       list.map((b) => [h('span', { class: isInt(b) ? null : 'ag-warnname' }, b.id === 'unknown' ? T('unknown (no type)') : b.id), fmtN(b.runs), fmtN(b.done), fmtTok(b.usage && b.usage.total), Object.keys(b.projects || {}).join(', ') || NA, fmtT(b.lastRun)]), label);
-    const person = (p, fallback) => h('div', { class: 'ag-person' }, h('b', null, p ? p.name : fallback), p && p.roles ? h('small', null, p.roles.join(' · ')) : null);
+    const person = (p, fallback) => h('div', { class: 'ag-person' }, h('b', null, p ? OL(p.name) : fallback), p && p.roles ? h('small', null, OLS(p.roles, ' · ')) : null);
     const ceoBtn = () => { const n = subsOf('ceo', d).filter((x) => x.p).length; return h('button', { type: 'button', class: 'ag-person ag-person-btn' + (st.orgSel === 'ceo' ? ' on' : ''), 'data-node': 'ceo', 'aria-pressed': String(st.orgSel === 'ceo'), 'aria-label': ceoPseudo.name + T(' - detail and reports from subordinates'),
       onclick: () => { st.orgSel = st.orgSel === 'ceo' ? null : 'ceo'; paint(); const c = st.body.querySelector('#ag-close'); if (c) c.focus(); } },
-      h('b', null, ceoPseudo.name), ceo && ceo.roles ? h('small', null, ceo.roles.join(' · ')) : null, n ? h('em', { class: 'ag-subbadge', title: TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', n) }, '↳ ' + n) : null); };
+      h('b', null, ceoPseudo.name), ceo && ceo.roles ? h('small', null, OLS(ceo.roles, ' · ')) : null, n ? h('em', { class: 'ag-subbadge', title: TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', n) }, '↳ ' + n) : null); };
     // Teams: tree by reportsTo (an unknown superior = the CEO), protected against cycles
     const teamsTree = () => {
       const all = O.agents || [], ids = new Set(all.map((a) => a.id)), kids = new Map();
@@ -571,11 +831,11 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       const team = (a, trail) => {
         seen.add(a.id);
         const ch = (kids.get(a.id) || []).filter((c) => !trail.has(c.id));
-        if (!ch.length) return h('div', { class: 'ag-team-leaf' }, node(a));
-        return h('div', { class: 'ag-team' }, node(a), h('small', { class: 'ag-team-n' }, T('team: ') + size(a, trail)), h('div', { class: 'ag-team-kids' }, ch.map((c) => team(c, new Set([...trail, c.id])))));
+        if (!ch.length) return h('div', { class: 'ag-team-leaf' }, nodes(a));
+        return h('div', { class: 'ag-team' }, nodes(a), h('small', { class: 'ag-team-n' }, T('team: ') + size(a, trail)), h('div', { class: 'ag-team-kids' }, ch.map((c) => team(c, new Set([...trail, c.id])))));
       };
       const roots = (kids.get('ceo') || []).map((a) => team(a, new Set([a.id])));
-      const lost = all.filter((a) => !seen.has(a.id)).map((a) => h('div', { class: 'ag-team-leaf' }, node(a)));
+      const lost = all.filter((a) => !seen.has(a.id)).map((a) => h('div', { class: 'ag-team-leaf' }, nodes(a)));
       const every = [...roots, ...lost];
       return every.length ? h('div', { class: 'ag-team-kids ag-team-root' }, every) : empty(T('No agents in ~/.claude/agents.'));
     };
@@ -598,8 +858,8 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
           h('div', { class: 'ag-canvas' },
             h('div', { class: 'ag-top' }, person(owner, T('Human Owner')), h('span', { class: 'ag-vline' }), ceoBtn()),
             h('span', { class: 'ag-vline' }),
-            st.orgMode === 'teams' ? teamsTree() : deps.length ? h('div', { class: 'ag-deps' }, deps.map(({ dp, list }) => h('div', { class: 'ag-dep' }, h('h4', null, dp.name || dp.id), list.length ? list.map(node) : h('p', { class: 'ag-faint' }, T('no agents'))))) : empty(onlyActive ? T('No named agent is running right now.') : T('No agents in ~/.claude/agents.')))),
-        sel ? detail(sel, d) : null),
+            st.orgMode === 'teams' ? teamsTree() : deps.length ? h('div', { class: 'ag-deps' }, deps.map(({ dp, list }) => h('div', { class: 'ag-dep' }, h('h4', null, OL(dp.name) || dp.id), list.length ? list.map((a) => nodes(a)) : h('p', { class: 'ag-faint' }, T('no agents'))))) : empty(onlyActive ? T('No named agent is running right now.') : T('No agents in ~/.claude/agents.')))),
+        sel ? detail(sel, d, selInst) : null),
       ...(st.expert ? techCards : builtOnly.length || internal.length ? [det('techorg', T('Technical: built-in agents'), techCards)] : []),
     ];
   };
@@ -672,6 +932,8 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     ];
   };
 
+  // E5 r4 N3: ISO day keys ("By day") -> short locale date (sk: "30. 11."), everything else as is
+  const fmtKey = (k) => { const t = Date.parse(k); return /^\d{4}-\d{2}-\d{2}$/.test(String(k)) && !isNaN(t) ? new Date(t).toLocaleDateString(LOCALE, { day: 'numeric', month: 'numeric', timeZone: 'UTC' }) : String(k); };
   function usageTable(title, rows, opts = {}) {
     rows = rows || [];
     const max = Math.max(1, ...rows.map((r) => (r.usage && r.usage.total) || 0));
@@ -679,7 +941,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const cols = [{ h: T('Key') }, { h: T('Share') }, { h: T('Input'), num: 1 }, { h: T('Output'), num: 1 }, { h: T('Cache read'), num: 1 }, { h: T('Cache write'), num: 1 }, { h: T('Thinking'), num: 1 }, { h: T('Total'), num: 1 }, { h: T('Requests'), num: 1 }, { h: T('USD (API equiv.)'), num: 1 }];
     const data = rows.map((r) => {
       const u = r.usage || {}; const hot = med && opts.flag(r) != null && opts.flag(r) > 2 * med;
-      return [h('span', null, String(r.key), hot ? badge(T('> 2x median per run'), 'amber') : null), h('span', { class: 'ag-bar-o', role: 'img', 'aria-label': Math.round((u.total || 0) / max * 100) + T(' % of the largest') }, h('span', { class: 'ag-bar-i', style: 'width:' + Math.round((u.total || 0) / max * 100) + '%' })),
+      return [h('span', null, fmtKey(r.key), hot ? badge(T('> 2x median per run'), 'amber') : null), h('span', { class: 'ag-bar-o', role: 'img', 'aria-label': Math.round((u.total || 0) / max * 100) + T(' % of the largest') }, h('span', { class: 'ag-bar-i', style: 'width:' + Math.round((u.total || 0) / max * 100) + '%' })),
         fmtTok(u.input), fmtTok(u.output), fmtTok(u.cache_read), fmtTok(u.cache_creation), fmtTok(u.thinking), h('b', null, fmtTok(u.total)), fmtN(u.requests), fmtUsd(r.usd, r.usdKnown)];
     });
     return card(title, 'MEASURED', table(cols, data, title));
@@ -738,24 +1000,46 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     ];
   };
 
+  VIEWS.nahlad = () => window.AIH_PREVIEW ? window.AIH_PREVIEW.view({ h, relT, fmtFull, badge, det, expert: st.expert }) : [empty(T('No previews here yet. When the designer prepares a screen design, it will appear here.'))];
+
   VIEWS.schvalenia = (d) => {
     const A = d.approvals || { pending: 0, requests: [], guard: [], note: '' };
-    const KC = { PENDING: 'amber', APPROVED: 'green', REJECTED: 'rose' }, KS = { PENDING: T('waiting'), APPROVED: T('approved'), REJECTED: T('rejected') };
-    const decide = (r, decision) => act('approval/decide', { id: r.id, decision, note: (st.draft['ap:' + r.id] || '').trim() || undefined }, { key: 'ap:' + r.id, ok: decision === 'APPROVED' ? T('Request approved.') : T('Request rejected.'), draft: 'ap:' + r.id });
+    const KC = { PENDING: 'amber', APPROVED: 'green', REJECTED: 'rose', OTHER: 'violet' }, KS = { PENDING: T('waiting'), APPROVED: T('approved'), REJECTED: T('rejected'), OTHER: T('other answer') };
+    const OTHER_NO = ['plan', 'design', 'acceptance', 'signing', 'release', 'production', 'permissions', 'install'];
+    const decide = (r, decision) => act('approval/decide', { id: r.id, decision, note: (st.draft['ap:' + r.id] || '').trim() || undefined }, { key: 'ap:' + r.id, ok: decision === 'APPROVED' ? T('Request approved.') : decision === 'OTHER' ? T('Answer saved.') : T('Request rejected.'), draft: 'ap:' + r.id });
+    // WHAT the owner approves: a plan approval shows the decoded plan and the command lines, a design approval opens the preview
+    const detailBox = (r) => {
+      const x = r.detail; const yn = (v) => (v ? T('yes') : T('no'));
+      // a baseline approval (phase V): the picture and the sha256 it is bound to are shown by compare-view.js, and it is decided right here (gui only, same strict check as every decision)
+      if (x.kind === 'design' && x.stage === 'baseline' && window.AIH_COMPARE && window.AIH_COMPARE.baselineBox) return window.AIH_COMPARE.baselineBox(x, r.status, (state) => { if (st.blSha[r.id] !== state) { st.blSha[r.id] = state; paint(); } });
+      if (x.kind === 'design') return h('div', { class: 'ag-form' }, h('p', null, T('This approval is about the design of the app. Look at the preview first.')), r.status === 'PENDING' ? h('p', { class: 'ag-banner ag-b-amber', role: 'note' }, T('Decide in the tab Preview of the app.')) : null,
+        h('div', { class: 'ag-actions' }, x.previewId && window.AIH_PREVIEW ? h('button', { type: 'button', class: 'btn sm', onclick: () => { window.AIH_PREVIEW.open(x.productId, x.previewId); goSub('nahlad'); } }, T('Open the preview')) : null));
+      return h('div', { class: 'ag-form pv-plan' }, h('h4', null, T('What you are approving')),
+        x.matches === false ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, T('The plan or commands changed after this request. Do not approve until the request is renewed.')) : null,
+        h('dl', { class: 'ag-cfg' }, row2(T('Product'), x.product), row2(T('Level'), x.level || T('not set')), row2(T('Has screens (user interface)'), yn(x.ui)), row2(T('Touches login, data or personal data'), yn(x.authDataPii)), row2(T('Targets'), (x.targets || []).join(', ') || T('not set'))),
+        h('p', null, h('b', null, T('Commands that may run on your computer'))),
+        (x.commands || []).length ? h('ul', { class: 'ag-list' }, x.commands.map((c) => h('li', null, h('code', { class: 'pv-cmd' }, (c.argv || []).map((a) => (/[\s"']/.test(String(a)) ? JSON.stringify(String(a)) : String(a))).join(' ')), ' ', h('span', { class: 'ag-argv', 'aria-hidden': 'true' }, (c.argv || []).map((a) => h('code', { class: 'ag-arg' }, String(a)))), ' ', badge(c.standard ? T('standard') : T('custom - check carefully'), c.standard ? 'green' : 'amber'),
+          c.argvCut > 0 ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, '...(+' + c.argvCut + ' ' + T('characters') + ') ' + T('The command is longer than shown. Do not approve it.')) : null, c.line ? h('div', { class: 'ag-faint' }, T('Agent description') + ': ' + c.line) : null))) : h('p', { class: 'ag-faint' }, T('No commands proposed.')));
+    };
+    const row2 = (k, v) => h('div', { class: 'ag-dr' }, h('dt', null, k), h('dd', null, String(v == null || v === '' ? '-' : v)));
     const req = (r) => {
       const row = (k, v) => v ? h('div', { class: 'ag-dr' }, h('dt', null, k), h('dd', null, String(v))) : null;
       return h('article', { class: 'glass ag-card ag-req' },
         h('h3', null, r.title || r.id, badge(T(r.kind || 'other'), 'violet'), badge(KS[r.status] || r.status, KC[r.status] || 'slate')),
-        h('dl', { class: 'ag-cfg' }, row(T('Reason'), r.reason), row(T('Benefit'), r.benefit), row(T('Risks'), r.risks), row(T('Scope'), r.scope), row(T('Alternatives'), r.alternatives), row(T('Requested by'), r.requestedBy), row(T('Project'), r.project), row(T('Created'), fmtFull(r.created)), row('ID', r.id),
+        h('dl', { class: 'ag-cfg' }, row(T('Reason'), r.reason), row(T('Benefit'), r.benefit), row(T('Risks'), r.risks), row(T('Alternatives'), r.alternatives),
           r.status !== 'PENDING' ? row(T('Decided'), fmtFull(r.decidedAt)) : null, r.decisionNote ? row(T('Decision note'), r.decisionNote) : null),
-        r.status === 'PENDING' ? h('div', { class: 'ag-form' },
+        // E5 r4 N5: scope / requester / project / created / ID collapsed by default
+        det('rq:' + r.id, T('Request details'), h('dl', { class: 'ag-cfg' }, row(T('Scope'), r.scope), row(T('Requested by'), r.requestedBy), row(T('Project'), r.project), row(T('Created'), fmtFull(r.created)), row('ID', r.id))),
+        r.detail ? detailBox(r) : null,
+        r.status === 'PENDING' && (r.kind !== 'design' || (r.detail && r.detail.stage === 'baseline')) ? h('div', { class: 'ag-form' },
           lab(T('Note (optional)'), inp('ap:' + r.id, '', { type: 'text', maxlength: '300', placeholder: T('e.g. I approve only for this project') })),
-          h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decide(r, 'APPROVED'), 'sm pri'), btn(T('Reject'), 'ap:' + r.id + ':r', () => decide(r, 'REJECTED'), 'sm'))) : null);
+          h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decide(r, 'APPROVED'), 'sm pri', { icon: 'okc', ...(r.kind === 'design' && r.detail && r.detail.stage === 'baseline' && st.blSha[r.id] !== 'ok' ? { disabled: true, title: st.blSha[r.id] === 'bad' ? T('The shown picture does NOT match the approval. Do not approve.') : T('Checking the picture…') } : {}) }), btn(T('Reject'), 'ap:' + r.id + ':r', () => decide(r, 'REJECTED'), 'sm', { icon: 'xc' }),
+            OTHER_NO.includes(r.kind) ? null : btn(T('Other'), 'ap:' + r.id + ':o', () => decide(r, 'OTHER'), 'sm', (st.draft['ap:' + r.id] || '').trim() ? { title: T('Other answer - write it into the note') } : { disabled: true, title: T('Other answer - write it into the note') }), OTHER_NO.includes(r.kind) || (st.draft['ap:' + r.id] || '').trim() ? null : h('span', { class: 'ag-faint ag-other-why' }, T('"Other" unlocks once you type a note.')))) : null);
     };
     const pend = A.requests.filter((r) => r.status === 'PENDING'), done = A.requests.filter((r) => r.status !== 'PENDING');
     return [
       what(T('requests from agents that need your consent. You can approve or reject them right here.')),
-      st.expert ? h('p', { class: 'ag-banner ag-b-amber ag-note', role: 'note' }, A.note || T('A decision in the GUI is a recorded owner consent. Native Claude Code confirmations stay in force - the GUI does not bypass them.')) : null,
+      st.expert ? h('p', { class: 'ag-banner ag-b-amber ag-note', role: 'note' }, T('A decision in the GUI is a recorded owner consent. Native Claude Code confirmations stay in force - the GUI does not bypass them.')) : null,
       h('h3', { class: 'ag-sec' }, T('Waiting for a decision'), h('span', { class: 'ag-count' }, String(pend.length))),
       pend.length ? pend.map(req) : empty(T('No requests are waiting for a decision.')),
       done.length ? h('h3', { class: 'ag-sec' }, T('Handled'), h('span', { class: 'ag-count' }, String(done.length))) : null,
@@ -885,7 +1169,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     return [
       h('p', { class: 'ag-banner ag-b-amber ag-note', role: 'note' }, T('Informational - routing does not use it; it must not motivate bypassing tests. The score is neither a goal nor a reward for agents.')),
       card(T('Agent effectiveness score'), 'DERIVED',
-        (E.list || []).length ? h('div', { class: 'tablewrap ag-table', tabindex: '0', role: 'region', 'aria-label': T('Agent score') }, h('table', null,
+        (E.list || []).length ? h('div', { class: 'tablewrap ag-table mc-tblwrap', tabindex: '0', role: 'region', 'aria-label': T('Agent score') }, h('table', null,
           h('thead', null, h('tr', null, [T('Agent'), T('Family'), T('Runs'), T('Score'), T('Coverage'), 'Detail'].map((c, i) => h('th', { class: i === 2 || i === 3 || i === 4 ? 'ag-num' : null }, h('span', { class: 'ag-th' }, c))))),
           h('tbody', null, E.list.flatMap((a) => {
             const open = st.openEff.has(a.agent);
@@ -922,10 +1206,10 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const cfgBlock = M ? card(T('Configuration'), null,
       st.expert ? null : h('p', { class: 'ag-faint' }, T('ECO = cheap, BALANCED = recommended, MAX = thorough but more expensive.')),
       h('div', { class: 'ag-formgrid' },
-        lab(st.expert ? T('Mode (config)') : T('Working mode'), sel('cfg:mode', c.mode, modes.map((m) => [m, m]))),
-        lab(st.expert ? 'maxParallelAgents (1–6)' : T('Most agents at once'), inp('cfg:maxParallelAgents', c.maxParallelAgents, { type: 'text', inputmode: 'numeric' })),
-        lab(st.expert ? 'retentionDays (7–730)' : T('Keep the activity log (days)'), inp('cfg:retentionDays', c.retentionDays, { type: 'text', inputmode: 'numeric' }))),
-      h('div', { class: 'ag-togs' }, chk('cfg:orchestration', c.orchestration, T('Orchestration')), chk('cfg:telemetry', c.telemetry, T('Activity log')), chk('cfg:graphify', c.graphify, 'Graphify')),
+        labT(st.expert ? T('Mode (config)') : T('Working mode'), 'config: mode', sel('cfg:mode', c.mode, modes.map((m) => [m, m]))),
+        labT(st.expert ? 'maxParallelAgents (1–6)' : T('Most agents at once'), 'config: maxParallelAgents (1–6)', inp('cfg:maxParallelAgents', c.maxParallelAgents, { type: 'text', inputmode: 'numeric' })),
+        labT(st.expert ? 'retentionDays (7–730)' : T('Keep the activity log (days)'), 'config: retentionDays (7–730)', inp('cfg:retentionDays', c.retentionDays, { type: 'text', inputmode: 'numeric' }))),
+      h('div', { class: 'ag-togs' }, chk('cfg:orchestration', c.orchestration, st.expert ? T('Orchestration') : T('Delegate work to agents'), 'config: orchestration'), chk('cfg:telemetry', c.telemetry, T('Activity log'), 'config: telemetry'), chk('cfg:graphify', c.graphify, st.expert ? 'Graphify' : T('Code map (Graphify)'), 'config: graphify')),
       st.expert ? h('p', { class: 'ag-faint' }, T('advisorAutoApprove: ') + (c.fableAutoApprove ? T('on') : T('off')) + T(' (cannot be changed from the GUI - only by hand in config.json) · disabledProjects: ') + ((c.disabledProjects || []).length ? c.disabledProjects.join(', ') : T('none')))
         : h('p', { class: 'ag-faint' }, c.fableAutoApprove ? T('The advisor model may start without asking (set by hand in config.json).') : T('The advisor model always asks for approval.'), (c.disabledProjects || []).length ? T(' Disabled projects: ') + c.disabledProjects.join(', ') + '.' : ''),
       h('div', { class: 'ag-actions' }, btn(T('Save settings'), 'cfg', saveCfg, 'sm pri')), h('p', { class: 'ag-restart' }, RESTART))
@@ -951,7 +1235,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       (M.disabledAgents || []).length ? h('div', null, h('h3', { class: 'ag-sec' }, T('Disabled agents')), table([{ h: T('Agent') }, { h: T('Action') }], M.disabledAgents.map((n) => [h('b', null, n), h('span', { class: 'ag-inl' }, btn(T('Enable'), 'aa:' + n, () => setActive(n, true)), h('button', { type: 'button', class: 'btn sm', 'aria-label': T('Show agent prompt ') + n, onclick: () => showPrompt(n) }, T('Show prompt')))]), T('Disabled agents'))) : null) : null;
     const restore = (b) => confirmBox(T('Restore from backup?'), T('Backup ') + b.id + T(' overwrites the current files: ') + (b.files || []).join(', ') + T('. The current state is also backed up before the restore. ') + RESTART, T('Refresh'), () => act('backup/restore', { id: b.id }, { key: 'bk:' + b.id, ok: T('Backup ') + b.id + T(' restored.'), restart: true }));
     const bk = M ? card(T('Backups'), null, (M.backups || []).length ? table([{ h: 'ID' }, { h: T('Files') }, { h: T('Action') }], M.backups.map((b) => [h('code', null, b.id), (b.files || []).join(', ') || NA, btn(T('Refresh'), 'bk:' + b.id, () => restore(b))]), T('Backups')) : empty(T('No backups yet - they are created at the first change.'))) : null;
-    const audit = M ? card(T('Audit log (last 50)'), null, table([{ h: T('When') }, { h: 'Kto' }, { h: T('Action') }, { h: 'Detail' }], (M.audit || []).slice(0, 50).map((e) => { const { ts, by, action, label, ...rest } = e; return [fmtFull(ts), by || NA, h('b', { title: action || '' }, label || action || NA), h('code', null, JSON.stringify(rest).slice(0, 220))]; }), 'Audit log')) : null;
+    const audit = M ? card(T('Audit log (last 50)'), null, table([{ h: T('When') }, { h: T('Who') }, { h: T('Action') }, { h: 'Detail' }], (M.audit || []).slice(0, 50).map((e) => { const { ts, by, action, label, ...rest } = e; return [fmtFull(ts), by || NA, h('b', { title: action || '' }, label || action || NA), h('code', null, JSON.stringify(rest).slice(0, 220))]; }), 'Audit log')) : null;
     const exp = M ? card('Export', null, h('p', null, T('Downloads the AI House configuration (settings, agents and manual data) as JSON.')), h('div', { class: 'ag-actions' }, btn(T('Export configuration'), 'export', async () => {
       st.busy.add('export'); paint();
       try { const r = await fetch('/api/agents/export', { cache: 'no-store', headers: { 'X-AIH-Token': TOKEN() } }); if (!r.ok) throw new Error('HTTP ' + r.status); const blob = new Blob([JSON.stringify(await r.json(), null, 2)], { type: 'application/json' }); const a = h('a', { href: URL.createObjectURL(blob), download: 'ai-house-export-' + new Date().toISOString().slice(0, 10) + '.json' }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); st.toast = { kind: 'ok', text: T('Export downloaded.') }; }
@@ -964,18 +1248,44 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   };
 
 
-  // ---- vstup ----
-  window.viewAgenti = function () {
-    if (!st.root) {
-      st.head = h('div', { id: 'ag-head' }); st.tabs = h('div', { class: 'tabs ag-tabs', role: 'tablist', 'aria-label': T('Agent subsections') }); st.body = h('div', { class: 'ag-body', id: 'ag-body' }); st.toastEl = h('div', { class: 'ag-toastwrap' });
-      st.root = h('div', { class: 'ag-root' },
-        h('div', { class: 'page-head' }, h('div', null, h('h1', null, T('Agents')), h('p', { class: 'page-sub' }, T('AI Agent Control Center - data from the AI Software House activity log; changes are written only locally, validated and audited.')))),
-        st.head, st.tabs, st.toastEl, st.body);
-      paint();
-    }
-    ensureTimer(); load(false);
+  // ---- entry: the shell (shell.js) owns navigation, period, project, search; this module renders the AI-team views into one root ----
+  const subscribers = new Set();
+  const notify = () => subscribers.forEach((fn) => { try { fn(); } catch { /* a bad subscriber must not break the view */ } });
+  function ensureRoot() {
+    if (st.root) return;
+    st.head = h('div', { id: 'ag-head' }); st.titleEl = h('div', { class: 'mc-page-h' }); st.body = h('div', { class: 'ag-body', id: 'ag-body' }); st.toastEl = h('div', { class: 'ag-toastwrap' });
+    st.announcer = h('div', { class: 'mc-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true', id: 'ag-announcer' });
+    st.root = h('div', { class: 'ag-root' }, st.titleEl, st.head, st.toastEl, st.body, st.announcer);
+    paint();
+  }
+  function show(sub) {
+    ensureRoot();
+    if (ALL_SUBS.includes(sub) && sub !== st.sub) { st.sub = sub; lsSet('sub', sub); st.orgSel = null; st.toast = null; st.editItem = null; }
+    paint(); ensureTimer(); load(false);
     return [st.root];
+  }
+  const projectsOf = () => [...new Set([...((st.data && st.data.sessions) || []), ...((st.data && st.data.tasks) || [])].map((x) => x.project).filter(Boolean))].sort();
+  // notifications = the same attention items the overview shows (pending approvals, failed tasks, an unhealthy activity log)
+  function notices() {
+    const d = st.data; if (!d) return [];
+    const out = [];
+    for (const r of ((d.approvals && d.approvals.requests) || []).filter((x) => x.status === 'PENDING')) out.push({ icon: 'okc', text: T('Approve? ') + (r.title || r.id), sub: 'schvalenia' });
+    for (const t of ((d.attention && d.attention.failed) || []).slice(0, 5)) out.push({ icon: 'xc', text: T('Task failed: ') + (t.description || T('(no description)')), sub: 'ulohy' });
+    if (d.telemetry && d.telemetry.status && d.telemetry.status !== 'OK') out.push({ icon: 'warn', text: T('The activity log is not healthy'), sub: 'prehlad' });
+    return out;
+  }
+  window.AIH_AGENTI = {
+    expert: () => st.expert,
+    setExpert(v, silent) { st.expert = !!v; lsSet('expert', st.expert ? '1' : '0'); st.orgSel = null; if (!silent) { paint(); notify(); } },
+    days: () => st.days,
+    setDays(p) { if (!PERIODS.includes(p) || st.days === p) return; st.days = p; lsSet('days', String(p)); st.data = null; st.lastKey = ''; load(true); },
+    projects: projectsOf,
+    project: () => st.fTask.project || st.fSess.project || '',
+    setProject(v) { st.fSess.project = v; st.fTask.project = v; st.colMore = {}; st.listMore = 0; if (st.root) paint(); notify(); },
+    relayout: () => { if (st.root && st.root.isConnected && st.sub === 'live') layoutGraph(); },
+    pending: pendingN, notices, subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
   };
+  if (window.AIH_VIEWS) for (const id of ALL_SUBS) window.AIH_VIEWS[id] = { show: () => show(id) };
   // test hook (tests/i18n-sk.test.mjs runs this file in a stub DOM); never set in the real page
-  if (window.AIH_TEST) window.__aihTest = { TP, TF, relT, fmtTok, fmtUsd, pct, fmtDay, fmtN, st };
+  if (window.AIH_TEST) window.__aihTest = { VIEWS, gModel, instGroup, instOf, TP, TF, relT, fmtTok, fmtUsd, pct, fmtDay, fmtN, st };
 })();

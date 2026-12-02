@@ -1,0 +1,61 @@
+/* Mission Control tokens (single source: the approved E0 prototypes, docs/internal/extension-5-6/prototypes/tokens.css, contrast-checked).
+   Dark is the default; light = [data-theme=light] (set by shell.js from the toggle / system preference) or the system preference when no theme is set. */
+:root,[data-theme=dark]{
+  --mc-bg:#0B0F17;--mc-surface:#131A26;--mc-elevated:#1C2635;
+  --mc-border:#2B3748;--mc-border-strong:#5E7089;
+  --mc-text:#F5F7FA;--mc-text-2:#9AA8BA;
+  --mc-accent:#568BFF;--mc-on-accent:#0B0F17;
+  --mc-success:#35C48D;--mc-warning:#F4B942;--mc-error:#F16B73;
+  --mc-premium:#A487E6;--mc-premium-fill:#9472D5;--mc-teal:#2EC4B6;
+  --mc-accent-chip:rgba(86,139,255,.13);--mc-success-chip:rgba(53,196,141,.13);
+  --mc-warning-chip:rgba(244,185,66,.13);--mc-error-chip:rgba(241,107,115,.13);
+  --mc-premium-chip:rgba(164,135,230,.13);--mc-teal-chip:rgba(46,196,182,.13);
+  --mc-shadow-pop:0 8px 24px rgba(0,0,0,.45);
+}
+[data-theme=light]{
+  --mc-bg:#F5F7FA;--mc-surface:#FFFFFF;--mc-elevated:#E9EEF5;
+  --mc-border:#D8DFE9;--mc-border-strong:#6F7D90;
+  --mc-text:#172033;--mc-text-2:#58677A;
+  --mc-accent:#2859D9;--mc-on-accent:#FFFFFF;
+  --mc-success:#106F4A;--mc-warning:#865700;--mc-error:#B02C3B;
+  --mc-premium:#6A47C2;--mc-premium-fill:#6A47C2;--mc-teal:#0F6F68;
+  --mc-accent-chip:rgba(40,89,217,.13);--mc-success-chip:rgba(16,111,74,.13);
+  --mc-warning-chip:rgba(134,87,0,.13);--mc-error-chip:rgba(176,44,59,.13);
+  --mc-premium-chip:rgba(106,71,194,.13);--mc-teal-chip:rgba(15,111,104,.13);
+  --mc-shadow-pop:0 8px 24px rgba(23,32,51,.16);
+}
+:root{
+  --mc-s1:4px;--mc-s2:8px;--mc-s3:12px;--mc-s4:16px;--mc-s5:24px;--mc-s6:32px;
+  --mc-r1:6px;--mc-r2:8px;--mc-r3:10px;
+  --mc-fs-secondary:12px;--mc-fs-body:13px;--mc-fs-text:14px;--mc-fs-section:16px;--mc-fs-page:24px;--mc-fs-kpi:28px;
+  --mc-font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mc-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Cascadia Mono",monospace;
+  --mc-dur-1:120ms;--mc-dur-2:200ms;--mc-ease:ease-out;
+  --mc-bp-s:720px;--mc-bp-m:1024px;--mc-bp-l:1440px;
+}
+/* No-JS / no-attribute fallback: follow the system preference (same values as [data-theme=light]) */
+@media (prefers-color-scheme: light){
+  :root:not([data-theme]){
+    --mc-bg:#F5F7FA;--mc-surface:#FFFFFF;--mc-elevated:#E9EEF5;
+    --mc-border:#D8DFE9;--mc-border-strong:#6F7D90;
+    --mc-text:#172033;--mc-text-2:#58677A;
+    --mc-accent:#2859D9;--mc-on-accent:#FFFFFF;
+    --mc-success:#106F4A;--mc-warning:#865700;--mc-error:#B02C3B;
+    --mc-premium:#6A47C2;--mc-premium-fill:#6A47C2;--mc-teal:#0F6F68;
+    --mc-accent-chip:rgba(40,89,217,.13);--mc-success-chip:rgba(16,111,74,.13);
+    --mc-warning-chip:rgba(134,87,0,.13);--mc-error-chip:rgba(176,44,59,.13);
+    --mc-premium-chip:rgba(106,71,194,.13);--mc-teal-chip:rgba(15,111,104,.13);
+    --mc-shadow-pop:0 8px 24px rgba(23,32,51,.16);
+  }
+}
+:root{color-scheme:dark}
+[data-theme=light]{color-scheme:light}
+@media (prefers-color-scheme: light){:root:not([data-theme]){color-scheme:light}}
+/* Compat alias layer: old Prehlad / agenti.css variable names -> Mission Control tokens, so existing views switch palette without a rewrite */
+:root{
+  --bg:var(--mc-bg);--ink:var(--mc-text);--muted:var(--mc-text-2);--faint:var(--mc-text-2);
+  --line:var(--mc-border);--line-2:var(--mc-border-strong);--glass:var(--mc-surface);--glass-2:var(--mc-elevated);
+  --sink:var(--mc-bg);--cyan:var(--mc-accent);--green:var(--mc-success);--amber:var(--mc-warning);
+  --rose:var(--mc-error);--violet:var(--mc-premium);--slate:var(--mc-text-2);--grad:var(--mc-accent);
+  --display:var(--mc-font);--sans:var(--mc-font);
+}

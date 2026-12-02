@@ -2,10 +2,11 @@
 // Used by the CLI (bin/house.mjs) and the standalone Control Center dashboard. No network, no LLM.
 // Every metric carries a quality label: MEASURED | DERIVED | ESTIMATED | MANUAL | UNAVAILABLE.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, basename, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeConfig, DEFAULT_CONFIG, expandRoots } from './config-core.mjs';
 import { t } from './i18n.mjs';
+import { classifyAgent, leadOf, isBuiltinType, isInternalType, AGENT_ID_RE } from './classify.mjs';
 
 const HOME = homedir();
 export const ROOT = process.env.AI_HOUSE_ROOT || join(HOME, '.claude', 'ai-house');
@@ -59,29 +60,133 @@ export function loadEvents({ days = 30, since } = {}) {
 }
 
 // ---- agent configuration (frontmatter) + organization (org.json merged with org.custom.json) ----
-export function agentConfigs() {
+// Sources: ~/.claude/agents (user), <project>/.claude/agents (project; projects known from the activity log), enabled plugins (plugin, id "<plugin>:<agent>"),
+// agent types seen only in the activity log (telemetry) and Claude Code built-ins while they run (builtin).
+// Placement: org.json / org.custom.json > org.local.json override > automatic guess (classify.mjs).
+const MAX_AGENT_FILES = 200, MAX_AGENT_BYTES = 200 * 1024;
+const fileMemo = new Map(); // path -> { mtime, size, parsed }: a file is re-read only when it changed
+const NAME_PART = /^[\w .-]{1,80}$/;
+const TIER_IDS = ['top', 'senior', 'standard', 'light'];
+
+export function localOverrides() {
+  const j = readJson(join(ROOT, 'org.local.json'), {}); const o = j && typeof j === 'object' && j.overrides && typeof j.overrides === 'object' && !Array.isArray(j.overrides) ? j.overrides : {};
+  const out = {};
+  for (const [id, v] of Object.entries(o)) if (AGENT_ID_RE.test(id) && v && typeof v === 'object' && typeof v.department === 'string') out[id] = { department: v.department, reportsTo: typeof v.reportsTo === 'string' ? v.reportsTo : null };
+  return out;
+}
+
+// one agent .md file (LF or CRLF, optional BOM) -> fields; null when unreadable, oversized or without frontmatter
+function parseAgentFile(p) {
+  let st; try { st = statSync(p); } catch { return null; }
+  if (!st.isFile() || st.size > MAX_AGENT_BYTES) return null;
+  const memo = fileMemo.get(p); if (memo && memo.mtime === st.mtimeMs && memo.size === st.size) return memo.parsed;
+  let s; try { s = readFileSync(p, 'utf8'); } catch { return null; }
+  const m = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(s);
+  let parsed = null;
+  if (m) {
+    const fm = m[1]; const body = m[2] || '';
+    const get = (k) => (new RegExp(`^${k}:[ \\t]*(.+)$`, 'm').exec(fm) || [])[1]?.trim();
+    let description = get('description');
+    if (description && /^[|>][+-]?$/.test(description)) { // block scalar: the indented lines that follow
+      const after = fm.slice(fm.search(/^description:/m)).split(/\r?\n/).slice(1); const lines = [];
+      for (const l of after) { if (/^\s+\S/.test(l)) lines.push(l.trim()); else break; }
+      description = lines.join(' ').trim();
+    } else if (description) description = description.replace(/^(["'])(.*)\1$/, '$2');
+    parsed = { name: get('name'), description: description ? description.slice(0, 600) : description, model: get('model'), effort: get('effort'), tools: get('tools'), disallowedTools: get('disallowedTools'),
+      docsOnly: /docs-only/.test(fm), graphify: /Graphify-first/.test(body), protocol: /ai-house:protocol/.test(body), promptChars: body.length, modified: st.mtime.toISOString() };
+  }
+  fileMemo.set(p, { mtime: st.mtimeMs, size: st.size, parsed });
+  return parsed;
+}
+
+// project key ("group/name", same rule as hooks projectOf) -> folder that has .claude/agents; unresolvable keys are skipped silently
+function projectDirs(keys, cfg) {
+  const roots = expandRoots(cfg.projectRoots); const out = new Map();
+  for (const key of keys) {
+    if (typeof key !== 'string') continue;
+    const parts = key.split('/'); if (!parts.length || parts.length > 2 || parts.some((x) => x === '..' || x === '.' || !NAME_PART.test(x))) continue;
+    const name = parts[parts.length - 1]; const cands = [];
+    if (parts.length === 2) { const r = roots.find((x) => x.group === parts[0]); if (r) cands.push(join(r.abs, name)); }
+    if (parts.length === 1 || parts[0] === 'other') { for (const r of roots) cands.push(join(r.abs, name)); cands.push(join(HOME, name)); }
+    for (const c of cands) { try { if (statSync(join(c, '.claude', 'agents')).isDirectory()) { out.set(key, c); break; } } catch { /* missing */ } }
+  }
+  return out;
+}
+
+// agent folders of installed plugins that are enabled (enabledPlugins in settings.json; a missing entry counts as enabled)
+function pluginAgentDirs() {
+  const inst = readJson(join(HOME, '.claude', 'plugins', 'installed_plugins.json'), null); const out = [];
+  if (!inst || !inst.plugins || typeof inst.plugins !== 'object') return out;
+  const enabled = readJson(join(HOME, '.claude', 'settings.json'), {}).enabledPlugins;
+  for (const [key, list] of Object.entries(inst.plugins)) {
+    if (enabled && typeof enabled === 'object' && enabled[key] === false) continue;
+    const plugin = key.split('@')[0]; if (!NAME_PART.test(plugin)) continue;
+    const e = Array.isArray(list) ? list[list.length - 1] : null; if (!e || typeof e.installPath !== 'string') continue;
+    out.push({ plugin, dir: join(resolve(e.installPath), 'agents') });
+  }
+  return out;
+}
+
+const listMd = (dir) => { try { return readdirSync(dir).filter((f) => f.endsWith('.md')).sort(); } catch { return []; } };
+
+export function agentConfigs({ runs = [], projects = [] } = {}) {
   const org = readJson(join(ROOT, 'org.json'), { nodes: [], departments: [] });
   const custom = readJson(join(ROOT, 'org.custom.json'), { nodes: [], departments: [] });
   const orgNodes = [...(Array.isArray(org.nodes) ? org.nodes : []), ...(Array.isArray(custom.nodes) ? custom.nodes : [])];
   const deptList = [...(org.departments || []), ...(custom.departments || []).filter((d) => !(org.departments || []).some((x) => x.id === d.id))];
   const byId = Object.fromEntries(orgNodes.map((n) => [n.id, n]));
+  const overrides = localOverrides();
+  const orgAgents = orgNodes.filter((n) => n.kind === 'agent');
   const shippedTiers = readJson(join(ROOT, 'agent-tiers.json'), {}); // role tier of the shipped agents (org.custom.json can override / add)
-  const TIER_IDS = ['top', 'senior', 'standard', 'light'];
-  const list = [];
-  let files = []; try { files = readdirSync(AGENTS_DIR).filter((f) => f.endsWith('.md')); } catch { /* */ }
-  for (const f of files) {
-    const p = join(AGENTS_DIR, f); let s, st; try { s = readFileSync(p, 'utf8'); st = statSync(p); } catch { continue; }
-    const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(s); if (!m) continue;
-    const fm = m[1]; const get = (k) => (new RegExp(`^${k}:\\s*(.+)$`, 'm').exec(fm) || [])[1]?.trim();
-    const name = get('name') || basename(f, '.md'); const o = byId[name] || {};
+  const list = []; const idx = new Map(); let scanned = 0;
+  // placement of one agent: org.json node > org.local.json override > automatic guess
+  const place = (id, description, model, tools) => {
+    const o = byId[id];
+    if (o) return { department: o.department || 'unassigned', level: o.level ?? 3, reportsTo: o.reportsTo || 'ceo', roles: o.roles || [], how: 'org' };
+    const c = classifyAgent({ id, description, tools, model }, deptList, orgAgents); const ov = overrides[id];
+    if (ov && deptList.some((d) => d.id === ov.department)) {
+      const lead = leadOf(ov.department, orgAgents); const reportsTo = ov.reportsTo || (lead ? lead.id : 'ceo'); const sup = byId[reportsTo];
+      return { department: ov.department, level: sup && sup.level != null ? sup.level + 1 : 3, reportsTo, roles: c.roles, how: 'override' };
+    }
+    return { department: c.department, level: c.level, reportsTo: c.reportsTo, roles: c.roles, how: 'auto', reason: c.reason, confidence: c.confidence };
+  };
+  const mark = (pl) => (pl.how === 'auto' ? { autoAssigned: true, assignReason: pl.reason, assignConfidence: pl.confidence } : pl.how === 'override' ? { manualOverride: true } : {});
+  const addFile = (fm, p, info) => {
+    const id = info.id; if (!AGENT_ID_RE.test(id)) return;
+    const loc = info.source === 'project' ? 'project:' + info.project : info.source === 'plugin' ? 'plugin:' + info.plugin : info.source;
+    if (idx.has(id)) { const prev = list[idx.get(id)]; prev.alsoIn ||= []; if (!prev.alsoIn.includes(loc)) prev.alsoIn.push(loc); return; }
+    const o = byId[id] || {}; const pl = place(id, fm.description, fm.model, fm.tools); idx.set(id, list.length);
     list.push({
-      id: name, name: o.name || name, file: p, description: get('description'), model: get('model') || 'inherit',
-      tier: TIER_IDS.includes(o.tier) ? o.tier : (TIER_IDS.includes(shippedTiers[name]) ? shippedTiers[name] : null), effort: get('effort'), tools: get('tools') || 'all (inherited)', disallowedTools: get('disallowedTools'),
-      docsOnly: /docs-only/.test(fm), department: o.department || 'unassigned', level: o.level ?? 3, reportsTo: o.reportsTo || 'ceo',
-      roles: o.roles || [], approval: !!o.approval, graphify: /Graphify-first/.test(m[2]), protocol: /ai-house:protocol/.test(m[2]),
-      promptChars: m[2].length, modified: st.mtime.toISOString(),
+      id, name: o.name || id, file: p, description: fm.description, model: fm.model || 'inherit',
+      tier: TIER_IDS.includes(o.tier) ? o.tier : (TIER_IDS.includes(shippedTiers[id]) ? shippedTiers[id] : null), effort: fm.effort, tools: fm.tools || 'all (inherited)', disallowedTools: fm.disallowedTools,
+      docsOnly: fm.docsOnly, department: pl.department, level: pl.level, reportsTo: pl.reportsTo, roles: pl.roles, approval: !!o.approval, graphify: fm.graphify, protocol: fm.protocol,
+      promptChars: fm.promptChars, modified: fm.modified, source: info.source, ...(info.project ? { project: info.project } : {}), ...(info.plugin ? { plugin: info.plugin } : {}), ...mark(pl),
     });
+  };
+  const scan = (dir, mk) => {
+    for (const f of listMd(dir)) {
+      if (scanned >= MAX_AGENT_FILES) return; scanned++;
+      const p = join(dir, f); const fm = parseAgentFile(p); if (!fm) continue;
+      addFile(fm, p, mk(fm.name || basename(f, '.md')));
+    }
+  };
+  scan(AGENTS_DIR, (id) => ({ id, source: 'user' }));
+  for (const [key, abs] of projectDirs(new Set(projects), config())) scan(join(abs, '.claude', 'agents'), (id) => ({ id, source: 'project', project: key }));
+  for (const { plugin, dir } of pluginAgentDirs()) scan(dir, (id) => ({ id: `${plugin}:${id}`, source: 'plugin', plugin }));
+  // agent types seen only in the activity log (telemetry), and Claude Code built-ins - those only while they are running
+  const seen = new Map();
+  for (const r of runs) { const id = r.agent_type; if (typeof id !== 'string') continue; const x = seen.get(id) || { running: false, model: null }; if (r.status === 'RUNNING') x.running = true; if (r.model) x.model = r.model; seen.set(id, x); }
+  for (const [id, x] of seen) {
+    if (idx.has(id) || isInternalType(id) || !AGENT_ID_RE.test(id)) continue;
+    const builtin = isBuiltinType(id); if (builtin && !x.running) continue;
+    if (byId[id] && byId[id].kind === 'agent') continue; // listed in org.json without a file: unchanged behaviour
+    const pl = place(id, '', x.model, null); idx.set(id, list.length);
+    list.push({ id, name: id, file: null, description: null, model: x.model || 'inherit', tier: null, effort: null, tools: 'all (inherited)', disallowedTools: null, docsOnly: false, department: pl.department, level: pl.level, reportsTo: pl.reportsTo, roles: pl.roles,
+      approval: false, graphify: false, protocol: false, promptChars: 0, modified: null, source: builtin ? 'builtin' : 'telemetry', ...mark(pl) });
   }
+  // one source of truth for the Teams view and the CLI: a guessed / manual superior that is not an agent of this list (e.g. its lead has no file
+  // installed) cannot be drawn as a parent, so it is resolved to the CEO here instead of being shown differently in each place
+  for (const a of list) if ((a.autoAssigned || a.manualOverride) && a.reportsTo !== 'ceo' && !idx.has(a.reportsTo)) { a.reportsTo = 'ceo'; a.level = 3; }
   const nodes = orgNodes.filter((n) => n.kind !== 'agent');
   return { departments: deptList, people: nodes, agents: list.sort((a, b) => a.level - b.level || a.id.localeCompare(b.id)) };
 }
@@ -112,7 +217,7 @@ export function build({ days = 30, now = Date.now() } = {}) {
   const ev = loadEvents({ days });
   const cfg = config(); const man = manual();
   const sessions = new Map(); const runs = new Map(); const tasks = new Map();
-  const usage = []; const graphEv = []; const tests = []; const approvals = []; const escalations = []; const skills = {}; const snaps = [];
+  const usage = []; const graphEv = []; const tests = []; const approvals = []; const escalations = []; const skills = {}; const snaps = []; const designEv = [];
   const sess = (id, e) => { if (!id) return null; let s = sessions.get(id); if (!s) { s = { session_id: id, project: e.project, started: e.ts, lastActivity: e.ts, model: null, mode: null, prompts: 0, turns: 0, agents: 0, compactions: 0, status: 'UNKNOWN', usage: zeroU(), usd: 0, usdKnown: true }; sessions.set(id, s); } if (e.ts > s.lastActivity) s.lastActivity = e.ts; if (e.project && !s.project) s.project = e.project; return s; };
 
   for (const e of ev) {
@@ -167,6 +272,8 @@ export function build({ days = 30, now = Date.now() } = {}) {
         break;
       }
       case 'graph.query': case 'graph.updated': graphEv.push(e); break;
+      case 'design.started': case 'design.handoff.completed': case 'design.review.completed': case 'accessibility.test.completed': case 'visual.finding.created': case 'visual.finding.resolved': designEv.push(e); break;
+      case 'preview.added': if (e.meta?.artifact) designEv.push(e); break;
       case 'test.completed': tests.push(e); break;
       case 'approval.requested': case 'approval.denied': approvals.push(e); break;
       case 'escalation.requested': escalations.push(e); break;
@@ -213,7 +320,7 @@ export function build({ days = 30, now = Date.now() } = {}) {
     const o = man.outcomes[t.task_id]; if (o) t.outcome = o;
   }
 
-  return { generated: new Date(now).toISOString(), days, config: cfg, sessions: [...sessions.values()], runs: [...runs.values()], tasks: [...tasks.values()], usage, graphEv, tests, approvals, escalations, skills, snaps, eventCount: ev.length, lastEvent: ev[ev.length - 1]?.ts || null, manual: man };
+  return { generated: new Date(now).toISOString(), days, config: cfg, sessions: [...sessions.values()], runs: [...runs.values()], tasks: [...tasks.values()], usage, graphEv, designEv, tests, approvals, escalations, skills, snaps, eventCount: ev.length, lastEvent: ev[ev.length - 1]?.ts || null, manual: man };
 }
 
 // ---- views for GUI / CLI ----
@@ -234,9 +341,9 @@ export function usageBy(m, key, filter = () => true) {
 }
 
 export function agentStats(m) {
-  const cfgs = agentConfigs();
+  const cfgs = agentConfigs({ runs: m.runs, projects: [...new Set([...m.runs, ...m.sessions].map((x) => x.project).filter(Boolean))] });
   const by = {};
-  for (const a of cfgs.agents) by[a.id] = { id: a.id, usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null };
+  for (const a of cfgs.agents) if (a.source !== 'builtin') by[a.id] = { id: a.id, usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null };
   const get = (id) => (by[id] ||= { id, builtIn: !/^internal/.test(id), internal: /^internal/.test(id), usdKnown: true, runs: 0, done: 0, failed: 0, unknown: 0, running: 0, durations: [], usage: zeroU(), usd: 0, projects: {}, escalations: 0, lastRun: null, lastResult: null });
   for (const r of m.runs) {
     const a = get(r.agent_type || 'unknown'); a.runs++;
@@ -267,6 +374,36 @@ export function graphStats(m) {
   for (const e of q) { byAgent[e.agent_type || 'ceo'] = (byAgent[e.agent_type || 'ceo'] || 0) + 1; byProject[e.project] = (byProject[e.project] || 0) + 1; byCmd[e.meta?.command] = (byCmd[e.meta?.command] || 0) + 1; }
   const durs = q.map((e) => e.duration_ms).filter(Boolean);
   return { queries: q.length, failed: q.filter((e) => e.status === 'failed').length, updates: u.length, median_ms: median(durs), byAgent, byProject, byCmd, graphs: graphs(), benchmarks: m.manual.benchmarks };
+}
+
+// Design Studio counts (Extension 5, plan 3.9). Per product: counts of recorded design events (MEASURED: emitted by the deterministic CLI, llm:false) and the
+// concept / system-update counts (DERIVED from preview.added with artifact concept | tokens | brand - never a second event, so nothing is counted twice).
+// designs = design.started (the first design artifact of a product). No DQS here: it is derived from records elsewhere (lib/design-score.mjs).
+const DESIGN_SYSTEM_ARTIFACTS = new Set(['tokens', 'brand']);
+export function designStats(m) {
+  const by = new Map(); const seen = new Set();
+  const row = (p) => { let r = by.get(p); if (!r) { r = { product: p, designs: 0, concepts: 0, systemUpdates: 0, handoffs: 0, reviews: 0, a11yRuns: 0, findingsCreated: 0, findingsResolved: 0 }; by.set(p, r); } return r; };
+  for (const e of m.designEv || []) {
+    const p = e.meta?.product; if (typeof p !== 'string' || !p) continue;
+    if (e.id) { if (seen.has(e.id)) continue; seen.add(e.id); }
+    const r = row(p);
+    switch (e.type) {
+      case 'design.started': r.designs++; break;
+      case 'design.handoff.completed': r.handoffs++; break;
+      case 'design.review.completed': r.reviews++; break;
+      case 'accessibility.test.completed': r.a11yRuns++; break;
+      case 'visual.finding.created': r.findingsCreated++; break;
+      case 'visual.finding.resolved': r.findingsResolved++; break;
+      case 'preview.added': if (e.meta.artifact === 'concept') r.concepts++; else if (DESIGN_SYSTEM_ARTIFACTS.has(e.meta.artifact)) r.systemUpdates++; break;
+    }
+  }
+  const products = [...by.values()].sort((a, b) => a.product.localeCompare(b.product));
+  const sum = (k) => products.reduce((a, r) => a + r[k], 0);
+  return {
+    products,
+    totals: { designs: sum('designs'), concepts: sum('concepts'), systemUpdates: sum('systemUpdates'), handoffs: sum('handoffs'), reviews: sum('reviews'), a11yRuns: sum('a11yRuns'), findingsCreated: sum('findingsCreated'), findingsResolved: sum('findingsResolved') },
+    quality: { designs: 'MEASURED', handoffs: 'MEASURED', reviews: 'MEASURED', a11yRuns: 'MEASURED', findingsCreated: 'MEASURED', findingsResolved: 'MEASURED', concepts: 'DERIVED', systemUpdates: 'DERIVED' },
+  };
 }
 
 export function fableStats(m) {
@@ -438,4 +575,17 @@ export function autoTasks(m, rawEvents) {
     t.status = t.finished ? 'DONE' : 'RUNNING';
   }
   return out.sort((a, b) => (a.started < b.started ? 1 : -1));
+}
+
+// Parallel instances (owner backlog): RUNNING runs grouped per agent type (across sessions / chats and parallel subagents).
+// Oldest run first (stable: then agent_id); at most `cap` ids per type are listed, the rest is counted in `more` (the UI shows "+N more").
+export const MAX_INSTANCES = 12;
+export function groupRunning(runs, cap = MAX_INSTANCES) {
+  const by = new Map();
+  for (const r of runs || []) { if (!r || r.status !== 'RUNNING' || typeof r.agent_type !== 'string' || !r.agent_type) continue; if (!by.has(r.agent_type)) by.set(r.agent_type, []); by.get(r.agent_type).push(r); }
+  const key = (r) => (Date.parse(r.started) || 0);
+  return [...by].map(([agent_type, l]) => {
+    l.sort((a, b) => key(a) - key(b) || String(a.agent_id).localeCompare(String(b.agent_id)));
+    return { agent_type, total: l.length, ids: l.slice(0, cap).map((r) => r.agent_id), more: Math.max(0, l.length - cap), sessions: new Set(l.map((r) => r.session_id)).size, projects: new Set(l.map((r) => r.project).filter(Boolean)).size };
+  }).sort((a, b) => b.total - a.total || a.agent_type.localeCompare(b.agent_type));
 }

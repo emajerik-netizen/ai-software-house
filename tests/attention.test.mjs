@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import http from 'node:http';
-import { REPO, tempHome, baseEnv } from './helpers.mjs';
+import { REPO, tempHome, baseEnv, NAV_HEADERS, tokenFromHtml } from './helpers.mjs';
 import { attention } from '../ai-house/lib/analytics.mjs';
 
 let child, port, token, home, root;
@@ -45,7 +45,7 @@ before(async () => {
     child.stdout.on('data', (c) => { buf += c; const m = /127\.0\.0\.1:(\d+)\//.exec(buf); if (m) { clearTimeout(t); resolve(Number(m[1])); } });
     child.stderr.on('data', (c) => { buf += c; });
   });
-  token = /name="aih-token" content="([0-9a-f]{48})"/.exec((await req('/')).text)?.[1];
+  token = tokenFromHtml((await req('/', { headers: NAV_HEADERS })).text); // the token is only injected for a browser navigation
 });
 after(() => child && child.kill());
 

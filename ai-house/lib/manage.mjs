@@ -6,7 +6,8 @@ import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { t } from './i18n.mjs';
-import { TIERS, cleanTierModels, effectiveTierModels, isLegacyConfig, isModelId, frontmatterModel } from './models.mjs';
+import { TIERS, cleanTierModels, effectiveTierModels, isLegacyConfig, isModelId, isFableFamily, frontmatterModel } from './models.mjs';
+import { PRODUCT_ID_RE, GATE_ID_RE, newRecId, newNonce, nonceHash } from './factory-store.mjs';
 
 const HOME = homedir();
 export const ROOT = process.env.AI_HOUSE_ROOT || join(HOME, '.claude', 'ai-house');
@@ -21,7 +22,18 @@ export const MODES = ['ECO', 'BALANCED', 'MAX'];
 export const MODELS = ['haiku', 'sonnet', 'opus', 'fable', 'inherit'];
 const isAgentModel = (m) => MODELS.includes(m) || isModelId(m); // a full model id (e.g. a gateway model) is allowed in the frontmatter
 export const LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'];
-export const APPROVAL_KINDS = ['fable', 'max-mode', 'permissions', 'mcp', 'architecture', 'destructive', 'migration', 'production', 'extra-usage', 'other'];
+// v3 (Extension 4): plan, design, acceptance, signing, release, advisor. `fable` stays as a back-compat alias of `advisor`: old records keep
+// kind "fable" and new requests may still use it; canonicalApprovalKind() maps both to "advisor" for logic.
+export const APPROVAL_KINDS = ['advisor', 'fable', 'max-mode', 'permissions', 'mcp', 'architecture', 'destructive', 'migration', 'production', 'extra-usage', 'plan', 'design', 'acceptance', 'signing', 'release', 'install', 'other'];
+export const canonicalApprovalKind = (k) => (k === 'fable' ? 'advisor' : k);
+// Kinds that are bound to a product (subject.productId required).
+export const PRODUCT_APPROVAL_KINDS = ['plan', 'design', 'acceptance', 'signing', 'release'];
+// Which channel may record a decision: gui = Control Center (POST /api/agents/approval/decide), chat = `house.mjs approval record --via chat`
+// (the main session writes down what the owner said; MANUAL-UNVERIFIED). Owner decision 2026-12-02: EVERY kind accepts both (the Control Center stays preferred; a chat decision needs the owner's literal words). One table, one place to tighten.
+export const APPROVAL_CHANNELS = { plan: ['gui', 'chat'], design: ['gui', 'chat'], acceptance: ['gui', 'chat'], release: ['gui', 'chat'], signing: ['gui', 'chat'], production: ['gui', 'chat'], permissions: ['gui', 'chat'], install: ['gui', 'chat'] };
+export const OTHER_FORBIDDEN_KINDS = [...PRODUCT_APPROVAL_KINDS, 'production', 'permissions', 'install'];
+export const approvalChannels = (kind) => APPROVAL_CHANNELS[canonicalApprovalKind(kind)] || ['gui', 'chat'];
+export const DECISION_CHANNELS = ['gui', 'chat'];
 const NAME_RE = /^(?!.*-config$)[a-z0-9][a-z0-9-]{1,60}$/; // "-config" is reserved
 const sha = (t) => createHash('sha256').update(t).digest('hex').slice(0, 16);
 const WEIGHT_KEYS = ['success', 'quality', 'efficiency', 'speed', 'escalation'];
@@ -102,18 +114,60 @@ export function ackTasks(ids, by = 'owner') {
 }
 
 // ---- Approval Center (record of consent; native Claude Code confirmations still apply) ----
-export function approvalRequest({ kind, title, reason, benefit, risks, scope, alternatives, requestedBy = 'ceo', project, session_id }) {
+const SUBJECT_RE = { productId: PRODUCT_ID_RE, rev: /^[a-f0-9]{16,64}$/, previewId: /^[A-Za-z0-9][\w.-]{0,59}$/, gate: GATE_ID_RE, commandsHash: /^[a-f0-9]{64}$/, planHash: /^[a-f0-9]{64}$/, stage: /^(?:direction|final|baseline)$/, package: /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/ };
+// Extension 5: a design approval may carry stage direction|final|baseline; final and baseline bind rev and are decided in the Control Center only.
+export const DESIGN_GUI_STAGES = ['final', 'baseline'];
+// subject = what an approval is bound to: { productId, rev?, previewId?, gate?, commandsHash?, planHash?, stage? }; unknown keys are refused.
+export function normalizeSubject(s) {
+  if (s == null) return undefined;
+  if (typeof s !== 'object' || Array.isArray(s)) fail('invalid approval subject');
+  const out = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (v == null || v === '') continue;
+    if (!Object.hasOwn(SUBJECT_RE, k) || typeof v !== 'string' || !SUBJECT_RE[k].test(v)) fail('invalid approval subject');
+    out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+export function approvalRequest({ kind, title, reason, benefit, risks, scope, alternatives, requestedBy = 'ceo', project, session_id, subject }) {
   if (!APPROVAL_KINDS.includes(kind)) fail('unknown approval kind');
+  const subj = normalizeSubject(subject);
+  if (PRODUCT_APPROVAL_KINDS.includes(kind) && !subj?.productId) fail('this kind of approval needs a product (subject.productId)');
+  if (kind === 'install' && !subj?.package) fail('an install approval needs the package name (subject.package)');
+  if (subj?.package && kind !== 'install') fail('a package belongs to an install approval only');
+  if (subj?.stage && kind !== 'design') fail('a stage belongs to a design approval only');
+  if (kind === 'design' && DESIGN_GUI_STAGES.includes(subj?.stage) && !subj.rev) fail('a ' + subj.stage + ' design approval must be bound to a version (subject.rev)');
   const a = { id: id('A'), kind, title: str(title, 160) || fail('title is missing'), reason: str(reason, 600) || fail('reason is missing'), benefit: str(benefit, 400), risks: str(risks, 400), scope: str(scope, 300), alternatives: str(alternatives, 400),
-    requestedBy: str(requestedBy, 60), project: str(project, 120), session_id: str(session_id, 80), created: new Date().toISOString(), status: 'PENDING', decidedAt: null, decisionNote: null };
+    requestedBy: str(requestedBy, 60), project: str(project, 120), session_id: str(session_id, 80), created: new Date().toISOString(), status: 'PENDING', decidedAt: null, decisionNote: null, ...(subj ? { subject: subj } : {}) };
   const m = manual(); m.approvals.push(a); saveManual(m); audit('approval.request', { approval: a.id, kind }, requestedBy); return a;
 }
-export function approvalDecide(approvalId, decision, note, by = 'owner') {
-  if (!['APPROVED', 'REJECTED'].includes(decision)) fail('decision APPROVED|REJECTED');
+// opts.via is MANDATORY: 'gui' (the Control Center) | 'chat' (needs opts.quote = the owner's words).
+// opts.recId / opts.nonceHash (from the CLI's RECORD line) are stored so a later attestation can match them.
+export function approvalDecide(approvalId, decision, note, by = 'owner', opts = {}) {
+  if (!['APPROVED', 'REJECTED', 'OTHER'].includes(decision)) fail('decision APPROVED|REJECTED|OTHER');
+  const via = opts.via; if (via == null) fail('the decision channel (opts.via: gui or chat) is required'); if (!DECISION_CHANNELS.includes(via)) fail('decision channel must be gui or chat');
+  const quote = via === 'chat' ? (str(opts.quote, 300) || fail("a decision from the chat needs the owner's words (--quote)")) : undefined;
   const m = manual(); const a = m.approvals.find((x) => x.id === approvalId) || fail('request does not exist');
   if (a.status !== 'PENDING') fail('request was already decided');
-  Object.assign(a, { status: decision, decidedAt: new Date().toISOString(), decisionNote: str(note, 300), decidedBy: by });
-  audit('approval.decide', { approval: approvalId, decision, kind: a.kind }, by); saveManual(m); return a;
+  // "Other" = the owner answers with his own words (neither yes nor no): only for kinds that grant nothing, and the words are mandatory
+  if (decision === 'OTHER') { if (OTHER_FORBIDDEN_KINDS.includes(canonicalApprovalKind(a.kind))) fail('the decision OTHER is not allowed for this kind of approval'); if (!str(note, 300)) fail('the decision OTHER needs a note'); }
+  if (!approvalChannels(a.kind).includes(via)) fail('this kind of approval cannot be decided through this channel');
+  Object.assign(a, { status: decision, decidedAt: new Date().toISOString(), decisionNote: str(note, 300), decidedBy: by, decidedVia: via, ...(quote ? { decisionQuote: quote } : {}), ...(opts.recId ? { recId: str(opts.recId, 80), nonceHash: str(opts.nonceHash, 64) } : {}) });
+  audit('approval.decide', { approval: approvalId, decision, kind: a.kind, channel: via }, by); saveManual(m); return a;
+}
+// single-use marker: a plan approval that already locked commands cannot lock again (store.lockCommands also refuses it)
+export function approvalMarkConsumed(approvalId, productId) {
+  const m = manual(); const a = m.approvals.find((x) => x.id === approvalId) || fail('request does not exist');
+  if (a.consumedBy) { if (a.consumedBy.productId === productId) return a; fail('this approval was already used'); }
+  a.consumedBy = { productId: String(productId), at: new Date().toISOString() };
+  audit('approval.consume', { approval: approvalId, kind: a.kind }, 'cli'); saveManual(m); return a;
+}
+export const getApproval = (approvalId) => manual().approvals.find((x) => x.id === approvalId) || null;
+// the chat entry point (`house.mjs approval record <id> APPROVED|REJECTED --via chat --quote "..."`): returns { approval, recId, nonce }
+export function approvalRecordChat(approvalId, decision, quote, by = 'main-session') {
+  const recId = newRecId(), nonce = newNonce();
+  const approval = approvalDecide(approvalId, decision, quote, by, { via: 'chat', quote, recId, nonceHash: nonceHash(nonce) });
+  return { approval, recId, nonce };
 }
 
 // ---- Configuration ----
@@ -123,7 +177,7 @@ export function setConfig(patch, by = 'owner') {
   for (const k of ['orchestration', 'graphify']) if (patch[k] != null) c[k] = !!patch[k];
   if (patch.activityLog != null || patch.telemetry != null) { c.activityLog = !!(patch.activityLog ?? patch.telemetry); delete c.telemetry; }
   if (patch.language != null) { if (!['en', 'sk'].includes(patch.language)) fail('language en|sk'); c.language = patch.language; }
-  if (patch.advisorModel != null) { if (!MODELS.includes(patch.advisorModel)) fail('advisor model haiku|sonnet|opus|fable|inherit'); if (patch.advisorModel === 'fable') fail('switching the advisor to Fable is an opt-in: edit config.json by hand after an approval'); c.advisorModel = patch.advisorModel; }
+  if (patch.advisorModel != null) { if (!isAgentModel(patch.advisorModel)) fail('advisor model: a tier name, inherit or a model id (letters, digits, . _ : / @ -)'); if (isFableFamily(patch.advisorModel) && patch.advisorModel !== c.advisorModel) fail('switching the advisor to Fable is an opt-in: edit config.json by hand after an approval'); c.advisorModel = patch.advisorModel; }
   if (patch.maxParallelAgents != null) { const n = Number(patch.maxParallelAgents); if (!(n >= 1 && n <= 6)) fail('parallel agents 1-6'); c.maxParallelAgents = n; }
   if (patch.retentionDays != null) { const n = Number(patch.retentionDays); if (!(n >= 7 && n <= 730)) fail('retention 7-730 days'); c.retentionDays = n; }
   if (patch.scoreWeights != null) { const w = patch.scoreWeights; if (!w || typeof w !== 'object' || Array.isArray(w)) fail('weights must be an object'); const clean = {}; for (const k of Object.keys(w)) { if (!WEIGHT_KEYS.includes(k)) fail('unknown component ' + k); const n = Number(w[k]); if (!(n >= 0 && n <= 10)) fail('weight 0-10'); clean[k] = n; } c.scoreWeights = { ...(c.scoreWeights || {}), ...clean }; }
