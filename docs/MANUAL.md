@@ -141,12 +141,13 @@ Commands below run as `node ~/.claude/ai-house/bin/house.mjs ...`.
 |---|---|---|
 | `plan` | Control Center or chat | locks the standard commands of one product |
 | `design` | Control Center or chat | design review of one preview only, never visual QA |
-| `acceptance` | Control Center only | you checked the real app on the real device |
-| `release`, `signing`, `production`, `permissions` | Control Center only | these are never recorded from chat |
+| `acceptance` | Control Center (preferred) or chat | you checked the real app on the real device |
+| `release`, `signing`, `production`, `permissions` | Control Center (preferred) or chat | as the kind says; a design `final` / `baseline` stage may also be decided in chat |
 | `advisor` (`fable` is still accepted) | Control Center or chat | permission to use a more expensive advisor |
 | `install` (needs `--package graphifyy`) | Control Center or chat | permission to install that one PyPI package with `house.mjs graphify install`; single use, valid 7 days |
 | `max-mode`, `mcp`, `architecture`, `destructive`, `migration`, `extra-usage`, `other` | Control Center or chat | as before |
 
+- Every kind can be decided in chat (owner decision 2026-12-02); the Control Center stays preferred. Chat needs your literal words (`--quote`, an empty quote is refused); the decision is stored with `decidedVia: chat` and the quote, shown as `channel: chat` in readiness, and it is MANUAL-UNVERIFIED. The same binding rules apply (version/rev, sha, product). Agents can never record decisions (the guard denies `approval record`); only the main session does.
 - The assistant is instructed to record a chat decision only with your literal words; this is not technically enforced (MANUAL-UNVERIFIED). A chat approval cannot lock custom commands.
 - Each decision is stored with its channel (`decidedVia`: gui or chat). Showing the channel in the Approvals list is planned (P1b/P1c), not implemented yet. If you see a decision you did not make, do not rely on it and check the activity log.
 
@@ -207,7 +208,7 @@ Commands run as `node ~/.claude/ai-house/bin/house.mjs ...`. Exit codes: 0 ok / 
 | `simulation` | `gate set --type simulation` | nothing | labelled SIMULATION; never acceptance or UAT |
 | `env-probe` | `env` only | environment | |
 | `adhoc` | `exec` with a command that is not the locked one | nothing | |
-| owner decisions | Control Center only | visual-qa and release (acceptance / release approvals), design-review (design approval), mandatory N/A (not wired to the dashboard yet) | a design approval never replaces the real-app check |
+| owner decisions | Control Center or chat (with the owner's quote) | visual-qa and release (acceptance / release approvals), design-review (design approval), mandatory N/A (not wired to the dashboard yet) | a design approval never replaces the real-app check |
 
 The writer checks refuse any other combination (for example `gate set --type local-build` is refused with GATE_EXEC_ONLY).
 
@@ -225,7 +226,7 @@ What blocks each label:
 | visual-qa (UI products) | code verified | you: open the real app on the device and confirm it in the Control Center |
 | design-review (UI, L3+) | code verified | you approve the preview, or an independent review passes |
 | package, checksums | ready for handover | assistant (`exec`) |
-| release approval | ready for handover | you, in the Control Center; it counts only for the current version |
+| release approval | ready for handover | you, in the Control Center or in chat with your literal words; it counts only for the current version |
 | sbom, licences, rollback, handover (L3/L4) | ready for handover | BLOCKED (tool-not-yet-available) until P2 |
 | design-direction, accessibility, design-quality (UI products; see section 12) | ready for handover only | design-director, pristupnost, you (direction, final approval) |
 | signing | nothing (optional) | you only, in the Control Center |

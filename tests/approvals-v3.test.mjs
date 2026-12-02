@@ -47,7 +47,7 @@ test('subject binding: product kinds need a productId; the shape is validated; s
   assert.equal(M.normalizeSubject(undefined), undefined); assert.equal(M.normalizeSubject({}), undefined);
 });
 
-test('channel rules: plan/design accept gui or chat; acceptance, release, signing, production, permissions are gui-only', () => {
+test('channel rules: plan/design accept gui or chat; every other kind too (chat needs the literal quote)', () => {
   const p = newProduct();
   for (const k of ['plan', 'design']) {
     const viaChat = req(k, { productId: p.id }); const d = M.approvalDecide(viaChat.id, 'APPROVED', 'ok', 'main-session', { via: 'chat', quote: 'yes, go on' });
@@ -56,9 +56,11 @@ test('channel rules: plan/design accept gui or chat; acceptance, release, signin
   }
   for (const k of ['acceptance', 'release', 'signing', 'production', 'permissions']) {
     const a = req(k, k === 'production' || k === 'permissions' ? undefined : { productId: p.id });
-    assert.match(msgOf(() => M.approvalDecide(a.id, 'APPROVED', 'x', 'main-session', { via: 'chat', quote: 'yes' })), /only be decided in the Control Center/, k);
+    assert.match(msgOf(() => M.approvalDecide(a.id, 'APPROVED', 'x', 'main-session', { via: 'chat' })), /words|quote/i, k + ' chat without quote is refused');
     assert.equal(M.getApproval(a.id).status, 'PENDING', k + ' stays pending after a refused chat decision');
-    assert.equal(M.approvalDecide(a.id, 'APPROVED', 'ok', 'owner', { via: 'gui' }).status, 'APPROVED', k);
+    const d = M.approvalDecide(a.id, 'APPROVED', 'ok', 'main-session', { via: 'chat', quote: 'schvaľujem ' + k });
+    assert.deepEqual([d.status, d.decidedVia, d.decisionQuote], ['APPROVED', 'chat', 'schvaľujem ' + k], k);
+    const g = req(k, k === 'production' || k === 'permissions' ? undefined : { productId: p.id }); assert.equal(M.approvalDecide(g.id, 'APPROVED', 'ok', 'owner', { via: 'gui' }).status, 'APPROVED', k);
   }
   const a = req('plan', { productId: p.id });
   assert.match(msgOf(() => M.approvalDecide(a.id, 'APPROVED', 'x', 'main-session', { via: 'chat' })), /words|quote/i, 'a chat decision needs the quote');
@@ -176,7 +178,7 @@ test('hashCommands: stable under key order, sensitive to argv / standard flag / 
 });
 
 // ---------------------------------------------------------------- CLI: approval record (chat)
-test('house.mjs approval record: needs --via chat and --quote, refuses gui-only kinds, prints RECORD, writes the matching nonce hash into the product chain', () => {
+test('house.mjs approval record: needs --via chat and --quote, release works in the chat with a quote, prints RECORD, writes the matching nonce hash into the product chain', () => {
   const H = tempHome('aih-ap-cli-'); const env = { AI_HOUSE_ROOT: join(H, '.claude', 'ai-house') }; const R = (args) => run(HOUSE, args, { home: H, env });
   const dir = join(H, 'proj'); mkdirSync(dir);
   const init = R(['product', 'init', dir, '--name', 'Appr']); assert.equal(init.code, 0, init.err); const id = /prd-[0-9a-f]{8}/.exec(init.out)[0];
@@ -194,9 +196,9 @@ test('house.mjs approval record: needs --via chat and --quote, refuses gui-only 
   assert.deepEqual([chain.recId, chain.nonceHash, chain.approvalId, chain.via], [m[1], stored.nonceHash, aid, 'chat']);
   assert.equal(R(['approval', 'record', aid, 'REJECTED', '--via', 'chat', '--quote', 'changed my mind']).code, 1, 'already decided');
   const rel = R(['approval', 'request', 'release', 'Ship it', '--reason', 'ready', '--product', id]).out.match(/A-\d{8}-[0-9a-f]{6}/)[0];
-  const refused = R(['approval', 'record', rel, 'APPROVED', '--via', 'chat', '--quote', 'ship']); assert.equal(refused.code, 1); assert.match(refused.err, /Control Center/);
-  assert.match(R(['approval', 'get', rel]).out, /PENDING/);
-  const relReq = R(['approval', 'request', 'release', 'Ship it 2', '--reason', 'ready', '--product', id]).out; assert.ok(!/chat\./.test(relReq) && /cannot be decided in the chat/.test(relReq), 'gui-only kind: no chat hint');
+  const refused = R(['approval', 'record', rel, 'APPROVED', '--via', 'chat', '--quote', 'ship']); assert.equal(refused.code, 0, refused.err);
+  assert.match(R(['approval', 'get', rel]).out, /APPROVED/);
+  const relReq = R(['approval', 'request', 'release', 'Ship it 2', '--reason', 'ready', '--product', id]).out; assert.ok(/or directly in the chat/.test(relReq), 'every kind carries the chat hint');
   assert.match(rq.out, /or directly in the chat/, 'chat-capable kind keeps the chat hint');
   rmSync(H, { recursive: true, force: true });
 });
@@ -240,14 +242,14 @@ test('L2: an approval is single use - a second lock with the same approval is re
   assert.throws(() => M.approvalMarkConsumed(a.id, 'prd-00000000'), /already used/);
 });
 
-test('design stage (Extension 5): direction|final|baseline in the subject; final and baseline bind a rev and are gui-only; direction may come from the chat; other kinds refuse a stage', () => {
+test('design stage (Extension 5): direction|final|baseline in the subject; final and baseline bind a rev; every stage may be decided in the chat with a quote; other kinds refuse a stage', () => {
   const p = newProduct(); const REV = 'ab12cd34ef56ab12cd34';
   assert.equal(req('design', { productId: p.id, stage: 'direction' }).subject.stage, 'direction');
   for (const st of ['final', 'baseline']) {
     assert.match(msgOf(() => req('design', { productId: p.id, stage: st })), /version|rev/, st + ' without rev');
     const a = req('design', { productId: p.id, stage: st, rev: REV }); assert.equal(a.subject.rev, REV);
-    assert.match(msgOf(() => M.approvalDecide(a.id, 'APPROVED', 'x', 'main-session', { via: 'chat', quote: 'yes' })), /only be decided in the Control Center/, st);
-    assert.equal(M.getApproval(a.id).status, 'PENDING'); assert.equal(M.approvalDecide(a.id, 'APPROVED', 'ok', 'owner', { via: 'gui' }).status, 'APPROVED');
+    assert.match(msgOf(() => M.approvalDecide(a.id, 'APPROVED', 'x', 'main-session', { via: 'chat' })), /words|quote/i, st);
+    assert.equal(M.getApproval(a.id).status, 'PENDING'); assert.equal(M.approvalDecide(a.id, 'APPROVED', 'ok', 'main-session', { via: 'chat', quote: 'ok ' + st }).decidedVia, 'chat');
   }
   const d = req('design', { productId: p.id, stage: 'direction' });
   assert.match(msgOf(() => M.approvalDecide(d.id, 'APPROVED', 'x', 'main-session', { via: 'chat' })), /words|quote/i, 'chat direction needs the literal words');

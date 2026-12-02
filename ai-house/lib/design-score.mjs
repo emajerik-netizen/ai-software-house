@@ -124,7 +124,7 @@ export function analyzeDesign(input) {
   }
   const open = findings.filter((f) => f.open);
   const myApprovals = approvals.filter((a) => (a.subject || {}).productId === product.id);
-  const approved = (stage) => myApprovals.filter((a) => a.kind === 'design' && a.status === 'APPROVED' && (a.decidedVia === 'gui' || (stage === 'direction' && a.decidedVia === 'chat' && a.decisionQuote)) && (a.subject || {}).stage === stage);
+  const approved = (stage) => myApprovals.filter((a) => a.kind === 'design' && a.status === 'APPROVED' && (a.decidedVia === 'gui' || (a.decidedVia === 'chat' && !!a.decisionQuote)) && (a.subject || {}).stage === stage);
   const heads = previews.filter((p) => !p.supersededBy);
   return { checks, assessments, assessed, findings, open, openAttested: open.filter((f) => f.attested), openUnverified: open.filter((f) => !f.attested), resolved: findings.filter((f) => !f.open), approved, myApprovals, heads, previews, rev, design, designChanges };
 }
@@ -153,7 +153,7 @@ export function designGateRow(gate, A, ctx) {
     if (ap) {
       const pid = (ap.subject || {}).previewId; // SEC-L8 / CR-12: the direction approval must be about a concept preview (an approval with no preview, or about a mock-up, proves nothing)
       if (!pid || !A.previews.some((p) => p.id === pid && p.artifact === 'concept')) return { status: 'UNVERIFIED', reason: 'approval-preview-not-a-concept', via: 'owner', approvalId: ap.id };
-      return { status: 'PASS', via: 'owner', approvalId: ap.id };
+      return { status: 'PASS', via: 'owner', approvalId: ap.id, channel: ap.decidedVia === 'chat' ? 'chat' : 'gui' };
     }
     if (A.myApprovals.some((a) => a.kind === 'design' && (a.subject || {}).stage === 'direction' && a.status === 'REJECTED')) return { status: 'FAIL', reason: 'direction-rejected' };
     if (!L3 && note) return { status: 'PASS', via: 'director-note', recId: note.recId };
@@ -180,7 +180,7 @@ export function designGateRow(gate, A, ctx) {
   conditions.push({ id: 'director-statement', status: !stmt ? 'MISSING' : stmt.verdict === 'pass' ? 'PASS' : 'FAIL', ...(stmt ? { recId: stmt.recId } : {}) });
   if (ctx.state === 'mandatory' && L3) {
     const fin = A.approved('final'); const cur = fin.filter((a) => (a.subject || {}).rev && (a.subject || {}).rev === ctx.rev);
-    conditions.push({ id: 'owner-final-approval', status: cur.length ? 'PASS' : fin.length ? 'STALE' : 'MISSING' });
+    conditions.push({ id: 'owner-final-approval', status: cur.length ? 'PASS' : fin.length ? 'STALE' : 'MISSING', ...(cur.length ? { channel: cur[cur.length - 1].decidedVia === 'chat' ? 'chat' : 'gui' } : {}) });
   }
   const has = (s) => conditions.some((c) => c.status === s);
   if (has('FAIL')) { const f = conditions.find((c) => c.status === 'FAIL'); return { status: 'FAIL', reason: f.id, ...(f.detail ? { detail: f.detail } : {}), conditions }; }

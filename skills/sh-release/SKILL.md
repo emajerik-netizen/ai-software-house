@@ -30,7 +30,7 @@ Use these for a product created with `/sh-product new` (Factory, Extension 4). C
    - Unsigned only. Signing is never automated; the owner decides it in the Control Center.
    - SBOM, licences, rollback and handover are P2 and are shown as BLOCKED (tool not yet available) for L3/L4 products.
 
-Release approval and the real-app check are owner decisions in the Control Center only. The agent never records them. A release approval counts only for the version it was given for.
+Release approval and the real-app check are owner decisions, made in the Control Center or by the owner's literal words in chat (only the main session records a chat decision, with --quote). A subagent never records them. A release approval counts only for the version it was given for.
 
 ## Steps (general release, any project)
 1. Check open gates (security/testing).

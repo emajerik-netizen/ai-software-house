@@ -576,3 +576,16 @@ export function autoTasks(m, rawEvents) {
   }
   return out.sort((a, b) => (a.started < b.started ? 1 : -1));
 }
+
+// Parallel instances (owner backlog): RUNNING runs grouped per agent type (across sessions / chats and parallel subagents).
+// Oldest run first (stable: then agent_id); at most `cap` ids per type are listed, the rest is counted in `more` (the UI shows "+N more").
+export const MAX_INSTANCES = 12;
+export function groupRunning(runs, cap = MAX_INSTANCES) {
+  const by = new Map();
+  for (const r of runs || []) { if (!r || r.status !== 'RUNNING' || typeof r.agent_type !== 'string' || !r.agent_type) continue; if (!by.has(r.agent_type)) by.set(r.agent_type, []); by.get(r.agent_type).push(r); }
+  const key = (r) => (Date.parse(r.started) || 0);
+  return [...by].map(([agent_type, l]) => {
+    l.sort((a, b) => key(a) - key(b) || String(a.agent_id).localeCompare(String(b.agent_id)));
+    return { agent_type, total: l.length, ids: l.slice(0, cap).map((r) => r.agent_id), more: Math.max(0, l.length - cap), sessions: new Set(l.map((r) => r.session_id)).size, projects: new Set(l.map((r) => r.project).filter(Boolean)).size };
+  }).sort((a, b) => b.total - a.total || a.agent_type.localeCompare(b.agent_type));
+}
