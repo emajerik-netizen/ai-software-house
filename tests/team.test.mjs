@@ -270,8 +270,8 @@ test('CLI: Anthropic install ({} config, alias agents) = normal plan; --targets 
 });
 function existsSyncStore(c) { try { return readdirSync(join(c.aih, 'factory-state')).length > 0; } catch { return false; } }
 
-test('CLI: the factory dispatch no longer stubs `team`; the other stubs stay; the plan texts never contain a vendor model name', () => {
+test('CLI: the factory dispatch no longer stubs `team` or the P1c words (env now answers with its usage); the plan texts never contain a vendor model name', () => {
   const c = cliHome({}); assert.ok(!/available in slice|zatiaľ nie je dostupný/.test(c.R(['team', 'plan', '--targets', 'android', '--level', 'L2']).err));
-  assert.match(c.R(['env', 'x']).err, /not yet available|available in slice|P1c/i);
+  const envUsage = c.R(['env', 'x']); assert.equal(envUsage.code, 2); assert.ok(!/not yet available|available in slice/i.test(envUsage.err)); assert.match(envUsage.err, /--product/);
   const out = c.R(['team', 'plan', '--targets', 'android', '--level', 'L3', '--ui']).out; assert.ok(!/\b(opus|sonnet|haiku|fable)\b/i.test(out.replace(/\(tier \w+, model \w+\)/g, '')), 'owner texts carry no model names (agent models in the table are data)');
 });

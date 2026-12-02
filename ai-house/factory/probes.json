@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "_comment": "Environment probe catalog (slice P1c, plan 5). The ONLY programs `house.mjs env` ever runs, each with fixed arguments and a short timeout, from an empty temp folder. Nothing is installed: a missing tool only produces a hint. All sizes and version numbers in the hints are TO VERIFY (not measured). `appliesTo` = division ids that need the tool; `required:false` = reported only.",
+  "probes": {
+    "java": {
+      "label": { "en": "Java JDK", "sk": "Java JDK" },
+      "bins": ["java"], "extraDirs": ["${JAVA_HOME}/bin"], "args": ["-version"], "from": "any", "versionRe": "version \"?([0-9][0-9._]*)",
+      "appliesTo": ["android"], "required": true,
+      "hint": { "source": "Eclipse Temurin / OpenJDK (adoptium.net)", "version": "17 - TO VERIFY against the Android Gradle Plugin version",
+        "command": { "darwin": "brew install --cask temurin@17", "linux": "sudo apt install openjdk-17-jdk", "win32": "winget install EclipseAdoptium.Temurin.17.JDK" }, "size": "TO VERIFY (a few hundred MB)" }
+    },
+    "sdkmanager": {
+      "label": { "en": "Android SDK command-line tools (sdkmanager)", "sk": "Android SDK nástroje príkazového riadka (sdkmanager)" },
+      "bins": ["sdkmanager"], "extraDirs": ["${ANDROID_HOME}/cmdline-tools/latest/bin", "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin"], "args": ["--version"], "from": "any", "versionRe": "([0-9][0-9.]*)",
+      "appliesTo": ["android"], "required": true,
+      "hint": { "source": "Android command-line tools (developer.android.com/studio#command-line-tools-only)", "version": "latest - TO VERIFY",
+        "command": { "darwin": "brew install --cask android-commandlinetools", "linux": "download the command-line tools zip and unpack to $ANDROID_HOME/cmdline-tools/latest", "win32": "download the command-line tools zip and unpack to %ANDROID_HOME%\\cmdline-tools\\latest" }, "size": "TO VERIFY (SDK platform + build-tools: about 1-3 GB)" }
+    },
+    "adb": {
+      "label": { "en": "Android platform-tools (adb)", "sk": "Android platform-tools (adb)" },
+      "bins": ["adb"], "extraDirs": ["${ANDROID_HOME}/platform-tools", "${ANDROID_SDK_ROOT}/platform-tools"], "args": ["version"], "from": "any", "versionRe": "version ([0-9][0-9.]*)",
+      "appliesTo": ["android"], "required": true,
+      "hint": { "source": "sdkmanager \"platform-tools\"", "version": "latest - TO VERIFY",
+        "command": { "darwin": "sdkmanager \"platform-tools\"", "linux": "sdkmanager \"platform-tools\"", "win32": "sdkmanager \"platform-tools\"" }, "size": "TO VERIFY (tens of MB)" }
+    },
+    "gradle": {
+      "label": { "en": "Gradle (only to create the first wrapper)", "sk": "Gradle (len na vytvorenie prvého wrapperu)" },
+      "bins": ["gradle"], "extraDirs": [], "args": ["--version"], "from": "any", "versionRe": "Gradle ([0-9][0-9.]*)",
+      "appliesTo": ["android"], "required": true,
+      "hint": { "source": "gradle.org", "version": "TO VERIFY against the Android Gradle Plugin",
+        "command": { "darwin": "brew install gradle", "linux": "sudo apt install gradle (or sdkman)", "win32": "winget install Gradle.Gradle" }, "size": "TO VERIFY (about 100-200 MB; the wrapper downloads its own copy later)" }
+    },
+    "emulator": {
+      "label": { "en": "Android emulator", "sk": "Android emulátor" },
+      "bins": ["emulator"], "extraDirs": ["${ANDROID_HOME}/emulator", "${ANDROID_SDK_ROOT}/emulator"], "args": ["-version"], "from": "any", "versionRe": "version ([0-9][0-9.]*)",
+      "appliesTo": ["android"], "required": false,
+      "hint": { "source": "sdkmanager \"emulator\" + a system image", "version": "TO VERIFY", "command": { "darwin": "sdkmanager \"emulator\"", "linux": "sdkmanager \"emulator\"", "win32": "sdkmanager \"emulator\"" }, "size": "TO VERIFY (system image: about 1 GB or more)" }
+    },
+    "dotnet": {
+      "label": { "en": ".NET SDK", "sk": ".NET SDK" },
+      "bins": ["dotnet"], "extraDirs": [], "args": ["--version"], "from": "any", "versionRe": "([0-9][0-9.]*)",
+      "appliesTo": ["windows"], "required": true,
+      "hint": { "source": "dotnet.microsoft.com/download", "version": "TO VERIFY against the project's target framework",
+        "command": { "darwin": "brew install --cask dotnet-sdk", "linux": "sudo apt install dotnet-sdk-8.0", "win32": "winget install Microsoft.DotNet.SDK.8" }, "size": "TO VERIFY (a few hundred MB)" }
+    },
+    "node": {
+      "label": { "en": "Node.js", "sk": "Node.js" },
+      "bins": ["node"], "extraDirs": [], "args": ["--version"], "from": "any", "versionRe": "v?([0-9][0-9.]*)",
+      "appliesTo": ["m365", "web", "backend"], "required": true,
+      "hint": { "source": "nodejs.org / nvm", "version": "TO VERIFY against the project's engines field", "command": { "darwin": "nvm install --lts", "linux": "nvm install --lts", "win32": "winget install OpenJS.NodeJS.LTS" }, "size": "TO VERIFY (tens of MB)" }
+    },
+    "npm": {
+      "label": { "en": "npm", "sk": "npm" },
+      "bins": ["npm"], "extraDirs": [], "args": ["--version"], "from": "any", "versionRe": "([0-9][0-9.]*)",
+      "appliesTo": ["m365", "web"], "required": true,
+      "hint": { "source": "ships with Node.js", "version": "TO VERIFY", "command": { "darwin": "(installed with Node.js)", "linux": "(installed with Node.js)", "win32": "(installed with Node.js)" }, "size": "TO VERIFY" }
+    },
+    "git": {
+      "label": { "en": "Git", "sk": "Git" },
+      "bins": ["git"], "extraDirs": [], "args": ["--version"], "from": "any", "versionRe": "version ([0-9][0-9.]*)",
+      "appliesTo": [], "required": false,
+      "hint": { "source": "git-scm.com", "version": "TO VERIFY", "command": { "darwin": "xcode-select --install", "linux": "sudo apt install git", "win32": "winget install Git.Git" }, "size": "TO VERIFY" }
+    },
+    "playwright": {
+      "label": { "en": "Playwright test package (read from the product's node_modules, never run by npx)", "sk": "Balík Playwright test (číta sa z node_modules produktu, nikdy sa nespúšťa cez npx)" },
+      "kind": "node-package", "package": "@playwright/test",
+      "appliesTo": [], "required": false,
+      "hint": { "source": "npm install --save-dev @playwright/test (then: playwright install)", "version": "TO VERIFY", "command": { "darwin": "npm install --save-dev @playwright/test", "linux": "npm install --save-dev @playwright/test", "win32": "npm install --save-dev @playwright/test" }, "size": "TO VERIFY (browsers: several hundred MB)" }
+    }
+  }
+}

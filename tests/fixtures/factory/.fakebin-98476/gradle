@@ -1,0 +1,3 @@
+#!/bin/sh
+echo 'Gradle 8.7' >&2
+echo 'Gradle 8.7'

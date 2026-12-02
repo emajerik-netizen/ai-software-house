@@ -260,7 +260,7 @@ test('i18n namespaces: messages/factory.{en,sk}.json have the same keys and plac
 });
 
 // ---------------------------------------------------------------- CLI
-test('house.mjs product: init / status / list / set / export / archive, final RECORD line, exit codes, stubs for later slices', () => {
+test('house.mjs product: init / status / list / set / export / archive, final RECORD line, exit codes, P1c words answer with their usage', () => {
   const H = tempHome('aih-fs-cli-'); const env = { AI_HOUSE_ROOT: join(H, '.claude', 'ai-house') }; const R = (args) => run(HOUSE, args, { home: H, env });
   const dir = join(H, 'proj'); mkdirSync(dir);
   const a = R(['product', 'init', dir, '--name', 'CLI App', '--targets', 'android,windows', '--ui']);
@@ -280,11 +280,11 @@ test('house.mjs product: init / status / list / set / export / archive, final RE
   const gf = join(H, '.claude', 'ai-house', 'factory-state', id, 'gates.jsonl'); const ls = readFileSync(gf, 'utf8').split('\n').filter(Boolean); ls[1] = ls[1].replace('"phase"', '"fase"'); writeFileSync(gf, ls.join('\n') + '\n');
   const bad = R(['product', 'status', id]); assert.equal(bad.code, 3); assert.match(bad.out, /BROKEN/);
   assert.equal(R(['product', 'archive', id]).code, 0); assert.equal(R(['product', 'archive', id]).code, 1);
-  for (const [w, slice] of [['env', 'P1c'], ['exec', 'P1c'], ['gate', 'P1c'], ['readiness', 'P1c']]) { const x = R([w, 'anything']); assert.equal(x.code, 2, w); assert.ok(x.err.includes(slice), w + ': ' + x.err); }
+  for (const w of ['env', 'exec', 'gate', 'readiness']) { const x = R([w, 'anything']); assert.equal(x.code, 2, w); assert.ok(!/not available yet/.test(x.err) && /Evidence commands/.test(x.err), w + ' is implemented (slice P1c), no longer a stub: ' + x.err); }
   const pv = R(['preview', 'anything']); assert.equal(pv.code, 2); assert.ok(!/slice P1b/.test(pv.err) && /Preview commands/.test(pv.err), 'preview is implemented (slice P1b), no longer a stub');
   // Slovak output when config.language = sk
   writeFileSync(join(H, '.claude', 'ai-house', 'config.json'), JSON.stringify({ language: 'sk' }));
-  assert.match(R(['product', 'status', 'prd-00000000']).err, /Produkt neexistuje/); assert.match(R(['env']).err, /zatiaľ nie je dostupný/); assert.equal(R(['team']).code, 2); // `team` is implemented (task A2): bare `team` is a usage error
+  assert.match(R(['product', 'status', 'prd-00000000']).err, /Produkt neexistuje/); assert.match(R(['env']).err, /Príkazy pre dôkazy/); assert.equal(R(['team']).code, 2); // `team` is implemented (task A2): bare `team` is a usage error
   rmSync(H, { recursive: true, force: true });
 });
 

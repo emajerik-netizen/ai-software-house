@@ -20,7 +20,7 @@
         "package": { "argv": { "default": ["./gradlew", ":app:assembleRelease"], "win32": ["gradlew.bat", ":app:assembleRelease"] }, "artifacts": ["app/build/outputs/apk/release/*.apk"],
           "label": { "en": "Package the unsigned release APK for handover (Gradle)", "sk": "Zabalenie nepodpísaného APK na odovzdanie (Gradle)" } }
       },
-      "revExclude": [".gradle", ".kotlin", ".idea", ".cxx", "build", "local.properties", "*.iml"],
+      "revExclude": ["local.properties", "*.iml"],
       "evidenceLocal": { "darwin": ["local-build"], "linux": ["local-build"], "win32": ["local-build"] }
     },
     "windows": {
@@ -38,7 +38,7 @@
         "package": { "argv": ["dotnet", "publish", "-c", "Release"], "artifacts": ["**/bin/Release/**/publish/*"],
           "label": { "en": "Publish the unsigned Windows app for handover (dotnet publish)", "sk": "Zabalenie nepodpísanej Windows appky na odovzdanie (dotnet publish)" } }
       },
-      "revExclude": ["bin", "obj", ".vs", "TestResults", "packages"],
+      "revExclude": ["/packages"],
       "evidenceLocal": { "darwin": [], "linux": [], "win32": ["local-build", "local-run"] },
       "evidenceNote": { "en": "A Windows app is verified only on a Windows PC (or by CI import in a later slice); on macOS/Linux there is no local evidence.", "sk": "Windows appka sa overí len na Windows PC (alebo importom z CI v neskoršej etape); na macOS/Linuxe nevzniká lokálny dôkaz." }
     },
@@ -57,7 +57,7 @@
         "package": { "argv": ["npx", "gulp", "package-solution", "--ship"], "artifacts": ["sharepoint/solution/*.sppkg"],
           "label": { "en": "Package the SharePoint solution (.sppkg) for handover", "sk": "Zabalenie SharePoint riešenia (.sppkg) na odovzdanie" } }
       },
-      "revExclude": ["node_modules", "dist", "lib", "temp", "release", "sharepoint/solution", ".rush"],
+      "revExclude": ["/dist", "/lib", "/temp", "/release", "/sharepoint/solution", ".rush"],
       "evidenceLocal": { "darwin": ["local-build"], "linux": ["local-build"], "win32": ["local-build"] }
     },
     "web": {
@@ -68,7 +68,7 @@
         "reviewer": ["code-reviewer"], "security": ["security-reviewer"], "ui": ["ui-designer", "dizajn"], "docs": ["tech-writer"]
       },
       "profile": null,
-      "revExclude": ["node_modules", "dist", "build", ".next", ".cache"],
+      "revExclude": ["/dist", "/build", ".next", ".cache"],
       "evidenceLocal": { "darwin": [], "linux": [], "win32": [] }
     },
     "backend": {
@@ -79,7 +79,7 @@
         "reviewer": ["code-reviewer"], "security": ["security-reviewer"], "ui": ["ui-designer", "dizajn"], "docs": ["tech-writer"]
       },
       "profile": null,
-      "revExclude": ["node_modules", "dist", "build", "__pycache__", ".venv"],
+      "revExclude": ["/dist", "/build", "__pycache__", ".venv"],
       "evidenceLocal": { "darwin": [], "linux": [], "win32": [] }
     }
   }

@@ -17,6 +17,8 @@ import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { pathApi, pathKey, isInside, toFwd } from './platform.mjs';
 import { t } from './i18n.mjs';
+import { computeRev } from './rev.mjs';
+import { emit as hookEmit, ROOT as HOOK_ROOT } from '../hooks/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -40,6 +42,14 @@ const err = (code, message, vars) => new StoreError(code, message, vars);
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
 // ---------- locations (resolved lazily: tests and the CLI set AI_HOUSE_ROOT / HOME before the call) ----------
+// Telemetry of the deterministic steps (exec, env, gates): best-effort, never blocks, no model involved (llm:false), source 'cli' like preview-cli. The event
+// goes to the events folder of THIS ai-house root only (an in-process caller with a different AI_HOUSE_ROOT than the hook library loaded with writes nothing).
+export function emitEvent(type, meta = {}) {
+  try {
+    if (HOOK_ROOT !== aihRoot()) return;
+    hookEmit({ type, llm: false, meta: { ...meta, llm: false }, session_id: process.env.CLAUDE_CODE_SESSION_ID, source: 'cli', quality: 'MEASURED' });
+  } catch { /* silent */ }
+}
 export const aihRoot = () => process.env.AI_HOUSE_ROOT || join(homedir(), '.claude', 'ai-house');
 export const storeRoot = () => join(aihRoot(), 'factory-state');
 export const assertProductId = (id) => { if (typeof id !== 'string' || !PRODUCT_ID_RE.test(id)) throw err('INVALID_ID', 'invalid product id', { id: String(id).slice(0, 40) }); return id; };
@@ -180,6 +190,8 @@ function newProduct({ id, name, root, productPath, projectKey, targets, division
 }
 // ---------- plan binding (security fix M2): level, ui, authDataPii and targets are part of what the owner approves ----------
 export const planInputsOf = (p) => ({ level: p?.level || null, ui: !!p?.ui, authDataPii: !!p?.authDataPii, targets: [...new Set(p?.targets || [])].sort() });
+// the plan values readiness and the gate CLI use: the LOCKED plan when there is one, else the product's current fields (one rule, CR-14)
+export const planContext = (p) => { const plan = p && p.planLocked; return { level: (plan && plan.level) || (p && p.level) || null, ui: plan ? !!plan.ui : !!(p && p.ui), authDataPii: plan ? !!plan.authDataPii : !!(p && p.authDataPii) }; };
 export const hashPlan = (p) => sha256(canonical(planInputsOf(p)));
 // after any change of those fields: a lock made for the old values is void (needs a new plan approval). Returns true when a lock was cleared.
 function voidLockIfPlanChanged(p) {
@@ -352,6 +364,33 @@ export function lockCommands(id, approval, { writer = 'cli' } = {}) {
   }, { writer });
 }
 
+// `product lock --standard` (plan 3.1 step 4): re-lock after scaffolding / a build-definition change WITHOUT a new approval - only when the plan the owner approved is
+// unchanged (planLocked.planHash = the current plan) and EVERY command is profile-standard (the store recomputes that; a custom command needs a new plan approval via the GUI).
+// The commands that apply are the current proposal when there is one, else the locked ones; the build-definition hash is recorded anew.
+export function relockStandard(id, { hash, files }) {
+  if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash) || !Array.isArray(files) || files.length > 300 || files.some((f) => typeof f !== 'string' || f.length > 300)) throw err('INVALID_FIELD', 'invalid build definition', { field: 'buildDefHash' });
+  return mutateProduct(id, 'commands.relocked', (p) => {
+    if (p.status === 'archived') throw err('ARCHIVED', 'the product is archived', { id });
+    if (!p.commandsLocked || !p.planLocked || !p.lockedBy) throw err('RELOCK_NOT_LOCKED', 'the commands were never locked with an approval - lock them with a plan approval first', { id });
+    if (p.planLocked.planHash !== hashPlan(p)) throw err('PLAN_HASH_MISMATCH', 'the approval does not cover the current level / ui / auth-data-pii / targets (they changed or were not part of the approval)', {});
+    const useProposal = !!(p.commandsProposed && Object.keys(p.commandsProposed).length);
+    const cand = useProposal ? Object.fromEntries(Object.entries(p.commandsProposed).map(([g, c]) => [g, c.argv])) : p.commandsLocked;
+    const custom = Object.entries(cand).filter(([g, argv]) => !isStandardArgv(p, g, argv)).map(([g]) => g);
+    if (custom.length) throw err('RELOCK_CUSTOM', 'custom commands need a plan approval from the Control Center', { gates: custom.join(', ') });
+    p.commandsLocked = Object.fromEntries(Object.entries(cand).map(([g, argv]) => [g, [...argv]]));
+    if (useProposal) p.commandsHash = hashCommands(p.commandsProposed);
+    p.buildDefHash = hash; p.buildDefFiles = [...files];
+    p.lockedBy = { ...p.lockedBy, relockedAt: new Date().toISOString(), relockedBy: 'standard' };
+    return { changed: ['commandsLocked', 'buildDefHash'], extra: { buildDefHash: hash, files: files.length, via: 'standard' } };
+  });
+}
+
+// Stores the build-definition hash + file list computed at lock time (slice P1c, plan 3.1 step 5). Called by `product lock` right after lockCommands and by an owner-accepted re-lock.
+export function setBuildDef(id, { hash, files }) {
+  if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash) || !Array.isArray(files) || files.length > 300 || files.some((f) => typeof f !== 'string' || f.length > 300)) throw err('INVALID_FIELD', 'invalid build definition', { field: 'buildDefHash' });
+  return mutateProduct(id, 'builddef.locked', (p) => { if (p.status === 'archived') throw err('ARCHIVED', 'the product is archived', { id }); p.buildDefHash = hash; p.buildDefFiles = [...files]; return ['buildDefHash']; }, { buildDefHash: hash, files: files.length });
+}
+
 // ---------- hash chain: gates.jsonl ----------
 // record = { recId, ts, type, ...fields, nonceHash, prevHash, hash }; hash = sha256(prevHash + "\n" + canonical(record without hash)).
 // type 'gate' is what the gate CLI (slice P1c) writes; the store itself writes product.* / commands.* / approval.* / chain.recovery.
@@ -437,6 +476,7 @@ export function productStatus(id) {
   return { product, integrity: { ok: v.ok, status: v.status, brokenAt: v.brokenAt, total: v.total, validCount: v.validCount }, gates: latest };
 }
 
+function derivedReadiness(id) { try { const j = JSON.parse(readFileSync(join(productDir(id), 'readiness.json'), 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : null; } catch { return null; } }
 // ---------- export (readable snapshot inside the project; written only, NEVER read back) ----------
 export function exportSummary(id, { platform = process.platform } = {}) {
   const product = requireProduct(id);
@@ -456,7 +496,14 @@ export function exportSummary(id, { platform = process.platform } = {}) {
   const now = new Date().toISOString();
   writeAtomic(join(dir, 'product.json'), { _snapshot: 'read-only summary written by AI House; edits here are ignored', ...pub });
   writeAtomic(join(dir, 'gates-summary.json'), { schema: 1, productId: id, generatedAt: now, integrity: st.integrity, gates });
-  writeAtomic(join(dir, 'readiness.json'), { schema: 1, productId: id, generatedAt: now, computed: false, note: 'readiness is computed in slice P1c' });
+  let derived = derivedReadiness(id); // the store's own DERIVED readiness.json (slice P1c); nothing is ever read from the project folder
+  if (derived && typeof derived.rev === 'string') { // a copy of an old verdict must not look current: the product changed since it was computed -> stale, no label (S-F11)
+    try {
+      const cur = computeRev({ root: product.root, productPath: product.productPath, revExclude: revExcludeOf(product) });
+      if (cur.rev !== derived.rev) derived = { ...derived, stale: true, staleReason: 'rev-changed (the files changed after this readiness was computed)', currentRev: cur.rev, wasCodeVerified: derived.codeVerified, wasDeliveryReady: derived.deliveryReady, codeVerified: false, deliveryReady: false };
+    } catch { /* the snapshot is still written; it just is not marked */ }
+  }
+  writeAtomic(join(dir, 'readiness.json'), derived && typeof derived === 'object' ? { ...derived, exportedAt: now } : { schema: 1, productId: id, generatedAt: now, computed: false, note: 'run: house.mjs readiness --product ' + id });
   writeAtomic(join(dir, 'README.md'), t('factory.export.readme', { name: pub.name, id, when: now }));
   return { dir, files: ['product.json', 'gates-summary.json', 'readiness.json', 'README.md'] };
 }
@@ -480,6 +527,8 @@ export function resolveDivisionIds(names = []) {
   return out;
 }
 export const productDivisionIds = (p) => resolveDivisionIds([...(p?.divisions || []), ...(p?.targets || [])]);
+// the profile's rev excludes of every division of the product (one derivation for rev, exec, readiness and the CLI)
+export const revExcludeOf = (p) => [...new Set(productDivisionIds(p).flatMap((id) => loadDivisions().divisions[id]?.revExclude || []))];
 // every argv a profile entry allows: an array, or { default, win32 } (all variants count - the plan may be made on another OS than the lock)
 export function profileArgvs(entry) {
   const a = entry && entry.argv; if (!a) return [];
