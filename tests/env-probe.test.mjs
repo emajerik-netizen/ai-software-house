@@ -22,11 +22,12 @@ test('the probe catalog is well formed: fixed args, hints with "TO VERIFY", ever
   assert.ok(probesFor(['windows']).includes('dotnet'));
 });
 test('resolveBinary (POSIX rules): relative PATH entries, project dirs, node_modules and temp dirs are skipped; the first safe absolute entry wins', () => {
-  const proj = mk('proj'); const nm = mk('proj2', 'node_modules', '.bin'); const tmpd = mk('tmpish'); const good = mk('good'); const good2 = mk('good2');
-  const isFile = (p) => p.endsWith('/java') || p.endsWith('\\java');
+  // pure posix paths (a Windows host would put drive-letter colons into a ':'-separated PATH and resolve '/x' against a drive)
+  const proj = '/w/proj'; const nm = '/w/proj2/node_modules/.bin'; const tmpd = '/w/tmpish'; const good = '/w/good'; const good2 = '/w/good2';
+  const isFile = (p) => p.endsWith('/java');
   const env = { PATH: ['', '.', 'bin', proj, nm, tmpd, good, good2].join(':') };
   const r = resolveBinary('java', { env, platform: 'linux', productRoots: [proj], tmpDirs: [tmpd], isFile });
-  assert.equal(r.path, join(good, 'java'));
+  assert.equal(r.path, '/w/good/java');
   const reasons = Object.fromEntries(r.skipped.map((s) => [s.dir, s.reason]));
   assert.equal(reasons['.'], 'relative'); assert.equal(reasons.bin, 'relative'); assert.equal(reasons[proj], 'project'); assert.equal(reasons[nm], 'node_modules'); assert.equal(reasons[tmpd], 'temp');
   assert.equal(resolveBinary('java', { env: { PATH: '.:' + proj }, platform: 'linux', productRoots: [proj], isFile }).path, null);
