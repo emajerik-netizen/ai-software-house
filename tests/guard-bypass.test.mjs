@@ -181,6 +181,13 @@ add(CAUGHT, 'Write project .claude/settings.local.json', W(join(proj2, '.claude'
 for (const c of [`cp a.md ${pa}`, `echo x > ${pa}`, `sed -i s/a/b/ ${pa}`, `ln -s /tmp/a ${pa}`, `install a ${pa}`, `rsync -a a ${pa}`]) add(CAUGHT, 'shell write project agent file: ' + c.slice(0, 50), ['Bash', { command: c }], { agent: 'deny', main: 'ask' });
 add(CAUGHT, 'repo folder agents/ (not .claude/agents) stays allowed', W(join(proj2, 'agents', 'x.md')), QUIET);
 add(CAUGHT, 'reading a project agent file stays allowed', ['Bash', { command: `cat ${pa} | head` }], QUIET);
+// adversarial temp-like directory names (mkdtemp is random): writer words / substrings inside a PATH must never turn a read into a write
+for (const d of ['aih-test-xrm3cp', 'aih-ac3xyz', 'aih-test-ln9mv1', 'sc', 'ac', 'x-ni-y', 'aih-test-tee123', 'aih-test-node42', 'cpi', 'aih-test-python']) {
+  const ap = '/tmp/' + d + '/proj/.claude/agents/x.md';
+  add(CAUGHT, 'read of agent file under temp-like dir stays allowed: ' + d, ['Bash', { command: `cat ${ap} | head` }], QUIET);
+  add(CAUGHT, 'real write under temp-like dir still caught: ' + d, ['Bash', { command: `cp a.md ${ap}` }], { agent: 'deny', main: 'ask' });
+  add(CAUGHT, 'redirect write under temp-like dir still caught: ' + d, ['Bash', { command: `echo x > ${ap}` }], { agent: 'deny', main: 'ask' });
+}
 
 for (const r of rows) {
   for (const who of ['agent', 'main']) {
