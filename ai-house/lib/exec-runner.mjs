@@ -61,7 +61,7 @@ export function resolveWinBinary(name, { cwd, env = process.env, exists = exists
 export function buildSpawn(argv, { platform = process.platform, cwd, env = process.env, exists = existsSync, tmpDirs } = {}) {
   if (!Array.isArray(argv) || !argv.length) return { refused: 'not-found' };
   if (platform !== 'win32') {
-    const first = argv[0]; const cmd = first.includes('/') ? presolve(cwd || '.', first) : first;
+    const first = argv[0]; const cmd = first.includes('/') ? pathApi('linux').resolve(cwd || '.', first) : first;
     return { cmd, args: argv.slice(1), windowsVerbatimArguments: false };
   }
   const full = resolveWinBinary(argv[0], { cwd, env, exists, tmpDirs: tmpDirs || [tmpdirSafe()] }); if (!full) return { refused: 'not-found' };
