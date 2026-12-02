@@ -237,7 +237,7 @@ test('CLI AC-10: one gateway model, no Claude key: plan writes commandsProposed 
   assert.equal(c.R(['approval', 'record', aid, 'APPROVED', '--via', 'chat', '--quote', 'ok, build it']).code, 0);
   const lock = c.R(['product', 'lock', id, '--approval', aid]); assert.equal(lock.code, 0, lock.err + lock.out); assert.equal(c.productFile(id).lockedBy.via, 'chat');
   // a changed proposal (custom argv) is refused for a chat approval, whatever flag it carries
-  const prod = c.productFile(id); assert.deepEqual(prod.commandsLocked.build, ['./gradlew', ':app:assembleDebug']);
+  const prod = c.productFile(id); assert.deepEqual(prod.commandsLocked.build, process.platform === 'win32' ? ['gradlew.bat', ':app:assembleDebug'] : ['./gradlew', ':app:assembleDebug']);
 });
 
 test('CLI: BLOCKED paths exit 1, print the reason + one hint and write NOTHING; --json is machine readable', () => {

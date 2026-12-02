@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { REPO, tempHome, run, baseEnv } from './helpers.mjs';
 import { classifyAgent, leadOf, isBuiltinType } from '../ai-house/lib/classify.mjs';
 
@@ -71,7 +72,7 @@ function setup() {
   copyFileSync(join(REPO, 'ai-house', 'defaults', 'org.json'), join(root, 'org.json'));
   writeFileSync(join(root, 'config.json'), JSON.stringify({ projectRoots: [{ path: join(home, 'code'), group: 'code' }] }));
   const probe = join(home, 'probe.mjs');
-  writeFileSync(probe, `import { build, agentStats } from ${JSON.stringify(join(REPO, 'ai-house', 'lib', 'analytics.mjs'))};
+  writeFileSync(probe, `import { build, agentStats } from ${JSON.stringify(pathToFileURL(join(REPO, 'ai-house', 'lib', 'analytics.mjs')).href)};
 const m = build({ days: 30 }); const s = agentStats(m);
 console.log(JSON.stringify({ agents: s.configs.agents.map((a) => ({ id: a.id, department: a.department, reportsTo: a.reportsTo, level: a.level, source: a.source, project: a.project, plugin: a.plugin, auto: !!a.autoAssigned, manual: !!a.manualOverride, reason: a.assignReason, alsoIn: a.alsoIn, description: a.description })), builtIn: Object.values(s.stats).filter((x) => x.builtIn).map((x) => x.id) }));`);
   const events = []; let n = 0;
