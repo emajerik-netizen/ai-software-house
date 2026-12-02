@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, copyFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO, tempHome, run, fixture } from './helpers.mjs';
@@ -77,4 +77,22 @@ test('house.mjs: item start/done and approval flow write manual.json and an audi
   const a = run(bin, ['approval', 'request', 'fable', 'Use the advisor', '--reason', 'stuck'], { home: s.home, env }).out;
   assert.match(a, /PENDING/);
   assert.equal(run(bin, ['item', 'done', 'nope', 'bogus'], { home: s.home, env }).code, 1);
+});
+
+test('analytics: designStats counts design events per product; concepts and system updates are DERIVED from preview.added (no duplicates), the rest MEASURED', () => {
+  const s = seeded(); const month = new Date().toISOString().slice(0, 7); const ts = new Date(Date.now() - 30000).toISOString();
+  const ev = (type, meta, id) => JSON.stringify({ ts, type, session_id: 'sd', project: 'p', source: 'cli', quality: 'MEASURED', llm: false, ...(id ? { id } : {}), meta });
+  const P = 'prd-aaaaaaaa', Q = 'prd-bbbbbbbb';
+  const lines = [ev('design.started', { product: P }), ev('preview.added', { product: P, id: 'p-001', artifact: 'concept' }), ev('preview.added', { product: P, id: 'p-002', artifact: 'concept' }),
+    ev('preview.added', { product: P, id: 'p-003', artifact: 'tokens' }), ev('preview.added', { product: P, id: 'p-004' }), ev('preview.added', { product: P, id: 'p-005', artifact: 'mockup' }),
+    ev('visual.finding.created', { product: P, severity: 'major', category: 'visual' }), ev('visual.finding.created', { product: P, severity: 'minor', category: 'visual' }), ev('visual.finding.resolved', { product: P, severity: 'major', category: 'visual' }),
+    ev('accessibility.test.completed', { product: P, passed: 3, failed: 0, notRun: 2 }), ev('design.review.completed', { product: P, mode: 'gate' }), ev('design.handoff.completed', { product: P, previews: 1 }),
+    ev('design.started', { product: Q }, 'dup-1'), ev('design.started', { product: Q }, 'dup-1'), ev('design.started', {}), ev('design.review.completed', { product: 'x'.repeat(5) })].join('\n') + '\n';
+  appendFileSync(join(s.root, 'events', month + '.jsonl'), lines);
+  const o = evalIn(s, `console.log(JSON.stringify(A.designStats(m)));`);
+  const a = o.products.find((r) => r.product === P), b = o.products.find((r) => r.product === Q);
+  assert.deepEqual(a, { product: P, designs: 1, concepts: 2, systemUpdates: 1, handoffs: 1, reviews: 1, a11yRuns: 1, findingsCreated: 2, findingsResolved: 1 }, 'mockup and untyped previews are not concept/system events');
+  assert.equal(b.designs, 1, 'a duplicated event id counts once'); assert.equal(o.products.some((r) => !r.product), false, 'events without a product are ignored');
+  assert.equal(o.totals.concepts, 2); assert.equal(o.quality.concepts, 'DERIVED'); assert.equal(o.quality.systemUpdates, 'DERIVED'); assert.equal(o.quality.a11yRuns, 'MEASURED'); assert.equal(o.quality.findingsCreated, 'MEASURED');
+  const none = evalIn(seeded(), `console.log(JSON.stringify(A.designStats(m)));`); assert.deepEqual(none.products, []); assert.equal(none.totals.designs, 0);
 });

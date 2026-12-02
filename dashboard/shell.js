@@ -224,5 +224,6 @@
     show();
   }
   window.AIH_HOST.afterPaint = () => applyFilter();
+  window.AIH_HOST.refreshNav = () => { sideKey = ''; renderSide(); }; // a view that registers late (Factory: after the first product exists) shows its sidebar item
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 })();

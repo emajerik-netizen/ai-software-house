@@ -13,7 +13,7 @@ import { APPROVAL_KINDS } from '../ai-house/lib/manage.mjs';
 
 const read = (f) => readFileSync(join(REPO, f), 'utf8');
 const SK = JSON.parse(read('dashboard/i18n/sk.json'));
-const JS = read('dashboard/agenti.js') + '\n' + read('dashboard/preview-view.js') + '\n' + read('dashboard/shell.js') + '\n' + read('dashboard/mc/nav-model.js') + '\n' + read('dashboard/index.html');
+const JS = read('dashboard/agenti.js') + '\n' + read('dashboard/preview-view.js') + '\n' + read('dashboard/factory-view.js') + '\n' + read('dashboard/shell.js') + '\n' + read('dashboard/mc/nav-model.js') + '\n' + read('dashboard/index.html');
 const INSTALL = join(REPO, 'scripts', 'install.mjs');
 
 test('every T / TF / TP key and data-i18n text has a Slovak entry; TP entries carry three forms; no duplicate or unused keys', () => {
@@ -30,7 +30,7 @@ test('every T / TF / TP key and data-i18n text has a Slovak entry; TP entries ca
   for (const m of raw.matchAll(/^  ("(?:[^"\\]|\\.)*"):/gm)) { if (seen.has(m[1])) dup.push(m[1]); seen.add(m[1]); }
   assert.deepEqual(dup, [], 'duplicate keys');
   // keys used through a variable (T(kind), T(c), T(String(status)), the page title / demo banner via shell.js)
-  const dynamic = new Set(['success', 'partial', 'fail', 'cancelled', 'ask', 'deny', 'other', 'passed', 'failed', 'unused', 'builtin', 'reads', 'fable', 'max-mode', 'permissions', 'mcp', 'architecture', 'destructive', 'migration', 'production', 'extra-usage', 'advisor', 'plan', 'design', 'acceptance', 'signing', 'release',
+  const dynamic = new Set(['success', 'partial', 'fail', 'cancelled', 'ask', 'deny', 'other', 'passed', 'failed', 'unused', 'builtin', 'reads', 'fable', 'max-mode', 'permissions', 'mcp', 'architecture', 'destructive', 'migration', 'production', 'extra-usage', 'install', 'advisor', 'plan', 'design', 'acceptance', 'signing', 'release',
     'Backlog', 'Ready', 'In Progress', 'Blocked', 'Review', 'Testing', 'Approval', 'Done', 'Failed', 'Unknown', 'AI Software House - Control Center', 'DEMO DATA – synthetic, not real telemetry']);
   assert.deepEqual(Object.keys(SK).filter((k) => !used.has(k) && !dynamic.has(k)), [], 'unused Slovak entries');
   // the audited English leftovers are translated

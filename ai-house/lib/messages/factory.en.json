@@ -177,5 +177,22 @@
   "factory.usage.nobuilddef": "no build-definition files were found in the product folder",
   "factory.err.EXEC_JOB_REFUSED": "The background job file does not match what is allowed for this command and was refused.",
   "factory.err.RELOCK_CUSTOM": "Custom commands ({gates}) need a plan approval from the Control Center; --standard re-locks only standard commands.",
-  "factory.err.RELOCK_NOT_LOCKED": "The commands were never locked with an approval. Lock them with a plan approval first."
+  "factory.err.RELOCK_NOT_LOCKED": "The commands were never locked with an approval. Lock them with a plan approval first.",
+  "factory.why.no-direction-note": "no design direction has been recorded yet (a design director's note with the decision and its reason is needed)",
+  "factory.why.no-direction-approval": "you have not approved a design direction yet",
+  "factory.why.approval-preview-not-a-concept": "your approval is not about a concept preview, so it does not confirm the design direction",
+  "factory.why.direction-rejected": "you rejected the design direction",
+  "factory.why.a11y-check-failed": "an accessibility check failed ({detail})",
+  "factory.why.a11y-browser-checks-not-run": "the browser accessibility checks (focus, keyboard, touch targets, motion) have not been run yet",
+  "factory.why.a11y-not-run": "some accessibility checks have not been run yet ({detail})",
+  "factory.why.a11y-measured": "the accessibility checks are not complete or failed, so the design quality cannot be confirmed ({detail})",
+  "factory.why.no-critical-finding": "an open critical design defect ({detail}) must be fixed first",
+  "factory.why.dqs-threshold": "the design quality score is {detail}",
+  "factory.why.director-statement": "the design director does not recommend this design",
+  "factory.why.no-director-statement": "the design director has not given the final statement yet",
+  "factory.why.owner-final-approval": "you have not given the final design approval yet",
+  "factory.why.no-final-approval": "you have not given the final design approval yet",
+  "factory.why.final-approval-for-older-rev": "your final design approval is for an older version",
+  "factory.hint.phase-v": "available in phase V",
+  "factory.hint.needs-vision-or-owner": "needs a reviewer who can see images, or your own review"
 }

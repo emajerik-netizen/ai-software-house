@@ -10,7 +10,8 @@ disable-model-invocation: true
 - **Input:** product + what to design + sub-command (optional; default `screens`).
 - **Agents:** `ui-designer` (author: brief, `design/` files, mockups, handoffs); `design-director` (senior: direction, critique, gate recommendation - never the author); developer agent (implementation, from the handoff). A live install may map the design roles to its own design agents through `factory.local.json`; the shipped role names are `ui-designer` and `design-director`.
 - **When:** "design the GUI", "redesign", "new app with screens", "dashboard", "UX", "vzhľad", any task that creates or changes UI (see the CEO playbook, section 2a).
-- **Quality gates:** `design-direction` (L2 note, L3+ owner decision), `design-quality` (L2 note, L3+ owner final approval), `accessibility` (measured checks). Gate tooling arrives in phase E1; until then the gates are recorded as manual notes with `NOT RUN` where a measurement is missing.
+- **Quality gates:** `design-direction` (L2 note, L3+ owner decision), `design-quality` (L2 note, L3+ owner final approval), `accessibility` (measured checks). The gates are derived by `house.mjs design status --product <id>` from findings, checks, assessments and owner approvals; browser checks (focus, keyboard, touch targets, responsive, visual diff) arrive with phase V and stay NOT RUN (the gate is BLOCKED) until then.
+- **Setup:** `house.mjs design init --product <id> [--platforms web,android] [--profile default|enterprise|consumer|mobile] [--threshold 75]` writes only the needed `design/` files. Register artifacts with `preview add --artifact concept|wireframe|mockup|tokens|brand [--direction <slug>]`.
 - **Output:** `design/` files (see the templates in `ai-house/templates/design/`), previews registered with `house.mjs preview add` (see `/sh-preview`), handoff specs per screen.
 - **Done when:** the owner approved the visual direction and the final design in the dashboard, every screen in `SCREENS.md` has a scenario, every implemented screen has a handoff, and the critique and accessibility results are recorded (or marked NOT RUN with the reason).
 
@@ -18,12 +19,12 @@ disable-model-invocation: true
 
 | Sub-command | What it does | Works today | Needs |
 |---|---|---|---|
-| `direction` | Product brief, 2-3 concepts of ONE key screen, recommendation, owner choice (concept set) | Concepts as previews; owner decision in the preview tab | Director review: agent installed in the live setup; gate record: (available from phase E1) |
-| `system` | Tokens (colours, type, spacing, radius, focus, motion), component list, light/dark, contrast check | Tokens and component list as files written by the ui-designer | Contrast check script: (available from phase E1) |
+| `direction` | Product brief, 2-3 concepts of ONE key screen, recommendation, owner choice (concept set) | Concepts as previews; owner decision in the preview tab | Director review: agent installed in the live setup; gate: `design assess --mode direction` (director note) or the owner's concept-set approval |
+| `system` | Tokens (colours, type, spacing, radius, focus, motion), component list, light/dark, contrast check | Tokens and component list as files written by the ui-designer | `house.mjs design check tokens|a11y-static --product <id>` (contrast pairs declared in `design/tokens/contrast-pairs.json`, hard-coded colour literals, unknown tokens) |
 | `screens` | `SCREENS.md` inventory with scenarios and states, one mockup per screen | Yes (`preview add`, owner decision) | – |
-| `handoff` | `design/handoff/<screen>.md` for each screen going to implementation | Writing the file; `Deviation:` lines | Validator `design handoff`: (available from phase E1) |
-| `critique` | Independent review of real artifacts, findings, DQS (assessed part), gate recommendation | Only with the director agent installed in the live setup, and with `vision: true` or the owner's review | Measured part: (available from phase E1); visual diff: (available from phase V) |
-| `status` | Where the design is: artifacts, approvals, open findings, gates | Summary from `preview list --json` and approvals | Full Design Studio view: (available from phase E3) |
+| `handoff` | `design/handoff/<screen>.md` for each screen going to implementation | Writing the file; `Deviation:` lines | `house.mjs design handoff <screen> --product <id>` (validates sections, approved previews with sha256, tokens) |
+| `critique` | Independent review of real artifacts, findings, DQS (assessed part), gate recommendation | Only with the director agent installed in the live setup, and with `vision: true` or the owner's review | `design finding add`, `design assess`, `design score`; visual diff and browser checks: (available from phase V) |
+| `status` | Where the design is: phase, gates, DQS, findings, Design Definition of Done | `house.mjs design status --product <id> [--json]` | Full Design Studio view: (available from phase E3) |
 
 Mapping of the requested skill names (natural language works for all of them):
 

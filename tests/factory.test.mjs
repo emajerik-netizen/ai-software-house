@@ -34,6 +34,7 @@ function green(o = {}) {
   if (o.security) records.push(rec('security', { evidenceType: 'agent-review', writer: 'gate-set', note: 'no findings here' }));
   const attestations = [att(review, 'code-reviewer')];
   if (o.security) attestations.push(att(records[records.length - 1], 'security-reviewer', { tool_use_id: 'toolu_2' }));
+  if (product.ui) records.push({ valid: true, type: 'a11y.run', recId: 'R-20261202-a11y0001', ts: new Date(T0).toISOString(), checks: ['contrast-pairs', 'img-alt', 'input-labels', 'focus-visible', 'keyboard-reach', 'touch-targets', 'reduced-motion'].map((id) => ({ id, category: 'a11y', status: 'pass' })) }); // Extension 5: the derived accessibility gate (mandatory for a UI product at L2+)
   const approvals = [appr('release', { subject: { rev: REV } })];
   return { product, integrity: { status: 'ok', brokenAt: null }, records, approvals, previews: [], attestations, rev: REV, fileChecks: null, openIssues: null };
 }

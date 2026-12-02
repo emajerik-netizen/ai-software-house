@@ -99,6 +99,30 @@ const ASK = [
   [/\b(az\s+(webapp\s+deploy|functionapp\s+deployment|deployment\s+(group|sub)\s+create)|firebase\s+deploy|netlify\s+deploy\b[^\n]*--prod|fly(ctl)?\s+deploy|kubectl\s+(apply|delete)|terraform\s+(apply|destroy)|docker\s+push|wrangler\s+(deploy|publish))\b/i, 'guard.ask.deploy'],
 ];
 
+// Extension 6: is this command (one segment at a time, line continuations joined) a raw installer / runner for the graphify package?
+// Anchored at the START of a command segment (after ; && || | newline, optional VAR=x / env / sudo / path prefix), so `grep "pip install graphifyy"` or a commit message stays allowed.
+// The package token is `graphifyy` or the typosquat-prone `graphify` (also graphifyy==1.0, graphifyy[x], git+https://...graphify...).
+const GFY_PKG = /(?<![\w.\/-])graphifyy?(?![\w-])|git\+\S*graphify/i;
+function rawGraphifyInstall(cmd, depth = 0) {
+  if (depth > 3) return false;
+  const text = String(cmd).replace(/\\\r?\n/g, ' ');
+  for (let seg of text.split(/;|&&|\|\||\||\r?\n|\$\(|`/)) {
+    seg = seg.trim().replace(/^[({]\s*/, '');
+    for (let k = 0; k < 6; k++) { const n = seg.replace(/^(?:[A-Za-z_]\w*=\S*\s+|(?:env|sudo|command|exec|nohup|time)(?:\s+-\S+)*\s+)/, ''); if (n === seg) break; seg = n; }
+    const sh = /^(?:\S*[\/\\])?(?:ba|z|da|k)?sh(?:\.exe)?\s+(?:-\w+\s+)*-\w*c\s+(.*)$/.exec(seg);
+    if (sh) { if (rawGraphifyInstall(sh[1].replace(/^\s*(["'])([\s\S]*)\1\s*$/, '$2'), depth + 1)) return true; continue; }
+    const m = /^(?:\S*[\/\\])?(uvx|uv|pipx|pip[\d.]*|python[\d.]*|py)(?:\.exe)?(?=\s)(.*)$/i.exec(seg);
+    if (!m || !GFY_PKG.test(m[2])) continue;
+    const tool = m[1].toLowerCase(); const rest = m[2];
+    if (tool === 'uvx') return true;
+    if (tool === 'uv' && /\s(tool|pip|run|add|x)\b/.test(rest)) return true;
+    if (tool === 'pipx' && /\s(install|run|upgrade|reinstall|inject)\b/.test(rest)) return true;
+    if (/^pip/.test(tool) && /\sinstall\b/.test(rest)) return true;
+    if (/^(python|py)/.test(tool) && /\s-m\s*pip\b/.test(rest) && /\sinstall\b/.test(rest)) return true;
+  }
+  return false;
+}
+
 function decide(decision, key) {
   const reason = t(key);
   emit({ type: decision === 'deny' ? 'approval.denied' : 'approval.requested', session_id: p.session_id, agent_id: p.agent_id, agent_type: p.agent_type,
@@ -127,6 +151,11 @@ try {
     // a subagent must not change the model map, the mode or stop the Control Center through the CLI (reading / progress / items stay allowed)
     // also catches wrapper / quoted forms: bash -c 'aih models reset', aih 'models' set …, "aih" "mode" MAX
     if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|set-cap|check|reset|detect)\b|mode\b|approval["']?\s+["']?record\b|product["']?\s+["']?(lock|archive)\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
+    // Extension 6: the graphify package is installed only through `house.mjs graphify install` (checks an APPROVED `install` approval in code).
+    // A raw installer / runner for it (uvx, uv tool|pip|run|add, pipx, pip, python -m pip) is denied for subagents and asked for the main session.
+    if (rawGraphifyInstall(cmd)) decide(p.agent_id ? 'deny' : 'ask', p.agent_id ? 'guard.deny.graphify_install' : 'guard.ask.graphify_install');
+    // `graphify setup --register-global` (global `graphify install`, writes outside the project) is for the owner / main session only
+    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?graphify\b[^\n]*--register-global/.test(cmd.replace(/\\\r?\n/g, ' '))) decide('deny', 'guard.deny.graphify_global');
     if (rmv === 'ask' || win.verdict === 'ask' && win.why === 'guard.ask.rm_outside') decide('ask', 'guard.ask.rm_outside');
     for (const [re, why] of ASK) {
       if (!re.test(cmd)) continue;

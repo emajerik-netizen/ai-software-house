@@ -1,5 +1,5 @@
 {
-  "preview.usage": "Príkazy náhľadov:\n  house.mjs preview add <súbor.html|.svg|.png> --product <id> --screen <obrazovka> --title \"<názov>\" [--note \"..\"] [--supersedes p-NNN] [--theme light,dark] [--frames phone,tablet,desktop] [--review]\n  house.mjs preview list --product <id> [--status draft|in-review|approved|changes-requested|rejected] [--json]\n  house.mjs preview show <p-NNN> --product <id> [--json]",
+  "preview.usage": "Príkazy náhľadov:\n  house.mjs preview add <súbor.html|.svg|.png> --product <id> --screen <obrazovka> --title \"<názov>\" [--note \"..\"] [--supersedes p-NNN] [--theme light,dark] [--frames phone,tablet,desktop] [--review] [--artifact concept|wireframe|mockup|tokens|brand] [--direction <slug>]\n  house.mjs preview list --product <id> [--status draft|in-review|approved|changes-requested|rejected] [--json]\n  house.mjs preview show <p-NNN> --product <id> [--json]",
   "preview.usage.bad": "Chyba použitia: {why}",
   "preview.usage.unknown": "neznámy príkaz náhľadu „{what}“",
   "preview.usage.option": "neznáma alebo neúplná voľba {opt}",

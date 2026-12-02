@@ -29,6 +29,10 @@ export const TICKET_TTL_MS = 60000;
 const MAX_TICKETS = 200;
 const MAX_ERRORS = 50;
 export const KINDS = ['mockup-html', 'mockup-image', 'screenshot'];
+// Extension 5: what a preview IS (design artifact). `screenshot` and `diff` are written only by the visual capture / diff of phase V, never by `preview add`.
+export const ARTIFACTS = ['concept', 'wireframe', 'mockup', 'tokens', 'brand'];
+export const CAPTURE_ONLY_ARTIFACTS = ['screenshot', 'diff'];
+const DIRECTION_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const STATUSES = ['draft', 'in-review', 'approved', 'changes-requested', 'rejected'];
 export const THEMES = ['light', 'dark'];
 export const FRAMES = ['phone', 'tablet', 'desktop'];
@@ -351,6 +355,12 @@ export function previewAdd(o = {}) {
   const { productId } = o; const product = S.requireProduct(productId);
   if (o.kind === 'screenshot') throw perr('SCREENSHOT_NOT_ALLOWED', 'kind screenshot is created only by the visual capture, not by preview add', {});
   if (o.kind != null && o.kind !== '' && !KINDS.includes(o.kind)) throw perr('INVALID_KIND', 'invalid kind', {});
+  const artifact = o.artifact == null || o.artifact === '' ? null : String(o.artifact).trim().toLowerCase();
+  if (artifact && CAPTURE_ONLY_ARTIFACTS.includes(artifact)) throw perr('ARTIFACT_NOT_ALLOWED', 'artifact ' + artifact + ' is created only by the visual capture and diff, not by preview add', { artifact });
+  if (artifact && !ARTIFACTS.includes(artifact)) throw perr('INVALID_ARTIFACT', 'invalid artifact', { value: clean(artifact, 20), allowed: ARTIFACTS.join(', ') });
+  const direction = o.direction == null || o.direction === '' ? null : String(o.direction).trim().toLowerCase();
+  if (direction && !artifact) throw perr('DIRECTION_NEEDS_ARTIFACT', 'a direction needs --artifact', {});
+  if (direction && !DIRECTION_RE.test(direction)) throw perr('INVALID_DIRECTION', 'invalid direction (lowercase letters, digits, hyphen)', {});
   const filename = o.filename || o.file; const ft = fileKindOf(filename || '');
   if (!ft) throw Object.assign(perr('SANITIZER', 'the file was refused', { count: 1 }), { errors: [{ line: 0, code: 'ext', reason: reasonText('ext') }] });
   const buf = o.buf ? Buffer.from(o.buf) : readSource(o.file);
@@ -382,7 +392,7 @@ export function previewAdd(o = {}) {
       const fileName = 'preview.' + ft.ext;
       writeFileSync(join(dir, fileName), buf, { flag: 'wx', mode: 0o600 });
       const manifest = { id: 'p-' + nnn, product: productId, title, screen, iteration, supersedes, version: product.version ?? null, kind: ft.kind, file: fileName, sha256: sha, bytes: buf.length,
-        author: null, claimedBy, ts: new Date().toISOString(), status: 'draft', note, approvalId: null, themes, frames,
+        author: null, claimedBy, ts: new Date().toISOString(), status: 'draft', ...(artifact ? { artifact } : {}), ...(direction ? { direction } : {}), note, approvalId: null, themes, frames,
         provenance: { tool: 'house.mjs preview add', source: clean(basename(String(filename)), 80), sanitizer: 1, warnings: sx.warnings.length } };
       if (o.review || supersedes) { manifest.approvalId = openDesignApproval(productId, manifest, claimedBy); manifest.status = 'in-review'; }
       S.writeAtomic(join(dir, 'manifest.json'), manifest);
@@ -391,7 +401,7 @@ export function previewAdd(o = {}) {
     } catch (e) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } throw e; }
   });
   const res = { manifest: made, warnings: sx.warnings, recId: o.recId, nonce: o.nonce };
-  try { const r = S.appendRecord(productId, { type: 'preview.added', writer: 'cli', previewId: made.id, kind: made.kind, screen: made.screen, iteration: made.iteration, sha256: made.sha256, bytes: made.bytes, approvalId: made.approvalId, claimedBy }, { recId: o.recId, nonce: o.nonce }); Object.assign(res, { recId: r.recId, nonce: r.nonce, record: r.record }); }
+  try { const r = S.appendRecord(productId, { type: 'preview.added', writer: 'cli', previewId: made.id, kind: made.kind, screen: made.screen, iteration: made.iteration, sha256: made.sha256, bytes: made.bytes, approvalId: made.approvalId, claimedBy, ...(made.artifact ? { artifact: made.artifact } : {}), ...(made.direction ? { direction: made.direction } : {}) }, { recId: o.recId, nonce: o.nonce }); Object.assign(res, { recId: r.recId, nonce: r.nonce, record: r.record }); }
   catch (e) { if (!(e instanceof S.StoreError)) throw e; res.chainError = e.code; }
   return res;
 }
@@ -423,7 +433,7 @@ export function previewReview(productId, previewId, verdict, comment, { decidedV
 
 // Telemetry event bodies (type + meta) for the caller's emit(): preview.added {product,id,kind,screen,iteration,bytes}, preview.reviewed {id,verdict}.
 export function eventFor(type, m) {
-  if (type === 'preview.added') return { type, meta: { product: m.product, id: m.id, kind: m.kind, screen: clean(m.screen, 40), iteration: m.iteration, bytes: m.bytes } };
+  if (type === 'preview.added') return { type, meta: { product: m.product, id: m.id, kind: m.kind, screen: clean(m.screen, 40), iteration: m.iteration, bytes: m.bytes, ...(m.artifact ? { artifact: m.artifact } : {}) } };
   return { type: 'preview.reviewed', meta: { id: m.id, verdict: m.review?.verdict } };
 }
 

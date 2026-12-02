@@ -139,12 +139,17 @@ export async function agentsGet(path, params) {
   if (path === 'prompt') return X.agentPrompt(String(params.get('name') || ''));
   if (path === 'export') return X.exportConfig();
   if (path === 'previews') return previewsData(params);
+  if (path === 'factory') return factoryCtx().then(FA.factoryList);
+  if (path === 'factory-product') return factoryCtx().then((c) => FA.factoryProduct(c, String(params.get('id') || ''))).catch((e) => { throw safeErr(e); });
   throw Object.assign(new Error('not found'), { code: 'INVALID' });
 }
 
 // ---------------------------------------------------------------- Extension 4 / P1b: app preview
 // Library files are loaded lazily from the same folder as analytics.mjs; a missing file (older install) gives an empty preview tab.
 let DEMO = false; let DEMO_DATA = null; let PV = null; let ST = null;
+// Factory tab (P1d): data functions live in factory-api.mjs; this builds their read-only context
+const FA = await import('./factory-api.mjs');
+async function factoryCtx() { return { lib: (n) => lib(n), mg, tt: await i18n(), analytics: async () => (A ||= await import(pathToFileURL(LIB).href)), demo: DEMO && DEMO_DATA ? DEMO_DATA.factory || null : null }; }
 export function setDemo(on, data) { DEMO = !!on; DEMO_DATA = data || null; }
 const libFile = (n) => LIB.replace(/analytics\.mjs$/, n);
 const lib = async (n) => { const f = libFile(n); if (!existsSync(f)) return null; try { return await import(pathToFileURL(f).href); } catch { return null; } };

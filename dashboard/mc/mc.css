@@ -48,12 +48,12 @@ header.top > * { flex: none; } header.top .mc-spacer { display: none; }
 header.top > .mc-crumbs { flex: 1 1 0; min-width: 0; } header.top > .mc-search { flex: 1 1 200px; max-width: 260px; min-width: 100px; width: auto; }
 .mc-filterwrap { position: relative; }
 .mc-filters { display: flex; align-items: center; gap: 12px; }
-.mc-filtersbtn { display: none; }
+.mc-filterwrap > .mc-filtersbtn { display: none; } /* more specific than .mc-btn (defined later), which would otherwise show it at every width */
 .mc-side .mc-drawer-close { display: none; margin-left: auto; }
 .mc-filters .mc-proj { width: 190px; }
 /* below 1400 px the project picker and the period filter sit behind the "Filters" button (a popover), so the toolbar never overflows */
 @media (max-width: 1399px) {
-  .mc-filtersbtn { display: inline-flex; }
+  .mc-filterwrap > .mc-filtersbtn { display: inline-flex; }
   .mc-filters { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; flex-wrap: wrap; width: max-content; max-width: calc(100vw - 24px); padding: 12px; background: var(--mc-surface); border: 1px solid var(--mc-border-strong); border-radius: 8px; box-shadow: var(--mc-shadow-pop); }
   .mc-filters.open { display: flex; }
 }

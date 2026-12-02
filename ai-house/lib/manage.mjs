@@ -24,13 +24,13 @@ const isAgentModel = (m) => MODELS.includes(m) || isModelId(m); // a full model 
 export const LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'];
 // v3 (Extension 4): plan, design, acceptance, signing, release, advisor. `fable` stays as a back-compat alias of `advisor`: old records keep
 // kind "fable" and new requests may still use it; canonicalApprovalKind() maps both to "advisor" for logic.
-export const APPROVAL_KINDS = ['advisor', 'fable', 'max-mode', 'permissions', 'mcp', 'architecture', 'destructive', 'migration', 'production', 'extra-usage', 'plan', 'design', 'acceptance', 'signing', 'release', 'other'];
+export const APPROVAL_KINDS = ['advisor', 'fable', 'max-mode', 'permissions', 'mcp', 'architecture', 'destructive', 'migration', 'production', 'extra-usage', 'plan', 'design', 'acceptance', 'signing', 'release', 'install', 'other'];
 export const canonicalApprovalKind = (k) => (k === 'fable' ? 'advisor' : k);
 // Kinds that are bound to a product (subject.productId required).
 export const PRODUCT_APPROVAL_KINDS = ['plan', 'design', 'acceptance', 'signing', 'release'];
 // Which channel may record a decision: gui = Control Center (POST /api/agents/approval/decide), chat = `house.mjs approval record --via chat`
 // (the main session writes down what the owner said; MANUAL-UNVERIFIED). Kinds not listed accept both. One table, one place to tighten.
-export const APPROVAL_CHANNELS = { plan: ['gui', 'chat'], design: ['gui', 'chat'], acceptance: ['gui'], release: ['gui'], signing: ['gui'], production: ['gui'], permissions: ['gui'] };
+export const APPROVAL_CHANNELS = { plan: ['gui', 'chat'], design: ['gui', 'chat'], acceptance: ['gui'], release: ['gui'], signing: ['gui'], production: ['gui'], permissions: ['gui'], install: ['gui', 'chat'] };
 export const approvalChannels = (kind) => APPROVAL_CHANNELS[canonicalApprovalKind(kind)] || ['gui', 'chat'];
 export const DECISION_CHANNELS = ['gui', 'chat'];
 const NAME_RE = /^(?!.*-config$)[a-z0-9][a-z0-9-]{1,60}$/; // "-config" is reserved
@@ -113,8 +113,10 @@ export function ackTasks(ids, by = 'owner') {
 }
 
 // ---- Approval Center (record of consent; native Claude Code confirmations still apply) ----
-const SUBJECT_RE = { productId: PRODUCT_ID_RE, rev: /^[a-f0-9]{16,64}$/, previewId: /^[A-Za-z0-9][\w.-]{0,59}$/, gate: GATE_ID_RE, commandsHash: /^[a-f0-9]{64}$/, planHash: /^[a-f0-9]{64}$/ };
-// subject = what an approval is bound to: { productId, rev?, previewId?, gate?, commandsHash?, planHash? }; unknown keys are refused.
+const SUBJECT_RE = { productId: PRODUCT_ID_RE, rev: /^[a-f0-9]{16,64}$/, previewId: /^[A-Za-z0-9][\w.-]{0,59}$/, gate: GATE_ID_RE, commandsHash: /^[a-f0-9]{64}$/, planHash: /^[a-f0-9]{64}$/, stage: /^(?:direction|final|baseline)$/, package: /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/ };
+// Extension 5: a design approval may carry stage direction|final|baseline; final and baseline bind rev and are decided in the Control Center only.
+export const DESIGN_GUI_STAGES = ['final', 'baseline'];
+// subject = what an approval is bound to: { productId, rev?, previewId?, gate?, commandsHash?, planHash?, stage? }; unknown keys are refused.
 export function normalizeSubject(s) {
   if (s == null) return undefined;
   if (typeof s !== 'object' || Array.isArray(s)) fail('invalid approval subject');
@@ -130,6 +132,10 @@ export function approvalRequest({ kind, title, reason, benefit, risks, scope, al
   if (!APPROVAL_KINDS.includes(kind)) fail('unknown approval kind');
   const subj = normalizeSubject(subject);
   if (PRODUCT_APPROVAL_KINDS.includes(kind) && !subj?.productId) fail('this kind of approval needs a product (subject.productId)');
+  if (kind === 'install' && !subj?.package) fail('an install approval needs the package name (subject.package)');
+  if (subj?.package && kind !== 'install') fail('a package belongs to an install approval only');
+  if (subj?.stage && kind !== 'design') fail('a stage belongs to a design approval only');
+  if (kind === 'design' && DESIGN_GUI_STAGES.includes(subj?.stage) && !subj.rev) fail('a ' + subj.stage + ' design approval must be bound to a version (subject.rev)');
   const a = { id: id('A'), kind, title: str(title, 160) || fail('title is missing'), reason: str(reason, 600) || fail('reason is missing'), benefit: str(benefit, 400), risks: str(risks, 400), scope: str(scope, 300), alternatives: str(alternatives, 400),
     requestedBy: str(requestedBy, 60), project: str(project, 120), session_id: str(session_id, 80), created: new Date().toISOString(), status: 'PENDING', decidedAt: null, decisionNote: null, ...(subj ? { subject: subj } : {}) };
   const m = manual(); m.approvals.push(a); saveManual(m); audit('approval.request', { approval: a.id, kind }, requestedBy); return a;
@@ -142,7 +148,7 @@ export function approvalDecide(approvalId, decision, note, by = 'owner', opts = 
   const quote = via === 'chat' ? (str(opts.quote, 300) || fail("a decision from the chat needs the owner's words (--quote)")) : undefined;
   const m = manual(); const a = m.approvals.find((x) => x.id === approvalId) || fail('request does not exist');
   if (a.status !== 'PENDING') fail('request was already decided');
-  if (!approvalChannels(a.kind).includes(via)) fail('this kind of approval can only be decided in the Control Center');
+  if (!approvalChannels(a.kind).includes(via) || (a.kind === 'design' && via === 'chat' && DESIGN_GUI_STAGES.includes(a.subject?.stage))) fail('this kind of approval can only be decided in the Control Center');
   Object.assign(a, { status: decision, decidedAt: new Date().toISOString(), decisionNote: str(note, 300), decidedBy: by, decidedVia: via, ...(quote ? { decisionQuote: quote } : {}), ...(opts.recId ? { recId: str(opts.recId, 80), nonceHash: str(opts.nonceHash, 64) } : {}) });
   audit('approval.decide', { approval: approvalId, decision, kind: a.kind, channel: via }, by); saveManual(m); return a;
 }

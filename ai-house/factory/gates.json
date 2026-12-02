@@ -10,7 +10,7 @@
   "naReasons": { "level-too-small": "L0 and L1 tasks do not run the factory gates (AC-17)", "not-ui": "the product has no user interface", "no-auth-data-pii": "no authentication, data or PII is touched", "not-at-this-level": "the gate is not part of the plan for this level" },
   "groups": {
     "CODE": ["requirements", "architecture", "environment", "build", "unit-tests", "code-review", "docs", "security", "visual-qa", "design-review"],
-    "DELIVERY": ["package", "checksums", "release", "sbom", "licences", "rollback", "handover", "signing"]
+    "DELIVERY": ["package", "checksums", "release", "sbom", "licences", "rollback", "handover", "signing", "design-direction", "accessibility", "design-quality"]
   },
   "gates": {
     "requirements": { "weight": 1, "freshness": "ref",  "group": "CODE", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
@@ -23,6 +23,9 @@
     "security": { "weight": 2, "freshness": "rev",  "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "auth-data-pii" } },
     "visual-qa": { "weight": 2, "freshness": "rev",  "group": "CODE", "requiresExec": false, "independent": false, "ownerAcceptance": true, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
     "design-review": { "weight": 1, "freshness": "design",  "group": "CODE", "requiresExec": false, "independent": true, "levels": { "L0": "na", "L1": "na", "L2": "optional", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
+    "design-direction": { "weight": 1, "freshness": "none", "derived": "design", "group": "DELIVERY", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "optional", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
+    "accessibility": { "weight": 2, "freshness": "none", "derived": "design", "group": "DELIVERY", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
+    "design-quality": { "weight": 2, "freshness": "none", "derived": "design", "group": "DELIVERY", "requiresExec": false, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "optional", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": { "L2": "ui", "L3": "ui", "L4": "ui" } },
 
     "package": { "weight": 2, "freshness": "rev", "successChecks": { "exitCode": 0, "artifactGlob": true }, "group": "DELIVERY", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },
     "checksums": { "weight": 1, "freshness": "rev", "successChecks": { "artifactsOfGate": "package" }, "group": "DELIVERY", "requiresExec": true, "independent": false, "levels": { "L0": "na", "L1": "na", "L2": "mandatory", "L3": "mandatory", "L4": "mandatory" }, "appliesWhen": null },

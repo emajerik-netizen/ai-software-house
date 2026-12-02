@@ -42,6 +42,7 @@ You do not learn commands: install it, open a new Claude Code session and descri
 | `qa-tester` | Quality | code-reviewer | Unit / integration / E2E tests, user simulation |
 | `git-manager` | Operations | CEO | Focused commits, branches, PRs; secret check; pushes only with approval |
 | `graphify-knowledge-manager` | Knowledge | CEO | Code graph and impact analysis |
+| `graphify-setup` | Knowledge | graphify-knowledge-manager | Sets graphify up in a project; installs it after your approval |
 | `tech-writer` | Knowledge | CEO | User docs and handover |
 
 Every agent reports its own steps (`house.mjs progress`) so you and the CEO can see how far it is.
@@ -155,7 +156,7 @@ Every agent has a **role tier** and gets its `model:` from that tier (`config.ti
 | `top` | cto-advisor | `opus` (`advisorModel`; Fable is an opt-in that always needs your approval) |
 | `senior` | solution-architect, code-reviewer, security-reviewer | `opus` |
 | `standard` | all developers (m365, power-automate, backend, windows, android, ios), business-analyst, qa-tester, git-manager | `sonnet` |
-| `light` | tech-writer, graphify-knowledge-manager | `haiku` |
+| `light` | tech-writer, graphify-knowledge-manager, graphify-setup | `haiku` |
 
 Without any detection the shipped models above are used. Which models you can actually use depends on your plan (or your gateway). If an agent asks for a model that is not available, Claude Code fails that agent call with `model_not_found` / `unrecognized_model` (HTTP 404) - it does **not** fall back by itself.
 

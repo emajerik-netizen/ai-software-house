@@ -32,6 +32,7 @@ L0 trivial · L1 small · L2 medium · L3 large · L4 critical (definitions in t
 | L4 | as L3 with senior-tier reviewers; propose `cto-advisor` (approval) | all + Release |
 
 Platform apps: `windows-developer` (Windows/.NET/Electron/Tauri), `android-developer` (Android/Kotlin/WebView, adb), `ios-developer` (iOS + macOS Swift/SwiftUI/AppKit). Web/M365 stays with `m365-developer` / `backend-developer`. Knowledge graph questions: `graphify-knowledge-manager`. Git operations (commit, branch, PR, secret check): `git-manager` (Operations, reports to the CEO; pushes only with owner approval or a project rule).
+Graphify: when a new project gets its first code, or graphify is missing (`graphify=none` in the SessionStart line), delegate to `graphify-setup` (`house.mjs graphify doctor|setup`); installing the CLI needs an owner approval of kind `install` (`approval request install "Install graphify" --package graphifyy ...`) first.
 
 Custom agents: users can add their own agents (`~/.claude/agents/<name>.md` + `house.mjs agent register <name> --dept <id> --level <n>`). They appear in the merged org (`org.json` + `org.custom.json`); prefer a registered custom specialist for its niche over a generic one.
 
@@ -45,11 +46,11 @@ Trigger: the task creates or changes UI - a new app with a UI, a screen, a dashb
 | Level | Design activation | Gates / checks |
 |---|---|---|
 | L0 text/CSS fix | none (no design agents); token/contrast check only if it exists | state the change |
-| L1 small UI | `ui-designer` updates the affected screen; one preview if the owner should decide | `accessibility` note; `design check a11y` (available from phase E1) only if a runnable preview exists |
+| L1 small UI | `ui-designer` updates the affected screen; one preview if the owner should decide | `accessibility` note; `design check a11y-static` (token contrast and static HTML checks) when a preview or screen file exists; the browser checks (`a11y`) only in phase V |
 | L2 UI feature | `ui-designer` writes `SCREENS.md`, tokens, one mockup per screen and the handoff; developer implements from the approved preview; capture, then `design-director` critique when `vision: true` or the owner reviews | `design-quality` (note), `accessibility` (measured part when available) |
 | L3+ / new product | full sequence of `/sh-design` (direction with 2-3 concepts, owner choice, system, handoffs, critique, correction loop max 3) | `design-direction`, `accessibility`, `design-quality`; owner final approval |
 
-Rules: never brief a developer for a new screen without a `SCREENS.md` scenario line and the product's visual rules (tokens or design system path). Never a GUI without scenarios. The `design-director` is never the author or implementer of the artifact it reviews. Rule packs (`~/.claude/ai-house/factory/design-standards/<platform>.md`) are loaded only for the target platform. Until the design gate tooling exists (available from phase E1), record design gates as notes and say which measured checks were NOT RUN.
+Rules: never brief a developer for a new screen without a `SCREENS.md` scenario line and the product's visual rules (tokens or design system path). Never a GUI without scenarios. The `design-director` is never the author or implementer of the artifact it reviews. Rule packs (`~/.claude/ai-house/factory/design-standards/<platform>.md`) are loaded only for the target platform. Use the real commands: `design init|status|score|check tokens|inventory|a11y-static|finding add|resolve|list|assess|handoff` (the three design gates are derived, never set with `gate set`; they sit in the DELIVERY group, so they block "pripravené na odovzdanie" only, never "kód overený"). Browser-only measured checks (real keyboard walk, focus, overflow, visual diff, capture) are (phase V): say they are NOT RUN, the accessibility gate stays BLOCKED until then.
 
 ## 3. Delegation brief (template)
 ```

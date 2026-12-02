@@ -177,5 +177,22 @@
   "factory.usage.nobuilddef": "v priečinku produktu sa nenašli súbory definície zostavenia",
   "factory.err.EXEC_JOB_REFUSED": "Súbor úlohy na pozadí nezodpovedá tomu, čo je pre tento príkaz povolené, a bol odmietnutý.",
   "factory.err.RELOCK_CUSTOM": "Vlastné príkazy ({gates}) potrebujú schválenie plánu z Control Center; --standard znova zamyká len štandardné príkazy.",
-  "factory.err.RELOCK_NOT_LOCKED": "Príkazy sa nikdy nezamkli so schválením. Najprv ich zamkni schválením plánu."
+  "factory.err.RELOCK_NOT_LOCKED": "Príkazy sa nikdy nezamkli so schválením. Najprv ich zamkni schválením plánu.",
+  "factory.why.no-direction-note": "zatiaľ nie je zapísaný smer dizajnu (treba poznámku dizajnového riaditeľa s rozhodnutím a dôvodom)",
+  "factory.why.no-direction-approval": "smer dizajnu si ešte neschválil",
+  "factory.why.approval-preview-not-a-concept": "tvoje schválenie sa netýka konceptového náhľadu, preto nepotvrdzuje smer dizajnu",
+  "factory.why.direction-rejected": "smer dizajnu si zamietol",
+  "factory.why.a11y-check-failed": "kontrola dostupnosti zlyhala ({detail})",
+  "factory.why.a11y-browser-checks-not-run": "kontroly dostupnosti v prehliadači (fokus, klávesnica, veľkosť tlačidiel, pohyb) sa ešte nespustili",
+  "factory.why.a11y-not-run": "niektoré kontroly dostupnosti sa ešte nespustili ({detail})",
+  "factory.why.a11y-measured": "kontroly dostupnosti nie sú dokončené alebo zlyhali, preto sa kvalita dizajnu nedá potvrdiť ({detail})",
+  "factory.why.no-critical-finding": "najprv treba opraviť otvorenú kritickú chybu dizajnu ({detail})",
+  "factory.why.dqs-threshold": "skóre kvality dizajnu je {detail}",
+  "factory.why.director-statement": "dizajnový riaditeľ tento dizajn neodporúča",
+  "factory.why.no-director-statement": "dizajnový riaditeľ ešte nedal záverečné vyjadrenie",
+  "factory.why.owner-final-approval": "ešte si nedal záverečné schválenie dizajnu",
+  "factory.why.no-final-approval": "ešte si nedal záverečné schválenie dizajnu",
+  "factory.why.final-approval-for-older-rev": "tvoje záverečné schválenie dizajnu je pre staršiu verziu",
+  "factory.hint.phase-v": "dostupné vo fáze V",
+  "factory.hint.needs-vision-or-owner": "treba posudzovateľa, ktorý vidí obrázky, alebo tvoju vlastnú kontrolu"
 }

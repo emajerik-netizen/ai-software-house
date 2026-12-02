@@ -90,7 +90,9 @@ function green(p, { ui = false, skip = [] } = {}) {
   };
   mode(p, 'ok');
   for (const [k, f] of Object.entries(steps)) if (!skip.includes(k)) f();
-  void ui; return rd(p).j.rev;
+  // Extension 5: a UI product at L2 also needs the mandatory `accessibility` gate, derived from an a11y.run record (fixture: all required checks passed)
+  if (ui || S.getProduct(p.id).ui) S.appendRecord(p.id, { type: 'a11y.run', writer: 'cli', checks: ['contrast-pairs', 'img-alt', 'input-labels', 'focus-visible', 'keyboard-reach', 'touch-targets', 'reduced-motion'].map((id) => ({ id, category: 'a11y', status: 'pass' })) });
+  return rd(p).j.rev;
 }
 const approve = (kind, p, subject) => { const a = M.approvalRequest({ kind, title: kind, reason: 'qa', subject: { productId: p.id, ...subject } }); M.approvalDecide(a.id, 'APPROVED', '', 'owner', { via: 'gui' }); return a; };
 
