@@ -243,14 +243,14 @@ test('visual-qa: a design / preview approval does NOT satisfy it; an acceptance 
   approve('acceptance', p, { rev }); assert.equal(gate(rd(p).j, 'visual-qa').status, 'PASS');
   writeFileSync(join(p.root, 'App.kt'), 'class App3\n'); assert.notEqual(gate(rd(p).j, 'visual-qa').status, 'PASS', 'after a code change the acceptance no longer matches');
 });
-test('release: an approval bound to an older rev -> not ready; bound to the current rev -> ready; a chat-decided release is not accepted', { skip: SKIP }, () => {
+test('release: an approval bound to an older rev -> not ready; bound to the current rev -> ready; a chat-decided release counts only with the owner quote and shows channel chat', { skip: SKIP }, () => {
   const p = mk(); const rev = green(p); approve('release', p, { rev: 'e'.repeat(64) });
   let r = rd(p); assert.equal(r.code, 1); assert.equal(r.j.deliveryReady, false); assert.equal(r.j.codeVerified, true); assert.notEqual(gate(r.j, 'release').status, 'PASS');
   approve('release', p, { rev }); r = rd(p); assert.equal(r.code, 0); assert.equal(r.j.deliveryReady, true);
   writeFileSync(join(p.root, 'App.kt'), 'class Changed\n'); r = rd(p); assert.equal(r.j.deliveryReady, false, 'a code change after the release approval makes it stale');
-  const q = mk(); green(q); const a = M.approvalRequest({ kind: 'release', title: 'r', reason: 'qa', subject: { productId: q.id, rev: rd(q).j.rev } }); let refused = false;
-  try { M.approvalDecide(a.id, 'APPROVED', '', 'owner', { via: 'chat', quote: 'ok' }); } catch { refused = true; }
-  assert.equal(refused || gate(rd(q).j, 'release').status !== 'PASS', true, 'release by chat must not count');
+  const q = mk(); green(q); const a = M.approvalRequest({ kind: 'release', title: 'r', reason: 'qa', subject: { productId: q.id, rev: rd(q).j.rev } });
+  assert.throws(() => M.approvalDecide(a.id, 'APPROVED', '', 'main-session', { via: 'chat' }), /words|quote/i); assert.notEqual(gate(rd(q).j, 'release').status, 'PASS', 'no quote, no decision');
+  M.approvalDecide(a.id, 'APPROVED', '', 'main-session', { via: 'chat', quote: 'release schvaľujem' }); const g = gate(rd(q).j, 'release'); assert.equal(g.status, 'PASS'); assert.equal(g.channel, 'chat');
 });
 
 // =================================================================== security-flavoured

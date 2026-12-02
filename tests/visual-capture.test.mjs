@@ -221,11 +221,11 @@ test('a browser check rejects other hosts before any browser starts; several URL
 
 // ================================================================ baseline + diff
 const decide = (approvalId, via = 'gui') => M.approvalDecide(approvalId, 'APPROVED', 'ok', 'owner', via === 'chat' ? { via, quote: 'yes' } : { via });
-test('baseline request creates a GUI-only design approval bound to the screenshot sha; chat cannot decide it', async () => {
+test('baseline request creates a design approval bound to the screenshot sha; chat needs the owner quote', async () => {
   const p = newProduct(); const c = await cap(p, { viewports: '390', themes: 'light' }); const id = c.captures[0].previewId;
   const r = V.baselineRequest(p.id, { preview: id }); assert.equal(r.created, true);
   const a = M.getApproval(r.approvalId); assert.equal(a.kind, 'design'); assert.equal(a.status, 'PENDING'); assert.deepEqual(a.subject, { productId: p.id, previewId: id, rev: c.captures[0].sha256, stage: 'baseline' });
-  assert.throws(() => decide(r.approvalId, 'chat'), /Control Center/);
+  assert.throws(() => M.approvalDecide(r.approvalId, 'APPROVED', 'ok', 'main-session', { via: 'chat' }), /words|quote/i);
   assert.equal(V.baselineRequest(p.id, { preview: id }).approvalId, r.approvalId); assert.equal(V.baselineRequest(p.id, { preview: id }).created, false);
   assert.throws(() => V.baselineRequest(p.id, { preview: 'p-999' }), (e) => e.code === 'NOT_FOUND');
   const f = join(p.root, 'm.png'); writeFileSync(f, pngOf(8, 8, 3)); const mock = P.previewAdd({ productId: p.id, file: f, screen: 'Home', title: 'mock' }).manifest;

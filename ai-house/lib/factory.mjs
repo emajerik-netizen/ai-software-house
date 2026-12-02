@@ -141,7 +141,8 @@ export function readiness(input) {
     if (rev == null || rec.revEnd !== rev) return { ...out, status: 'STALE', reason: 'stale' };
     return { ...out, status: 'PASS' };
   };
-  const approvedGui = (kind) => myApprovals.filter((a) => a.kind === kind && a.status === 'APPROVED' && a.decidedVia === 'gui');
+  const approvedGui = (kind) => myApprovals.filter((a) => a.kind === kind && a.status === 'APPROVED' && (a.decidedVia === 'gui' || (a.decidedVia === 'chat' && !!a.decisionQuote))); // chat decisions count only with the owner's literal quote
+  const chOf = (a) => ({ channel: a.decidedVia === 'chat' ? 'chat' : 'gui', ...(a.decidedVia === 'chat' ? { manualUnverified: true } : {}) });
 
   const gates = []; let designA = null;
   for (const [g, spec] of Object.entries(cat.gates)) {
@@ -153,12 +154,12 @@ export function readiness(input) {
     const ownerNa = !spec.toolAvailableFrom && gateRecs.filter((r) => r.gate === g && r.evidenceType === 'manual-owner' && r.writer === 'dashboard-post' && r.verdict === 'NA' && r.reason).pop();
     if (ownerNa) { row({ status: 'NA', reason: ownerNa.reason, recId: ownerNa.recId, via: 'owner' }); continue; }
     if (spec.toolAvailableFrom) { row({ status: 'BLOCKED', reason: 'tool-not-yet-available', detail: spec.toolAvailableFrom }); continue; }
-    if (g === 'signing') { const a = approvedGui('signing')[0]; row(a ? { status: 'PASS', reason: 'owner-signing-approved', via: 'owner' } : { status: 'BLOCKED', reason: 'signing' }); continue; }
+    if (g === 'signing') { const a = approvedGui('signing')[0]; row(a ? { status: 'PASS', reason: 'owner-signing-approved', via: 'owner', ...chOf(a) } : { status: 'BLOCKED', reason: 'signing' }); continue; }
     if (g === 'release') {
       if (rev === TOO_LARGE) { row({ status: 'UNVERIFIED', reason: 'rev-too-large', via: 'owner' }); continue; } // an approval cannot be tied to a version nobody can fingerprint
       const list = approvedGui('release'); const cur = list.filter((a) => subj(a).rev && subj(a).rev === rev);
-      if (cur.length) row({ status: 'PASS', via: 'owner', approvalId: cur[cur.length - 1].id });
-      else if (list.length) row({ status: 'STALE', reason: 'release-for-older-rev', via: 'owner', approvalId: list[list.length - 1].id });
+      if (cur.length) row({ status: 'PASS', via: 'owner', approvalId: cur[cur.length - 1].id, ...chOf(cur[cur.length - 1]) });
+      else if (list.length) row({ status: 'STALE', reason: 'release-for-older-rev', via: 'owner', approvalId: list[list.length - 1].id, ...chOf(list[list.length - 1]) });
       else row({ status: 'MISSING', reason: 'no-release-approval' });
       continue;
     }
@@ -166,8 +167,8 @@ export function readiness(input) {
       if (rev === TOO_LARGE) { row({ status: 'UNVERIFIED', reason: 'rev-too-large', via: 'owner' }); continue; }
       const list = approvedGui('acceptance').filter((a) => !subj(a).previewId); // an approval about a preview is never about the real app
       const cur = list.filter((a) => subj(a).rev && subj(a).rev === rev);
-      if (cur.length) row({ status: 'PASS', via: 'owner', approvalId: cur[cur.length - 1].id });
-      else if (list.length) row({ status: 'STALE', reason: 'acceptance-for-older-rev', via: 'owner', approvalId: list[list.length - 1].id });
+      if (cur.length) row({ status: 'PASS', via: 'owner', approvalId: cur[cur.length - 1].id, ...chOf(cur[cur.length - 1]) });
+      else if (list.length) row({ status: 'STALE', reason: 'acceptance-for-older-rev', via: 'owner', approvalId: list[list.length - 1].id, ...chOf(list[list.length - 1]) });
       else row({ status: 'MISSING', reason: myApprovals.some((a) => a.kind === 'design' && a.status === 'APPROVED') ? 'preview-approval-is-not-acceptance' : 'no-acceptance' });
       continue;
     }

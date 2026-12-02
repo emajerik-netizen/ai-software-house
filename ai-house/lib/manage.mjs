@@ -29,8 +29,9 @@ export const canonicalApprovalKind = (k) => (k === 'fable' ? 'advisor' : k);
 // Kinds that are bound to a product (subject.productId required).
 export const PRODUCT_APPROVAL_KINDS = ['plan', 'design', 'acceptance', 'signing', 'release'];
 // Which channel may record a decision: gui = Control Center (POST /api/agents/approval/decide), chat = `house.mjs approval record --via chat`
-// (the main session writes down what the owner said; MANUAL-UNVERIFIED). Kinds not listed accept both. One table, one place to tighten.
-export const APPROVAL_CHANNELS = { plan: ['gui', 'chat'], design: ['gui', 'chat'], acceptance: ['gui'], release: ['gui'], signing: ['gui'], production: ['gui'], permissions: ['gui'], install: ['gui', 'chat'] };
+// (the main session writes down what the owner said; MANUAL-UNVERIFIED). Owner decision 2026-12-02: EVERY kind accepts both (the Control Center stays preferred; a chat decision needs the owner's literal words). One table, one place to tighten.
+export const APPROVAL_CHANNELS = { plan: ['gui', 'chat'], design: ['gui', 'chat'], acceptance: ['gui', 'chat'], release: ['gui', 'chat'], signing: ['gui', 'chat'], production: ['gui', 'chat'], permissions: ['gui', 'chat'], install: ['gui', 'chat'] };
+export const OTHER_FORBIDDEN_KINDS = [...PRODUCT_APPROVAL_KINDS, 'production', 'permissions', 'install'];
 export const approvalChannels = (kind) => APPROVAL_CHANNELS[canonicalApprovalKind(kind)] || ['gui', 'chat'];
 export const DECISION_CHANNELS = ['gui', 'chat'];
 const NAME_RE = /^(?!.*-config$)[a-z0-9][a-z0-9-]{1,60}$/; // "-config" is reserved
@@ -143,12 +144,14 @@ export function approvalRequest({ kind, title, reason, benefit, risks, scope, al
 // opts.via is MANDATORY: 'gui' (the Control Center) | 'chat' (needs opts.quote = the owner's words).
 // opts.recId / opts.nonceHash (from the CLI's RECORD line) are stored so a later attestation can match them.
 export function approvalDecide(approvalId, decision, note, by = 'owner', opts = {}) {
-  if (!['APPROVED', 'REJECTED'].includes(decision)) fail('decision APPROVED|REJECTED');
+  if (!['APPROVED', 'REJECTED', 'OTHER'].includes(decision)) fail('decision APPROVED|REJECTED|OTHER');
   const via = opts.via; if (via == null) fail('the decision channel (opts.via: gui or chat) is required'); if (!DECISION_CHANNELS.includes(via)) fail('decision channel must be gui or chat');
   const quote = via === 'chat' ? (str(opts.quote, 300) || fail("a decision from the chat needs the owner's words (--quote)")) : undefined;
   const m = manual(); const a = m.approvals.find((x) => x.id === approvalId) || fail('request does not exist');
   if (a.status !== 'PENDING') fail('request was already decided');
-  if (!approvalChannels(a.kind).includes(via) || (a.kind === 'design' && via === 'chat' && DESIGN_GUI_STAGES.includes(a.subject?.stage))) fail('this kind of approval can only be decided in the Control Center');
+  // "Other" = the owner answers with his own words (neither yes nor no): only for kinds that grant nothing, and the words are mandatory
+  if (decision === 'OTHER') { if (OTHER_FORBIDDEN_KINDS.includes(canonicalApprovalKind(a.kind))) fail('the decision OTHER is not allowed for this kind of approval'); if (!str(note, 300)) fail('the decision OTHER needs a note'); }
+  if (!approvalChannels(a.kind).includes(via)) fail('this kind of approval cannot be decided through this channel');
   Object.assign(a, { status: decision, decidedAt: new Date().toISOString(), decisionNote: str(note, 300), decidedBy: by, decidedVia: via, ...(quote ? { decisionQuote: quote } : {}), ...(opts.recId ? { recId: str(opts.recId, 80), nonceHash: str(opts.nonceHash, 64) } : {}) });
   audit('approval.decide', { approval: approvalId, decision, kind: a.kind, channel: via }, by); saveManual(m); return a;
 }

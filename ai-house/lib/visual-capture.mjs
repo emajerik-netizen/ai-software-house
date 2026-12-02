@@ -526,11 +526,11 @@ const keyOf = (m) => `${m.capture.theme}|${m.capture.viewport.width}|${m.capture
 const sameEnv = (a, b) => a && b && a.os === b.os && a.browserMajor === b.browserMajor;
 const fileSha = (productId, m) => { try { const { dir } = P.getPreview(productId, m.id); return shaOf(readFileSync(join(dir, m.file))); } catch { return null; } };
 const readPng = (productId, m) => { const { dir } = P.getPreview(productId, m.id); return readFileSync(join(dir, m.file)); };
-// approved baselines per key: only an APPROVED design approval of stage baseline decided in the Control Center (gui), bound to the screenshot's sha256 (subject.rev)
+// approved baselines per key: only an APPROVED design approval of stage baseline decided in the Control Center (gui) or in the chat with the owner's quote, bound to the screenshot's sha256 (subject.rev)
 // -> Map key -> { manifest, approval }       (a screenshot that changed on disk or was re-captured with another sha is not a baseline)
 export function approvedBaselines(productId, screen, { previews: given } = {}) {
   const out = new Map(); const previews = given || P.listPreviews(productId);
-  const aps = M.manual().approvals.filter((a) => a.kind === 'design' && a.status === 'APPROVED' && a.decidedVia === 'gui' && a.subject && a.subject.stage === 'baseline' && a.subject.productId === productId && a.subject.previewId && a.subject.rev)
+  const aps = M.manual().approvals.filter((a) => a.kind === 'design' && a.status === 'APPROVED' && (a.decidedVia === 'gui' || (a.decidedVia === 'chat' && !!a.decisionQuote)) && a.subject && a.subject.stage === 'baseline' && a.subject.productId === productId && a.subject.previewId && a.subject.rev)
     .sort((a, b) => String(a.decidedAt).localeCompare(String(b.decidedAt)));
   for (const a of aps) {
     const m = previews.find((p) => p.id === a.subject.previewId); if (!m || m.artifact !== 'screenshot' || !m.capture || m.sha256 !== a.subject.rev || fileSha(productId, m) !== m.sha256) continue;
