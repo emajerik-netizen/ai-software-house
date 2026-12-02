@@ -64,7 +64,8 @@ jobs:
             $m = [regex]::Match($start, 'http://127\.0\.0\.1:\d+/')
             if (-not $m.Success) { throw 'no dashboard URL in the output' }
             $page = curl.exe -fsS $m.Value | Out-String
-            if ($page -notmatch 'aih-token') { throw 'GET / did not return the Control Center page' }
+            if ($page -notmatch 'name="aih-app"') { throw 'GET / did not return the Control Center page' }
+            if ($page -match 'name="aih-token"') { throw 'GET / without a browser navigation must not carry the token' }
             Write-Host "GET / OK at $($m.Value)"
           } finally {
             cmd /d /c "`"$aih`" dashboard --stop"

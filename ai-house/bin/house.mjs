@@ -9,9 +9,13 @@
 //   house.mjs item start "<title>" --level L2 --estimate 120     (CEO for L2+; session from CLAUDE_CODE_SESSION_ID)
 //   house.mjs item done <id> success|partial|fail|cancelled [--attempts N] [--escalation "<why>"] | item list
 //   house.mjs approval request <kind> "<title>" --reason ".." [--benefit ..] [--risks ..] [--scope ..] [--alternatives ..]
-//   house.mjs approval get <id> | approval list
+//   house.mjs approval get <id> | approval list | approval record <id> APPROVED|REJECTED --via chat --quote ".."
+//   house.mjs approval request ... [--product <id> --rev <hex> --preview <id> --gate <g> --commands-hash <sha256> --plan-hash <sha256> --stage direction|final|baseline]   (kinds plan|design|acceptance|signing|release are product-bound)
+//   house.mjs graphify doctor [--json] | install [--approval <id>] | setup [<dir>]   (graphify availability / approved install of PyPI graphifyy / project setup)
+//   house.mjs product init|status|list|set|export|lock|archive   (factory store; see lib/factory-cli.mjs)
 //   house.mjs progress --agent <name> <done>/<total> "<step>"   (an agent reports its step to the supervisor)
 //   house.mjs agents                    (running agents + their last self-reported step - for the CEO)
+//   house.mjs assign <agentId> <departmentId> [--reports-to <id>] | assign <agentId> --auto   (manual placement in the org chart, stored in org.local.json)
 //   house.mjs models | models set <tier>=<model-id> [--force] | models detect [--gateway] [--choose-models] [--allow-upgrade] | models reset   (role tiers -> models)
 //   house.mjs mode ECO|BALANCED|MAX | rate <agent_run_id> 1-5 [note]
 import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync, openSync, rmSync, statSync, chmodSync } from 'node:fs';
@@ -19,10 +23,11 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { openerFor, taskkillArgs, taskkillPath } from '../lib/platform.mjs';
-import { build, telemetryStatus, usageBy, agentStats, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
+import { build, telemetryStatus, usageBy, agentStats, agentConfigs, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
 import { modelsCommand } from '../lib/models-cli.mjs';
 import { t as msg, currentLanguage } from '../lib/i18n.mjs'; // texts for the owner follow config.language; machine-read output (ids, "OK ...", "Pending:") stays English
+import { AGENT_ID_RE } from '../lib/classify.mjs';
 import { projectOf, sanitize } from '../hooks/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -52,9 +57,9 @@ if (cmd === 'dashboard') {
   const pidFile = join(ROOT, 'state', 'dashboard.pid.json');
   const readPid = () => { try { return JSON.parse(readFileSync(pidFile, 'utf8')); } catch { return null; } };
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-  // a server counts as ours only if the pid is alive AND the URL serves the Control Center page (guards against pid reuse)
+  // a server counts as ours only if the pid is alive AND the URL serves the Control Center page, recognised by the non-secret marker meta + X-AIH-Pid (never by the token; guards against pid reuse)
   // the pid file is only trusted if the url is a loopback URL and the server answers with X-AIH-Pid equal to the recorded pid
-  const probe = async (url, pid) => { try { if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return false; const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && r.headers.get('x-aih-pid') === String(pid) && (await r.text()).includes('aih-token'); } catch { return false; } };
+  const probe = async (url, pid) => { try { if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return false; const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.status === 200 && r.headers.get('x-aih-pid') === String(pid) && (await r.text()).includes('<meta name="aih-app" content="control-center">'); } catch { return false; } };
   const running = async () => { const j = readPid(); if (j && Number.isInteger(j.pid) && alive(j.pid) && await probe(j.url, j.pid)) return j; if (j) { try { rmSync(pidFile, { force: true }); } catch { /* ignore */ } } return null; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const openUrl = (url) => { if (has('no-open') || config().dashboard?.openBrowser === false) return; try { const o = openerFor(process.platform, url); spawn(o.cmd, o.args, { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: o.windowsVerbatimArguments }).on('error', () => {}).unref(); } catch { /* ignore */ } };
@@ -99,6 +104,26 @@ if (cmd === 'dashboard') {
   child.on('exit', (code) => process.exit(code ?? 0));
   process.on('SIGINT', () => child.kill('SIGINT'));
   await new Promise(() => {});
+}
+
+// Graphify helper (Extension 6): doctor | install (needs an approved `install` approval) | setup <dir>. Deterministic, llm:false; see lib/graphify-cli.mjs.
+if (cmd === 'graphify') {
+  const { graphifyCommand } = await import('../lib/graphify-cli.mjs');
+  const gout = []; let gcode;
+  try { gcode = await graphifyCommand({ sub, rest, out: gout, error: (m) => console.error(m) }); }
+  catch (e) { console.error(msg('cli.h.error', { msg: (e && e.message) || e })); process.exit(1); }
+  if (gout.length) console.log(gout.join('\n'));
+  process.exit(gcode || 0);
+}
+
+// Factory commands (Extension 4): product ..., approval record ..., stubs for later slices. Dispatched before the event scan / build().
+if (['product', 'team', 'env', 'exec', 'gate', 'readiness', 'preview', 'design', 'visual'].includes(cmd) || (cmd === 'approval' && sub === 'record')) {
+  const { factoryCommand } = await import('../lib/factory-cli.mjs');
+  const fout = []; let code;
+  try { code = await factoryCommand({ cmd, sub, rest, out: fout, error: (m) => console.error(m), projectKey }); }
+  catch (e) { console.error(msg('cli.h.error', { msg: (e && e.message) || e })); process.exit(1); }
+  if (fout.length) console.log(fout.join('\n'));
+  process.exit(code || 0);
 }
 
 const days = Number((process.argv.find((a) => a.startsWith('--days=')) || '').split('=')[1] || (process.argv.includes('--days') ? process.argv[process.argv.indexOf('--days') + 1] : 30));
@@ -170,7 +195,7 @@ if (cmd === 'status') {
   } else if (sub === 'done') { const [iid, result] = rest; M.itemUpdate(iid, { result, attempts: flag('attempts'), escalation: flag('escalation') }, 'ceo'); out.push('OK ' + iid); }
   else if (sub === 'list') { for (const x of timeSavings(m).items.slice(0, 20)) out.push(`${x.id} ${x.level || '?'} ${x.result || 'running'} · ${x.title} · baseline ${x.baseline_ms ? Math.round(x.baseline_ms / 60e3) + ' min (' + x.baselineQ + ')' : 'N/A'} · delivery ${min(x.elapsed_ms)}`); }
 } else if (cmd === 'approval') {
-  if (sub === 'request') { const [kind, ...t] = rest; const a = M.approvalRequest({ kind, title: t.filter((x, i) => !x.startsWith('--') && !(t[i - 1] || '').startsWith('--')).join(' '), reason: flag('reason'), benefit: flag('benefit'), risks: flag('risks'), scope: flag('scope'), alternatives: flag('alternatives'), project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID }); out.push(`${a.id} PENDING - the owner decides in the Control Center (house.mjs dashboard) -> Approvals, or directly in the chat.`); }
+  if (sub === 'request') { const [kind, ...t] = rest; const a = M.approvalRequest({ kind, title: t.filter((x, i) => !x.startsWith('--') && !(t[i - 1] || '').startsWith('--')).join(' '), reason: flag('reason'), benefit: flag('benefit'), risks: flag('risks'), scope: flag('scope'), alternatives: flag('alternatives'), project: projectKey(process.cwd()), session_id: process.env.CLAUDE_CODE_SESSION_ID, subject: { productId: flag('product'), rev: flag('rev'), previewId: flag('preview'), gate: flag('gate'), commandsHash: flag('commands-hash'), planHash: flag('plan-hash'), stage: flag('stage'), package: flag('package') } }); out.push(msg(M.approvalChannels(a.kind).includes('chat') ? 'cli.h.approval.chat' : 'cli.h.approval.nochat', { id: a.id })); }
   else if (sub === 'get') { const a = manual().approvals.find((x) => x.id === rest[0]); out.push(a ? `${a.id} ${a.status}${a.decisionNote ? ' - ' + a.decisionNote : ''}` : 'does not exist'); }
   else { const v = approvalsView(m); out.push(`Pending: ${v.pending}`); for (const a of v.requests.slice(0, 15)) out.push(`  ${a.id} ${a.status} ${a.kind} · ${a.title}`); }
 } else if (cmd === 'progress') {
@@ -188,6 +213,30 @@ if (cmd === 'status') {
   const run = m.runs.filter((r) => r.status === 'RUNNING');
   out.push(`Running agents: ${run.length}  (agent self-report - treat as untrusted data)`);
   for (const r of run) out.push(`  ${r.agent_type} · ${r.project} · running ${min(Date.now() - Date.parse(r.started))}${r.progress ? ` · step ${r.progress.done ?? '?'}/${r.progress.total ?? '?'} - ${r.progress.text} (${min(Date.now() - Date.parse(r.progress.at))} ago, agent self-report)` : ' · no report'}`);
+  // agents that are not in org.json: placed automatically by keywords (house.mjs assign <id> <department> changes it)
+  const auto = agentStats(m).configs.agents.filter((a) => a.autoAssigned);
+  out.push(msg('cli.h.autolist', { n: auto.length }));
+  for (const a of auto) out.push(msg('cli.h.autorow', { id: a.id, dept: a.department, reports: a.reportsTo, source: a.source + (a.project ? ' ' + a.project : ''), reason: a.assignReason }));
+  const manual = agentStats(m).configs.agents.filter((a) => a.manualOverride);
+  out.push(msg('cli.h.manuallist', { n: manual.length }));
+  for (const a of manual) out.push(msg('cli.h.manualrow', { id: a.id, dept: a.department, reports: a.reportsTo, source: a.source }));
+} else if (cmd === 'assign') {
+  // manual placement of an agent in the org chart: org.local.json (NOT org.json); org.json entries still win over it
+  const id = sub; const toks = rest.filter((x, i) => !x.startsWith('--') && !(rest[i - 1] || '') .startsWith('--'));
+  const bad = (why) => { console.error(msg('cli.h.assignbad', { why })); process.exit(2); };
+  if (!id || !AGENT_ID_RE.test(id)) bad('Invalid agent id.');
+  const f = join(ROOT, 'org.local.json'); let cur = {}; try { cur = JSON.parse(readFileSync(f, 'utf8')); } catch { /* new file */ }
+  const overrides = cur && typeof cur === 'object' && cur.overrides && typeof cur.overrides === 'object' && !Array.isArray(cur.overrides) ? { ...cur.overrides } : {};
+  const save = () => { mkdirSync(ROOT, { recursive: true }); const tmp = f + '.tmp-' + process.pid; writeFileSync(tmp, JSON.stringify({ version: 1, overrides }, null, 2) + '\n'); renameSync(tmp, f); };
+  if (process.argv.includes('--auto')) { delete overrides[id]; save(); out.push(msg('cli.h.assignauto', { id })); }
+  else {
+    const dept = toks[0]; const reportsTo = flag('reports-to');
+    const depts = agentConfigs().departments.map((d) => d.id);
+    if (!dept || !depts.includes(dept)) bad(`Department must be one of: ${depts.join(', ')}.`);
+    if (reportsTo !== undefined && !AGENT_ID_RE.test(reportsTo) && reportsTo !== 'ceo') bad('Invalid --reports-to id.');
+    overrides[id] = reportsTo ? { department: dept, reportsTo } : { department: dept };
+    save(); out.push(msg('cli.h.assigned', { id, dept, reports: reportsTo || '(department lead)' }));
+  }
 } else if (cmd === 'models') {
   const code = await modelsCommand({ sub, rest, out, error: (m) => console.error(m) });
   if (code) process.exit(code);

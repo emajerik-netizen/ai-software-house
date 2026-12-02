@@ -4,13 +4,14 @@ import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { REPO, tempHome, run, seedClaude, snapshot, IS_WIN, IS_MAC, aihRunIn, baseEnv } from './helpers.mjs';
+import http from 'node:http';
+import { REPO, tempHome, run, seedClaude, snapshot, IS_WIN, IS_MAC, aihRunIn, baseEnv, NAV_HEADERS, MARKER, tokenFromHtml } from './helpers.mjs';
 import { launchAgentPlist, launchAgentPath, LAUNCH_AGENT_LABEL } from '../scripts/launch-agent.mjs';
 
 const INSTALL = join(REPO, 'scripts', 'install.mjs'); const UNINSTALL = join(REPO, 'scripts', 'uninstall.mjs');
 const ENV = { AIH_SKIP_LAUNCHCTL: '1' };
 const stripBackups = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('backups/')));
-const fetchRoot = async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); return { status: r.status, text: await r.text() }; };
+const fetchRoot = (url, headers = {}) => new Promise((resolve, reject) => { const r = http.get(url, { headers, timeout: 3000 }, (res) => { let d = ''; res.on('data', (c) => (d += c)); res.on('end', () => resolve({ status: res.statusCode, text: d, pid: res.headers['x-aih-pid'] })); }); r.on('error', reject); r.on('timeout', () => r.destroy(new Error('timeout'))); });
 
 function installed(extra = []) {
   const home = tempHome(); const c = seedClaude(home); const original = snapshot(c);
@@ -45,7 +46,8 @@ test('background dashboard: start -> GET / 200 -> idempotent re-run -> status ->
     const s = aihRun(x, ['dashboard', '--port', '0', '--no-open']); assert.equal(s.code, 0, s.err + s.out);
     url = /(http:\/\/127\.0\.0\.1:\d+\/)/.exec(s.out)?.[1]; assert.ok(url, s.out);
     const pid = JSON.parse(readFileSync(pidFile, 'utf8')); assert.equal(pid.url, url); assert.ok(pid.pid > 1);
-    const g = await fetchRoot(url); assert.equal(g.status, 200); assert.match(g.text, /name="aih-token"/);
+    const g = await fetchRoot(url); assert.equal(g.status, 200); assert.ok(g.text.includes(MARKER), 'marker'); assert.ok(!g.text.includes('aih-token'), 'a plain GET / gets no token'); assert.equal(g.pid, String(pid.pid), 'X-AIH-Pid');
+    assert.ok(tokenFromHtml((await fetchRoot(url, NAV_HEADERS)).text), 'a navigation does get the token');
     const again = aihRun(x, ['dashboard', '--port', '0', '--no-open']); assert.equal(again.code, 0); assert.match(again.out, /already running/); assert.ok(again.out.includes(url));
     assert.equal(JSON.parse(readFileSync(pidFile, 'utf8')).pid, pid.pid, 'no second server');
     const st = aihRun(x, ['dashboard', '--status']); assert.equal(st.code, 0); assert.ok(st.out.includes(url));
@@ -125,4 +127,17 @@ test('a foreign plist at the same path is never overwritten or removed', { skip:
   const r = run(INSTALL, ['--yes', '--dashboard-autostart'], { home, env: ENV }); assert.equal(r.code, 0, r.err); assert.match(r.out, /exists and was not created by this installer/);
   assert.equal(readFileSync(plist, 'utf8'), 'foreign');
   assert.equal(run(UNINSTALL, [], { home, env: ENV }).code, 0); assert.equal(readFileSync(plist, 'utf8'), 'foreign');
+});
+
+test('dashboard --status / re-run detect the server by the marker + X-AIH-Pid, not by the token; a look-alike without the marker is not trusted', async () => {
+  const x = installed(); const pidFile = join(x.c, 'ai-house', 'state', 'dashboard.pid.json'); mkdirSync(dirname(pidFile), { recursive: true });
+  // a tiny look-alike server in a CHILD process (the launcher runs synchronously): it answers with its own pid in X-AIH-Pid and the body from $BODY
+  const code = "const b=process.env.BODY;require('http').createServer((q,r)=>{r.writeHead(200,{'X-AIH-Pid':String(process.pid),'Content-Type':'text/html'});r.end(b)}).listen(0,'127.0.0.1',function(){console.log('PORT '+this.address().port)})";
+  const start = async (body) => { const c = spawn(process.execPath, ['-e', code], { env: { ...baseEnv(x.home), BODY: body }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const port = await new Promise((res, rej) => { let b = ''; const t = setTimeout(() => rej(new Error('no start')), 5000); c.stdout.on('data', (d) => { b += d; const m = /PORT (\d+)/.exec(b); if (m) { clearTimeout(t); res(Number(m[1])); } }); }); return { c, url: `http://127.0.0.1:${port}/` }; };
+  const point = (c, url) => writeFileSync(pidFile, JSON.stringify({ pid: c.pid, port: Number(new URL(url).port), url, started: new Date().toISOString() }));
+  const old = await start('<html><head><meta name="aih-token" content="' + 'a'.repeat(48) + '"></head></html>'); // the OLD scraping signal only
+  try { point(old.c, old.url); assert.equal(aihRun(x, ['dashboard', '--status']).code, 3, 'a token-only page is not recognised'); assert.ok(!existsSync(pidFile), 'stale pid file removed'); } finally { old.c.kill(); }
+  const good = await start('<html><head>' + MARKER + '</head></html>'); // the marker, no token
+  try { point(good.c, good.url); const st = aihRun(x, ['dashboard', '--status']); assert.equal(st.code, 0, st.err + st.out); assert.ok(st.out.includes(good.url)); } finally { good.c.kill(); }
 });

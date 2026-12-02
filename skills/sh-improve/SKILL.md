@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 - **Purpose:** Regular review of the ecosystem.
 - **Input:** period (default 30 days)
-- **Agents:** none or one haiku agent for summarizing
+- **Agents:** none or one light-tier agent for summarizing
 - **When:** Once a month or on request.
 - **Quality gates:** -
 - **Output:** Recommendations document

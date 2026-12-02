@@ -84,13 +84,26 @@ function findOnWindowsPath(name, env, exists) {
 // null = refuse (invalid model id or a path with characters that cannot be quoted safely).
 export function probeInvocation(id, { bin = 'claude', platform = process.platform, env = process.env, exists = existsSync } = {}) {
   if (!isModelId(id)) return null;
-  const args = ['-p', 'Reply OK', '--model', id];
+  const args = ['-p', 'Reply OK', '--model', id, '--tools', '']; // no tools at all for the probe: the model under test is not trusted
   if (platform !== 'win32') return { file: bin, args, options: {} };
   let full = bin;
   if (!/[\\/]/.test(bin) && !/\.(exe|cmd|bat)$/i.test(bin)) full = findOnWindowsPath(bin, env, exists) || bin;
   if (!/\.(cmd|bat)$/i.test(full)) return { file: full, args, options: {} };
   if (unsafeEmbeddedChars(full, 'win32') || /[&^|<>]/.test(full)) return null;
-  const line = `"${full}" -p "Reply OK" --model "${id}"`;
+  const line = `"${full}" -p "Reply OK" --model "${id}" --tools ""`;
+  return { file: comSpec(env), args: ['/d', '/s', '/c', `"${line}"`], options: { windowsVerbatimArguments: true } };
+}
+
+// Generic twin of probeInvocation for any argument list (used by `aih models check --tools`). Same rules: no `shell: true`; on Windows a
+// .cmd/.bat shim runs through %ComSpec% with ONE quoted command line, and any argument with a character that cannot be quoted safely -> null.
+export function buildClaudeInvocation(args, { bin = 'claude', platform = process.platform, env = process.env, exists = existsSync } = {}) {
+  if (!Array.isArray(args) || args.some((x) => typeof x !== 'string' || /[\r\n\0]/.test(x))) return null;
+  if (platform !== 'win32') return { file: bin, args, options: {} };
+  let full = bin;
+  if (!/[\\/]/.test(bin) && !/\.(exe|cmd|bat)$/i.test(bin)) full = findOnWindowsPath(bin, env, exists) || bin;
+  if (!/\.(cmd|bat)$/i.test(full)) return { file: full, args, options: {} };
+  if (unsafeEmbeddedChars(full, 'win32') || /[&^|<>]/.test(full) || args.some((x) => /["&^|<>%!]/.test(x))) return null;
+  const line = [`"${full}"`, ...args.map((x) => `"${x}"`)].join(' ');
   return { file: comSpec(env), args: ['/d', '/s', '/c', `"${line}"`], options: { windowsVerbatimArguments: true } };
 }
 
@@ -196,6 +209,8 @@ const WORDS = [
   ['high', 30, (t) => ['opus', 'fable', 'ultra', '405b'].includes(t)], ['high', 25, (t) => t === 'r1' || t.startsWith('reason')], ['high', 20, (t) => t === 'pro' || t === 'large'],
   ['mid', 12, (t) => t === 'sonnet'], ['mid', 11, (t) => t === '70b'], ['mid', 10, (t) => t === 'plus' || t === 'medium'],
 ];
+// Fable family = any id with a `fable` word in it (fable, claude-fable-5, vendor/fable:latest). Used by the advisor opt-in rule (manage.mjs).
+export const isFableFamily = (id) => isModelId(id) && tokensOf(id).includes('fable');
 export function classifyModelId(id) {
   const s = String(id); if (!isModelId(s) || EXCLUDED_RE.test(s)) return { cls: null, score: 0 };
   const toks = tokensOf(s);
@@ -211,7 +226,9 @@ export function classifyModelId(id) {
 // ids -> { top: [ids...], senior: [...], standard: [...], light: [...] } ordered best-first (the caller probes the first 2 of each)
 export function rankTiers(ids) {
   const by = { high: [], mid: [], low: [] };
-  for (const id of new Set(ids)) { const c = classifyModelId(id); if (c.cls) by[c.cls].push({ id, score: c.score }); }
+  // an id the heuristics do not recognise (gpt-4o, deepseek-chat, qwen..., `auto`) is a usable chat model of unknown strength -> mid class,
+  // ranked behind the recognised mid models (score 0). Only non-chat ids (EXCLUDED_RE) and invalid ids are dropped. (Extension 4, plan 4.1)
+  for (const id of new Set(ids)) { const c = classifyModelId(id); if (c.cls) by[c.cls].push({ id, score: c.score }); else if (isModelId(id) && !EXCLUDED_RE.test(id)) by.mid.push({ id, score: 0 }); }
   for (const k of Object.keys(by)) by[k].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   const H = by.high.map((x) => x.id), Mi = by.mid.map((x) => x.id), L = by.low.map((x) => x.id);
   return { top: [...H, ...Mi], senior: [...H.slice(1), ...H.slice(0, 1), ...Mi], standard: Mi, light: L };
@@ -234,6 +251,82 @@ export function resolveTiers({ prefs, pool = [], availability = {}, upgrade = fa
     if (upgrade) { tierModels[t] = up; upgraded[t] = up; } else blocked[t] = up;
   });
   return { tierModels, upgraded, blocked };
+}
+
+// Fill every empty tier: the nearest STRONGER tier's model first (top is the strongest), then a weaker assigned one, then the pool.
+// -> { tierModels, filled: { tier: id } } (filled = only the tiers that were empty before)
+export function fillTiers(tierModels, pool = [], ok = () => true) {
+  const out = { ...tierModels }; const filled = {};
+  TIERS.forEach((t, i) => {
+    if (out[t]) return;
+    let m = null;
+    for (let j = i - 1; j >= 0 && !m; j--) m = out[TIERS[j]] || null;
+    for (let j = i + 1; j < TIERS.length && !m; j++) m = out[TIERS[j]] || null;
+    if (!m) m = pool.find(ok) || null;
+    if (m) { out[t] = m; filled[t] = m; }
+  });
+  return { tierModels: out, filled };
+}
+
+// ---- model state (Extension 4, plan 4.2) ----
+// Pure. cfg = config.json; installedAgentModels = the `model:` values of the shipped agents (array, or { agent: model });
+// opts.baseUrlSet = ANTHROPIC_BASE_URL is set (env or settings.json; the caller does the I/O, see gatewayConfig).
+//   multi          Anthropic (also `{}` = shipped aliases) or a gateway with >= 2 distinct filled tiers
+//   single         gateway, all four tiers filled with ONE id (degraded mode, plan 4.3)
+//   misconfigured  gateway with an empty tier, or a shipped agent still on a Claude alias that no tier maps to
+//   unknown        a base URL is set but the models were never detected (the default after `install --yes`)
+export function modelState(cfg, installedAgentModels = [], { baseUrlSet = false } = {}) {
+  const c = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+  const tm = effectiveTierModels(c);
+  const gateway = c.modelSource === 'gateway';
+  // "detected" = a detection run stored its result (availableModels); a hand-made `aih models set` alone does not count
+  const detected = gateway || (!!c.availableModels && typeof c.availableModels === 'object' && Object.keys(c.availableModels).length > 0);
+  if (!gateway) {
+    if (baseUrlSet && !detected) return { state: 'unknown', reason: 'not-detected', gateway: false, tierModels: tm, advisorAvailable: false };
+    return { state: 'multi', gateway: false, tierModels: tm, advisorAvailable: true };
+  }
+  const advisorAvailable = !(tm.top && tm.top === tm.standard);
+  const empty = TIERS.filter((tier) => !tm[tier]);
+  if (empty.length) return { state: 'misconfigured', reason: 'empty-tier', empty, gateway: true, tierModels: tm, advisorAvailable };
+  const used = new Set(Object.values(tm));
+  const list = Array.isArray(installedAgentModels) ? installedAgentModels : Object.values(installedAgentModels && typeof installedAgentModels === 'object' ? installedAgentModels : {});
+  const onAlias = [...new Set(list.filter((m) => typeof m === 'string' && ALIASES.includes(m) && !used.has(m)))];
+  if (onAlias.length) return { state: 'misconfigured', reason: 'agent-on-alias', aliases: onAlias, gateway: true, tierModels: tm, advisorAvailable };
+  return { state: used.size === 1 ? 'single' : 'multi', gateway: true, tierModels: tm, models: [...used], advisorAvailable };
+}
+
+// ---- capabilities (plan 4.4): config.modelCapabilities { id: { vision, tools } } with true | false | 'unknown' ----
+// Anthropic aliases and claude-* ids: vision + tools true; every other (gateway) id: 'unknown' until the owner sets / checks it.
+export const isAnthropicModel = (id) => ALIASES.includes(id) || /^claude-/i.test(String(id));
+export const CAP_KEYS = ['vision', 'tools'];
+export const defaultCapabilities = (id) => (isAnthropicModel(id) ? { vision: true, tools: true } : { vision: 'unknown', tools: 'unknown' });
+export function effectiveCapabilities(cfg, id) {
+  const all = cfg && typeof cfg.modelCapabilities === 'object' && cfg.modelCapabilities && !Array.isArray(cfg.modelCapabilities) ? cfg.modelCapabilities : {};
+  const own = Object.hasOwn(all, id) && all[id] && typeof all[id] === 'object' ? all[id] : {};
+  const d = defaultCapabilities(id);
+  return Object.fromEntries(CAP_KEYS.map((k) => [k, own[k] === true || own[k] === false ? own[k] : d[k]]));
+}
+// map to store: existing entries are never overwritten, missing ones get the defaults
+export function withCapabilityDefaults(existing, ids) {
+  const out = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...existing } : {};
+  for (const id of ids) if (isModelId(id) && !Object.hasOwn(out, id)) out[id] = defaultCapabilities(id);
+  return out;
+}
+
+// settings.json `env` lines that point Claude Code's model aliases at the discovered models: top -> opus, standard -> sonnet, light -> haiku
+// and small-fast. ASSUMPTION: Claude Code honours these for alias resolution and background calls - to be verified in pilot P3.
+export const ALIAS_ENV_KEYS = ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL'];
+export function aliasEnv(tierModels) {
+  const tm = tierModels || {}; const out = {};
+  if (tm.top) out.ANTHROPIC_DEFAULT_OPUS_MODEL = tm.top;
+  if (tm.standard) out.ANTHROPIC_DEFAULT_SONNET_MODEL = tm.standard;
+  if (tm.light) { out.ANTHROPIC_DEFAULT_HAIKU_MODEL = tm.light; out.ANTHROPIC_SMALL_FAST_MODEL = tm.light; }
+  return out;
+}
+// settingsEnv = the `env` object of settings.json -> the wanted keys that are missing or point at another model
+export function missingAliasEnv(settingsEnv, tierModels) {
+  const have = settingsEnv && typeof settingsEnv === 'object' && !Array.isArray(settingsEnv) ? settingsEnv : {};
+  return Object.fromEntries(Object.entries(aliasEnv(tierModels)).filter(([k, v]) => have[k] !== v));
 }
 
 export const anthropicPrefs = (advisor = 'opus') => { const d = defaultTierModels(advisor); return { top: [d.top], senior: [d.senior], standard: [d.standard], light: [d.light] }; };
@@ -301,6 +394,19 @@ export async function chooseModels({ useGateway, choose = false, allowUpgrade = 
     for (const id of ids) { availability[id] = probeFn(id, { timeoutMs: probeTimeoutMs }); log(`  ${id.padEnd(28)} ${availability[id]}`); }
   }
   let r = resolveTiers({ prefs, pool, availability });
+  let tierFilled = {};
+  if (source === 'gateway') {
+    // Gateway: never an upgrade prompt (a gateway has no price ladder we can know). Every empty tier is filled from the discovered pool,
+    // nearest STRONGER tier first; a one-model pool fills all tiers. One notice line + config.tierFilled. (plan 4.1)
+    const f = fillTiers(r.tierModels, pool, (id) => availability[id] !== 'unavailable');
+    r = { ...r, tierModels: f.tierModels, blocked: {}, upgraded: {} };
+    // tierFilled = every tier that runs on a model which is not in its OWN candidate list (borrowed from a neighbour tier or filled from the pool)
+    tierFilled = Object.fromEntries(TIERS.filter((tier) => r.tierModels[tier] && !(prefs[tier] || []).includes(r.tierModels[tier])).map((tier) => [tier, r.tierModels[tier]]));
+    if (Object.keys(tierFilled).length) {
+      const distinct = [...new Set(Object.values(r.tierModels))];
+      log(distinct.length === 1 ? M('models.m.single', { id: distinct[0] }) : M('models.m.filled', { tiers: Object.keys(tierFilled).join(', ') }));
+    }
+  }
   const blockedTiers = Object.keys(r.blocked);
   if (blockedTiers.length) {
     const use = [...new Set(Object.values(r.blocked))].join(', ');
@@ -311,7 +417,7 @@ export async function chooseModels({ useGateway, choose = false, allowUpgrade = 
   }
   // the other usable candidates of each tier's own list (what the CEO may try once after a model_not_found)
   const alternatives = Object.fromEntries(TIERS.map((t) => [t, (prefs[t] || []).filter((id) => id !== r.tierModels[t] && availability[id] !== 'unavailable')]));
-  return { alternatives, tierModels: r.tierModels, availability, modelSource: source, gateway: source === 'gateway' ? gw.origin : null, discovered: source === 'gateway' ? list.filter((id) => !EXCLUDED_RE.test(id)).slice(0, 200) : [], blocked: r.blocked, upgraded: r.upgraded };
+  return { alternatives, tierModels: r.tierModels, availability, modelSource: source, tierFilled, gateway: source === 'gateway' ? gw.origin : null, discovered: source === 'gateway' ? list.filter((id) => !EXCLUDED_RE.test(id)).slice(0, 200) : [], blocked: r.blocked, upgraded: r.upgraded };
 }
 
 // text table: tier -> model (status) [+ agents]

@@ -2,12 +2,17 @@
 // AI Software House - local activity log collector (async command hook). Writes normalized events to
 // ~/.claude/ai-house/events/YYYY-MM.jsonl. Stores metadata only: never prompt text, file contents or tool outputs.
 // Nothing leaves the machine.
-import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, statSync, unlinkSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, statSync, unlinkSync, existsSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join, dirname, basename, resolve } from 'node:path';
 import { readStdin, emit, heartbeat, loadConfig, projectOf, projectSettings, sanitize, readJson, STATE_DIR, eventId } from './lib.mjs';
 
 const GRAPHIFY_RE = /(?:^|[\s;&|(])(?:\S*[\\/])?graphify(?:\.exe|\.cmd)?\s+(query|path|explain|affected|update|god-nodes|cycles|check-update|section|cluster-only)\b/;
-const TEST_RE = /\b(npm (?:run )?test|node --test|npx (?:playwright|vitest|jest)|pytest|gulp test|npx tsc --noEmit|npm run (?:typecheck|lint|test:\S+))/;
+// test runners (Extension 4 adds the platform ones: Gradle, .NET, Xcode, SwiftPM, Cargo). `(?:\b|^)` lets a path-led runner such as ./gradlew match at index 0.
+const TEST_RE = /(?:\b|^)(npm (?:run )?test|node --test|npx (?:playwright|vitest|jest)|pytest|gulp test|npx tsc --noEmit|npm run (?:typecheck|lint|test:\S+)|(?:\.?[\\/])?gradlew(?:\.bat)? (?:[\w:.-]+ )*?(?:[\w.-]*:)*(?:test|testDebugUnitTest)\b|gradle (?:[\w:.-]+ )*?(?:[\w.-]*:)*(?:test|testDebugUnitTest)\b|dotnet test\b|xcodebuild (?:\S+ )*?test\b|swift test\b|cargo test\b)/;
+// attestation (plan 2.3): only these mutating house.mjs subcommands are attested; reading commands never are
+const ATTEST_SUB = /^(?:gate set|exec (?:start|run)|preview add|product lock|design (?:assess|handoff|finding (?:add|resolve)))$/; // Extension 5: design assess|handoff and design finding add|resolve (three words)
+const RECORD_RE = /^RECORD (\S{1,80}) ([0-9a-f]{32,64})\s*$/gm;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 
 const p = await readStdin();
@@ -62,6 +67,78 @@ function emitUsage(byModel, extra) {
   }
 }
 
+// ---- attestation (Extension 4, plan 2.3) ----
+// Accident / casual-tamper friction, NOT proof: a program written to forge events can still do it (see the threat model in the plan, section 0).
+// Who really ran a mutating house.mjs command: the CLI prints "RECORD <recId> <nonce>" and stores sha256(nonce); this hook (PostToolUse, Bash) sees the
+// real tool output and emits factory.attested {recId, nonceHash, agent_type, agent_id, session_id, tool_use_id, shadowed}. The nonce itself is never logged.
+// Only ONE simple command counts (no ; & | < > backtick $( ( ) newline outside single quotes, so a house.mjs call cannot be wrapped in a script that prints a
+// fake RECORD line); a trailing "2>&1" is allowed. The program must be house.mjs / aih (optionally run as "node <path>/house.mjs").
+function simpleTokens(command) {
+  const c = String(command || '').trim().replace(/\s+2>&1$/, '');
+  if (!c || c.length > 4000) return null;
+  const toks = []; let cur = null; let q = null;
+  for (let i = 0; i < c.length; i++) {
+    const ch = c[i];
+    if (q === "'") { if (ch === "'") q = null; else cur += ch; continue; }
+    if (q === '"') { if (ch === '"') q = null; else if (ch === '`' || (ch === '$' && c[i + 1] === '(')) return null; else cur += ch; continue; }
+    if (ch === "'" || ch === '"') { q = ch; cur = cur ?? ''; continue; }
+    if (/[\n\r;&|`<>(){}]/.test(ch) || (ch === '$' && c[i + 1] === '(')) return null;
+    if (/\s/.test(ch)) { if (cur !== null) { toks.push(cur); cur = null; } continue; }
+    cur = (cur ?? '') + ch;
+  }
+  if (q) return null;
+  if (cur !== null) toks.push(cur);
+  return toks;
+}
+function attestedSubcommand(command) {
+  const toks = simpleTokens(command); if (!toks) return null;
+  const bn = (x) => String(x).replace(/^.*[\\/]/, '').toLowerCase();
+  let i = 0; while (i < toks.length && /^[A-Za-z_]\w*=/.test(toks[i])) i++;
+  if (/^(node|nodejs)(\.exe)?$/.test(bn(toks[i] || ''))) i++;
+  const prog = bn(toks[i] || '');
+  if (!(prog === 'house.mjs' || /^aih(\.cmd|\.ps1|\.mjs)?$/.test(prog))) return null;
+  let sub = (toks[i + 1] || '') + ' ' + (toks[i + 2] || '');
+  if (toks[i + 1] === 'design' && toks[i + 2] === 'finding') sub += ' ' + (toks[i + 3] || '');
+  return ATTEST_SUB.test(sub.trim()) ? sub.trim() : null;
+}
+const outText = (r) => (typeof r === 'string' ? r : [r?.stdout, r?.output].filter((x) => typeof x === 'string').join('\n'));
+const gitRoot = (dir) => { let d = resolve(dir); for (let i = 0; i < 40; i++) { if (existsSync(join(d, '.git'))) return d; const par = dirname(d); if (par === d) return null; d = par; } return null; };
+// a project-level agent file with the same name as the running agent type may have replaced the shipped one: the attestation is then marked shadowed
+function isShadowed(agentType, cwd) {
+  if (!agentType) return false;
+  if (!/^[A-Za-z0-9][\w.-]{0,80}$/.test(agentType)) return true; // odd names are treated as shadowed
+  // Claude Code identifies a subagent by its frontmatter `name:`, not by the file name: scan every *.md (recursive, capped) in <cwd> and <gitRoot> .claude/agents
+  try {
+    const roots = new Set([resolve(cwd)]); const g = gitRoot(cwd); if (g) roots.add(g);
+    let files = 0;
+    const walk = (dir, depth) => {
+      if (depth > 4) return true;
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (++files > 300) return true; // cap reached: unknown -> treated as shadowed
+        const f = join(dir, e.name);
+        if (e.isDirectory()) { if (walk(f, depth + 1)) return true; continue; }
+        if (!/\.md$/i.test(e.name)) continue;
+        if (statSync(f).size > 65536) return true;
+        const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(f, 'utf8'));
+        const nm = fm && /^name:\s*["']?([^"'\r\n#]+?)["']?\s*$/m.exec(fm[1]);
+        if (!nm) { if (e.name.replace(/\.md$/i, '') === agentType) return true; continue; }
+        if (nm[1].trim() === agentType) return true;
+      }
+      return false;
+    };
+    for (const r of roots) { const d = join(r, '.claude', 'agents'); if (existsSync(d) && walk(d, 0)) return true; }
+    return false;
+  } catch { return true; } // parse / read error: shadowed
+}
+function attest(command) {
+  const sub = attestedSubcommand(command); if (!sub) return;
+  const text = outText(p.tool_response); let m = null; let last = null;
+  RECORD_RE.lastIndex = 0; while ((m = RECORD_RE.exec(text))) last = m;
+  if (!last) return;
+  emit({ ...base, type: 'factory.attested', tool_use_id: p.tool_use_id, recId: last[1], nonceHash: createHash('sha256').update(last[2]).digest('hex'),
+    shadowed: isShadowed(p.agent_type, p.cwd || process.cwd()), meta: { command: sub }, quality: 'MEASURED' });
+}
+
 const ev = p.hook_event_name;
 const ti = p.tool_input || {};
 const now = Date.now();
@@ -83,7 +160,7 @@ try {
           stSet('tool-' + tid, { t: now });
           emit({ ...base, type: 'task.assigned', tool_use_id: tid, task_id: tid,
             meta: { subagent, description: sanitize(ti.description, 80), model_requested: ti.model, background: !!ti.run_in_background, isolation: ti.isolation } });
-          if (subagent === 'cto-advisor') emit({ ...base, type: 'escalation.requested', tool_use_id: tid, task_id: tid, model: cfg.advisorModel, meta: { description: sanitize(ti.description, 80) } });
+          if (subagent === 'cto-advisor') emit({ ...base, type: 'escalation.requested', tool_use_id: tid, task_id: tid, model: ti.model || cfg.advisorModel || cfg.tierModels?.top || undefined /* the real model is on task.completed (resolvedModel) */, meta: { description: sanitize(ti.description, 80) } });
         } else {
           const r = p.tool_response || {};
           const st = stGet('tool-' + tid); stDel('tool-' + tid);
@@ -95,6 +172,7 @@ try {
         if (pre) emit({ ...base, type: 'skill.invoked', tool_use_id: tid, meta: { skill: sanitize(ti.skill || ti.command, 60) } });
       } else if (p.tool_name === 'Bash') {
         const cmd = String(ti.command || '');
+        if (ok) attest(cmd);
         // only really executed commands: no heredocs, the segment must start with a graphify / test command
         const segs = cmd.includes('<<') ? [] : cmd.split(/\n|&&|\|\||;|\|/).map((x) => x.trim().replace(/^(\w+=\S+\s+)+/, ''));
         const g = segs.map((x) => /^(?:\S*[\\/])?graphify(?:\.exe|\.cmd)?\s+/.test(x) && GRAPHIFY_RE.exec(' ' + x)).find(Boolean);

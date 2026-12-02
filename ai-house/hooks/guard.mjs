@@ -6,23 +6,26 @@
 //   guard.mjs docs-only  -> the agent may only write .md files and docs/ folders (analysts, documentation)
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { readStdin, emit, sanitize, projectOf, loadConfig } from './lib.mjs';
+import { readStdin, emit, sanitize, projectOf, loadConfig, ROOT } from './lib.mjs';
 import { t } from '../lib/i18n.mjs';
 
 const HOME = homedir();
 const IS_WIN = process.platform === 'win32';
 // The Windows / path rules live in guard-win.mjs. If that file is missing or broken the POSIX rules below still work (no Windows rules, POSIX file rules inline).
 let winVerdict = () => ({ verdict: null, why: null });
+let isWriterCommand = (c) => /(>|tee|mv|cp|rm|ln|sed -i|perl -i|python|node)/.test(c); // fallback only if guard-win.mjs is missing
+let factoryShellVerdict = () => ({ verdict: null, why: null }); // Extension 4 shell rules (guard-win.mjs)
 let fileVerdict = ({ filePath, mode, isAgent }) => {
   const R = (...x) => resolve(...x).replace(/\\/g, '/'); // forward slashes so the same checks work on a Windows host
   const fp = R(String(filePath || '').replace(/^~/, HOME));
   if (mode === 'docs-only' && !/\.(md|mdx)$/i.test(fp) && !/\/docs\//.test(fp)) return { verdict: 'deny', why: 'guard.deny.docs_only' };
   if (isAgent && (fp === R(HOME, '.claude/settings.json') || fp.startsWith(R(HOME, '.claude/ai-house/hooks')))) return { verdict: 'deny', why: 'guard.deny.settings' };
+  if (!isAgent && fp === R(HOME, '.claude/ai-house/manual.json')) return { verdict: 'ask', why: 'guard.ask.manual_store' };
   if (isAgent && (fp.startsWith(R(HOME, '.claude/agents')) || ['config.json', 'manual.json', 'audit.jsonl', 'org.custom.json'].some((f) => fp === R(HOME, '.claude/ai-house', f)) || fp.startsWith(R(HOME, '.claude/ai-house/backups')))) return { verdict: 'deny', why: 'guard.deny.agent_files' };
   if (/\/\.env(\.[\w-]+)?$/.test(fp) && !/\.env\.example$/.test(fp)) return { verdict: 'ask', why: 'guard.ask.env_write' };
   return { verdict: null, why: null };
 };
-try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; } catch { /* keep the fallbacks */ }
+try { const g = await import('./guard-win.mjs'); winVerdict = g.winVerdict; fileVerdict = g.fileVerdict; if (typeof g.factoryShellVerdict === 'function') factoryShellVerdict = g.factoryShellVerdict; if (typeof g.isWriterCommand === 'function') isWriterCommand = g.isWriterCommand; } catch { /* keep the fallbacks */ }
 const p = await readStdin();
 const mode = process.argv[2] || 'default';
 const ti = p.tool_input || {};
@@ -96,6 +99,30 @@ const ASK = [
   [/\b(az\s+(webapp\s+deploy|functionapp\s+deployment|deployment\s+(group|sub)\s+create)|firebase\s+deploy|netlify\s+deploy\b[^\n]*--prod|fly(ctl)?\s+deploy|kubectl\s+(apply|delete)|terraform\s+(apply|destroy)|docker\s+push|wrangler\s+(deploy|publish))\b/i, 'guard.ask.deploy'],
 ];
 
+// Extension 6: is this command (one segment at a time, line continuations joined) a raw installer / runner for the graphify package?
+// Anchored at the START of a command segment (after ; && || | newline, optional VAR=x / env / sudo / path prefix), so `grep "pip install graphifyy"` or a commit message stays allowed.
+// The package token is `graphifyy` or the typosquat-prone `graphify` (also graphifyy==1.0, graphifyy[x], git+https://...graphify...).
+const GFY_PKG = /(?<![\w.\/-])graphifyy?(?![\w-])|git\+\S*graphify/i;
+function rawGraphifyInstall(cmd, depth = 0) {
+  if (depth > 3) return false;
+  const text = String(cmd).replace(/\\\r?\n/g, ' ');
+  for (let seg of text.split(/;|&&|\|\||\||\r?\n|\$\(|`/)) {
+    seg = seg.trim().replace(/^[({]\s*/, '');
+    for (let k = 0; k < 6; k++) { const n = seg.replace(/^(?:[A-Za-z_]\w*=\S*\s+|(?:env|sudo|command|exec|nohup|time)(?:\s+-\S+)*\s+)/, ''); if (n === seg) break; seg = n; }
+    const sh = /^(?:\S*[\/\\])?(?:ba|z|da|k)?sh(?:\.exe)?\s+(?:-\w+\s+)*-\w*c\s+(.*)$/.exec(seg);
+    if (sh) { if (rawGraphifyInstall(sh[1].replace(/^\s*(["'])([\s\S]*)\1\s*$/, '$2'), depth + 1)) return true; continue; }
+    const m = /^(?:\S*[\/\\])?(uvx|uv|pipx|pip[\d.]*|python[\d.]*|py)(?:\.exe)?(?=\s)(.*)$/i.exec(seg);
+    if (!m || !GFY_PKG.test(m[2])) continue;
+    const tool = m[1].toLowerCase(); const rest = m[2];
+    if (tool === 'uvx') return true;
+    if (tool === 'uv' && /\s(tool|pip|run|add|x)\b/.test(rest)) return true;
+    if (tool === 'pipx' && /\s(install|run|upgrade|reinstall|inject)\b/.test(rest)) return true;
+    if (/^pip/.test(tool) && /\sinstall\b/.test(rest)) return true;
+    if (/^(python|py)/.test(tool) && /\s-m\s*pip\b/.test(rest) && /\sinstall\b/.test(rest)) return true;
+  }
+  return false;
+}
+
 function decide(decision, key) {
   const reason = t(key);
   emit({ type: decision === 'deny' ? 'approval.denied' : 'approval.requested', session_id: p.session_id, agent_id: p.agent_id, agent_type: p.agent_type,
@@ -116,19 +143,28 @@ try {
     // Windows host: a second pass that reads backslashes as bash escapes (r\m -rf ~); only a deny counts (an escaped Windows path would look "outside the project")
     if (IS_WIN && rmVerdict(cmd, true) === 'deny') decide('deny', 'guard.deny.rm_home');
     // a subagent must not control agents through the local dashboard API or rewrite their configuration through the shell
-    if (p.agent_id && new RegExp(`(127\\.0\\.0\\.1|localhost):${port}/api/agents`).test(cmd)) decide('deny', 'guard.deny.dashboard_api');
-    if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && /(>|tee|mv|cp|rm|sed -i|perl -i|python|node)/.test(cmd)) decide('deny', 'guard.deny.agent_config_shell');
+    // Extension 4 (accident / casual-tamper friction, NOT protection against a deliberately forged request): store writers, AI House module imports from
+    // inline scripts, project agent definitions + Claude Code settings, Control Center token / POST decisions / preview-frame. Agents deny, the main session is asked.
+    const fsv = factoryShellVerdict(cmd, { isAgent: !!p.agent_id, aihRoot: ROOT });
+    if (fsv.verdict === 'deny') decide('deny', fsv.why);
+    if (p.agent_id && /(\.claude[\\/]agents|\.claude[\\/]ai-house[\\/](config\.json|manual\.json|audit\.jsonl|backups|org\.custom\.json))/i.test(cmd) && isWriterCommand(cmd)) decide('deny', 'guard.deny.agent_config_shell'); // writer words only as real command tokens, never inside a path (mkdtemp names like aih-test-xrm3cp)
     // a subagent must not change the model map, the mode or stop the Control Center through the CLI (reading / progress / items stay allowed)
     // also catches wrapper / quoted forms: bash -c 'aih models reset', aih 'models' set …, "aih" "mode" MAX
-    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|reset|detect)\b|mode\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
+    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?(models["']?\s+["']?(set|set-cap|check|reset|detect)\b|mode\b|approval["']?\s+["']?record\b|product["']?\s+["']?(lock|archive)\b|dashboard\b[^\n]*--stop)/.test(cmd)) decide('deny', 'guard.deny.house_cli');
+    // Extension 6: the graphify package is installed only through `house.mjs graphify install` (checks an APPROVED `install` approval in code).
+    // A raw installer / runner for it (uvx, uv tool|pip|run|add, pipx, pip, python -m pip) is denied for subagents and asked for the main session.
+    if (rawGraphifyInstall(cmd)) decide(p.agent_id ? 'deny' : 'ask', p.agent_id ? 'guard.deny.graphify_install' : 'guard.ask.graphify_install');
+    // `graphify setup --register-global` (global `graphify install`, writes outside the project) is for the owner / main session only
+    if (p.agent_id && /(house\.mjs|(^|[\s\/\\;&|(`'"])aih(\.cmd|\.ps1|\.mjs)?)["']?\s+["']?graphify\b[^\n]*--register-global/.test(cmd.replace(/\\\r?\n/g, ' '))) decide('deny', 'guard.deny.graphify_global');
     if (rmv === 'ask' || win.verdict === 'ask' && win.why === 'guard.ask.rm_outside') decide('ask', 'guard.ask.rm_outside');
     for (const [re, why] of ASK) {
       if (!re.test(cmd)) continue;
       decide('ask', why);
     }
     if (win.verdict === 'ask') decide('ask', win.why);
+    if (fsv.verdict === 'ask') decide('ask', fsv.why);
   } else if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(p.tool_name)) {
-    const fv = fileVerdict({ filePath: String(ti.file_path || ti.notebook_path || ''), home: HOME, mode, isAgent: !!p.agent_id, platform: process.platform });
+    const fv = fileVerdict({ filePath: String(ti.file_path || ti.notebook_path || ''), home: HOME, mode, isAgent: !!p.agent_id, platform: process.platform, aihRoot: ROOT, cwd: p.cwd });
     if (fv.verdict) decide(fv.verdict, fv.why);
   }
 } catch { /* on a guard error the normal permissions apply */ }

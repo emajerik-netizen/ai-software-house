@@ -96,3 +96,11 @@ echo OK
   chmodSync(f, 0o755); return dir;
 }
 export const withFakeClaude = (home, missing = [], extra = '') => ({ PATH: fakeClaude(join(home, 'fakebin'), missing, extra) + delimiter + process.env.PATH, AIH_SKIP_LAUNCHCTL: '1' });
+
+// A real browser navigation sends these; the Control Center injects its token only into a GET / that carries them (Extension 4).
+// A plain request (curl, a probe, an agent) gets the page without the token.
+export const NAV_HEADERS = { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'none' };
+// what a same-origin fetch() from the served page sends on its POSTs (plus Origin, which the caller builds from the port)
+export const SAME_ORIGIN_FETCH = { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' };
+export const MARKER = '<meta name="aih-app" content="control-center">';
+export const tokenFromHtml = (html) => /name="aih-token" content="([0-9a-f]{48})"/.exec(String(html))?.[1];

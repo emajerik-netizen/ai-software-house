@@ -12,3 +12,4 @@ docs/internal/
 graphify-out/
 
 scripts/prepublish-scan.local.json
+tests/fixtures/factory/.fakebin-*/

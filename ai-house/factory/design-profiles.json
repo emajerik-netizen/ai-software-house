@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "_comment": "Design Quality Score profiles (plan 3.4). Weights per category sum to 100. A product picks one with design.dqsProfile; design.threshold overrides defaultThreshold. Data only: lib/design-score.mjs reads it.",
+  "categories": ["usability", "visual", "consistency", "a11y", "platform", "responsive", "interaction"],
+  "defaultThreshold": 75,
+  "minCoverage": 60,
+  "visionCategories": ["visual", "consistency", "platform", "responsive"],
+  "criticalBlockCategories": ["usability", "a11y", "interaction"],
+  "a11yRequiredChecks": ["contrast-pairs", "img-alt", "input-labels", "focus-visible", "keyboard-reach", "touch-targets", "reduced-motion"],
+  "a11yBrowserChecks": ["focus-visible", "keyboard-reach", "touch-targets", "reduced-motion"],
+  "profiles": {
+    "default": { "usability": 25, "visual": 20, "consistency": 15, "a11y": 15, "platform": 10, "responsive": 10, "interaction": 5 },
+    "enterprise": { "usability": 25, "visual": 10, "consistency": 20, "a11y": 20, "platform": 5, "responsive": 10, "interaction": 10 },
+    "consumer": { "usability": 20, "visual": 30, "consistency": 10, "a11y": 15, "platform": 5, "responsive": 10, "interaction": 10 },
+    "mobile": { "usability": 20, "visual": 15, "consistency": 10, "a11y": 15, "platform": 15, "responsive": 15, "interaction": 10 }
+  }
+}
