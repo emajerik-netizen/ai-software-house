@@ -54,8 +54,8 @@ test('Slovak plurals: 1 / 2-4 / 5+ (and the English one / many)', () => {
   assert.equal(sk.TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', 1), '1 aktívny podriadený hlási priebeh');
   assert.equal(sk.TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', 3), '3 aktívni podriadení hlásia priebeh');
   assert.equal(sk.TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', 6), '6 aktívnych podriadených hlási priebeh');
-  assert.equal(sk.TP('1 item with your own baseline (MANUAL)', '{0} items with your own baseline (MANUAL)', 2), '2 položky s tvojím odhadom bez AI (MANUAL)');
-  assert.equal(sk.TP('1 item with your own baseline (MANUAL)', '{0} items with your own baseline (MANUAL)', 9), '9 položiek s tvojím odhadom bez AI (MANUAL)');
+  assert.equal(sk.TP('1 item with your own baseline (MANUAL)', '{0} items with your own baseline (MANUAL)', 2), '2 položky s tvojím odhadom bez AI (ručne zadané)');
+  assert.equal(sk.TP('1 item with your own baseline (MANUAL)', '{0} items with your own baseline (MANUAL)', 9), '9 položiek s tvojím odhadom bez AI (ručne zadané)');
   assert.equal(sk.TP('Daily token usage over the last day', 'Daily token usage over the last {0} days', 7), 'Denná spotreba tokenov za posledných 7 dní');
   assert.equal(sk.TP('Daily token usage over the last day', 'Daily token usage over the last {0} days', 3), 'Denná spotreba tokenov za posledné 3 dni');
   assert.equal(en.TP('{0} thing is waiting for you', '{0} things are waiting for you', 1), '1 thing is waiting for you'); assert.equal(en.TP('{0} thing is waiting for you', '{0} things are waiting for you', 3), '3 things are waiting for you');

@@ -117,7 +117,10 @@ main#app { margin-left: var(--mc-side-w); padding: 24px; max-width: none; min-wi
 .mc-chip.er { color: var(--mc-error); background: var(--mc-error-chip); } .mc-chip.ac { color: var(--mc-accent); background: var(--mc-accent-chip); }
 .mc-chip.pr { color: var(--mc-premium); background: var(--mc-premium-chip); } .mc-chip.te { color: var(--mc-teal); background: var(--mc-teal-chip); }
 .mc-chip.o { background: none; border-color: currentColor; } .mc-chip.ln { background: none; border-color: var(--mc-border-strong); color: var(--mc-text-2); }
-.mc-tblwrap { overflow: auto; }
+.mc-tblwrap { position: relative; overflow: auto; max-width: 100%; min-width: 0; /* E5 r2 #4: scroll cue - soft edge shadows appear on the side that still has content */
+  background: linear-gradient(to right, var(--mc-surface) 30%, transparent) left center / 24px 100% no-repeat local, linear-gradient(to left, var(--mc-surface) 30%, transparent) right center / 24px 100% no-repeat local,
+    linear-gradient(to right, color-mix(in srgb, var(--mc-text) 18%, transparent), transparent) left center / 10px 100% no-repeat scroll, linear-gradient(to left, color-mix(in srgb, var(--mc-text) 18%, transparent), transparent) right center / 10px 100% no-repeat scroll; }
+.mc-panel { min-width: 0; max-width: 100%; }
 .mc-tbl { width: 100%; border-collapse: collapse; font-size: .8125rem; }
 .mc-tbl caption { text-align: left; }
 .mc-tbl th { position: sticky; top: 0; z-index: 1; background: var(--mc-surface); text-align: left; font-size: .75rem; font-weight: 600; color: var(--mc-text-2); padding: 0 16px; height: 32px; border-bottom: 1px solid var(--mc-border); white-space: nowrap; text-transform: none; letter-spacing: 0; }
@@ -143,7 +146,12 @@ main#app { margin-left: var(--mc-side-w); padding: 24px; max-width: none; min-wi
 .mc-btn:hover, .btn:hover { background: var(--mc-elevated); }
 .mc-btn.pri, .btn.pri { background: var(--mc-accent); border-color: var(--mc-accent); color: var(--mc-on-accent); font-weight: 600; }
 .mc-btn.pri:hover, .btn.pri:hover { filter: brightness(1.08); }
-.mc-btn.sm, .btn.sm { min-height: 26px; padding: 0 8px; font-size: .75rem; }
+/* ONE button component (E5 M1): primary / secondary (default) / ghost, 32 px, optional leading icon - `.sm` keeps the same size (no second family) */
+.mc-btn.sm, .btn.sm { min-height: 32px; padding: 0 12px; font-size: .8125rem; }
+.mc-btn.ghost, .btn.ghost { background: transparent; border-color: transparent; color: var(--mc-text-2); }
+.mc-btn.ghost:hover, .btn.ghost:hover { background: var(--mc-elevated); color: var(--mc-text); }
+.btn .mc-i, .btn svg { flex: none; }
+.btn { white-space: nowrap; }
 .mc-btn[aria-disabled="true"], .btn[disabled], .mc-btn[disabled] { opacity: .6; cursor: not-allowed; }
 .mc-why { font-size: .75rem; color: var(--mc-text-2); }
 
@@ -200,4 +208,51 @@ html[data-side="rail"] .mc-ni { justify-content: center; padding: 3px 0; } html[
   .mc-adv[aria-pressed="true"] { outline: 2px solid Highlight; box-shadow: none; } .mc-sw, .mc-sw i { background: ButtonText; forced-color-adjust: none; }
   .mc-chip, .mc-kpi, .mc-panel, .mc-field, .mc-btn, .btn, .mc-detail, .mc-pop { border: 1px solid CanvasText; }
   .mc-logo, .mc-cnt, .mc-dot { border: 1px solid CanvasText; }
+}
+
+/* E5 M8: one fixed topbar layout - the breadcrumb is never truncated from 1280 px up and the search keeps one position on every page */
+@media (min-width: 1280px) {
+  header.top > .mc-crumbs { flex: 0 0 auto; min-width: max-content; overflow: visible; }
+  header.top > .mc-crumbs [aria-current] { overflow: visible; text-overflow: clip; flex: none; }
+  header.top > .mc-crumbs li { flex: none; }
+  header.top .mc-spacer { display: block; flex: 1 1 0; min-width: 0; }
+  header.top > .mc-search { flex: 0 0 240px; width: 240px; max-width: 240px; }
+}
+/* E5 r2 #10: 900-1100 px - the group crumb is hidden and the page crumb gets the room (it is never squeezed to "Live a...") */
+@media (min-width: 900px) and (max-width: 1100px) {
+  header.top > .mc-crumbs { flex: 1 1 auto; min-width: max-content; overflow: visible; }
+  .mc-crumbs ol > li:first-child, .mc-crumbs ol > li:nth-child(2) > :not([aria-current]) { display: none; }
+  header.top > .mc-crumbs [aria-current] { overflow: visible; text-overflow: clip; flex: none; }
+}
+/* E5 M9: PageHeader (title, one context line, actions on the right) */
+.mc-page-h { align-items: flex-start; }
+.mc-ph-main { min-width: 0; flex: 1 1 320px; }
+.mc-ph-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.mc-pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--mc-border-strong); border-radius: 999px; font-size: .75rem; color: var(--mc-text-2); background: var(--mc-surface); white-space: nowrap; }
+.mc-pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--mc-text-2); }
+.mc-pill.ok i { background: var(--mc-success); } .mc-pill.wa i { background: var(--mc-warning); } .mc-pill.er i { background: var(--mc-error); }
+@media (max-width: 719px) { .mc-ph-main { flex: none; } .mc-ph-acts { justify-content: flex-start; } .mc-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; } }
+html[data-group="tvorba"] .mc-proj { display: none; }
+
+/* ---- E5 r4 B1/B3: ONE generic card fallback for every dashboard data table under 720 px (cells get data-label from mc/icons.js; no word is ever broken letter by letter) ---- */
+@media (max-width: 720px) {
+  .mc-tblwrap:not(.mc-tocards), .ag-table, .tablewrap { overflow-x: hidden; max-height: none; }
+  table.mc-cardable, table.mc-cardable tbody, table.mc-cardable tr, table.mc-cardable td { display: block; width: 100%; min-width: 0; }
+  table.mc-cardable { border: 0; }
+  table.mc-cardable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.mc-cardable tbody tr { background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: var(--mc-r2, 8px); margin: 0 0 8px; padding: 4px 12px; }
+  table.mc-cardable td { display: grid; grid-template-columns: minmax(72px, 36%) minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 6px 0 !important; min-height: 0; border: 0 !important; text-align: left !important; white-space: normal !important; overflow-wrap: break-word; word-break: normal; background: transparent !important; }
+  table.mc-cardable td + td { border-top: 1px solid var(--mc-border) !important; }
+  table.mc-cardable td::before { content: attr(data-label); font-size: .75rem; font-weight: 600; color: var(--mc-text-2); overflow-wrap: break-word; }
+  table.mc-cardable td:not([data-label])::before, table.mc-cardable td[data-label=""]::before { content: none; }
+  table.mc-cardable td:empty { display: none; }
+  table.mc-cardable td > * { min-width: 0; max-width: 100%; }
+}
+/* ---- E5 r4 generic helpers: right action column + clamped description (rows with actions), nowrap cells, scroll cue ---- */
+.mc-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+.mc-nw { white-space: nowrap; }
+.mc-gap-panels > * + * { margin-top: 16px; }
+@media (max-width: 720px) {
+  table.mc-cardable tbody th { display: block; width: 100%; padding: 6px 0 !important; text-align: left; font-weight: 600; overflow-wrap: break-word; position: static; border: 0 !important; background: transparent !important; height: auto; white-space: normal; }
+  table.mc-cardable tbody th::before { content: none; }
 }

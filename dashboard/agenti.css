@@ -31,7 +31,7 @@
 .ag-q-measured { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); }
 .ag-q-derived { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 45%, transparent); }
 .ag-q-estimated { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-.ag-q-manual { color: var(--violet); border-color: color-mix(in srgb, var(--violet) 45%, transparent); }
+.ag-q-manual { color: var(--text); border-color: var(--line-2); }
 .ag-q-unavailable { color: var(--faint); border-style: dashed; }
 .ag-chip { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; padding: 2px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--c, var(--slate)) 50%, transparent); background: color-mix(in srgb, var(--c, var(--slate)) 13%, transparent); color: var(--c, var(--slate)); white-space: nowrap; font-weight: 500; position: relative; }
 .ag-chip i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
@@ -40,7 +40,7 @@
 .ag-kind { font-size: .75rem; text-transform: uppercase; letter-spacing: .1em; color: var(--faint); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
 .ag-table table { min-width: 640px; }
 .ag-table th, .ag-table td { padding: 9px 10px; font-size: 13px; text-align: left; vertical-align: top; }
-.ag-table td { border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ag-table td { border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
 .ag-table td:first-child { white-space: normal; }
 .ag-th { display: block; padding: 4px 0; font-size: .75rem; text-transform: uppercase; letter-spacing: .12em; color: var(--faint); font-weight: 600; }
 .ag-table .ag-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -279,7 +279,7 @@ td .ag-clamp { max-width: 420px; }
 .ag-glass .ag-chip, .ag-sub .ag-chip, .mc-detail .ag-chip { background: none; border-color: currentColor; }
 .ag-q { border-radius: 6px; border-color: var(--mc-border-strong); font-weight: 600; }
 .ag-q-measured { color: var(--mc-success); border-color: currentColor; } .ag-q-derived { color: var(--mc-accent); border-color: currentColor; }
-.ag-q-estimated { color: var(--mc-warning); border-color: currentColor; } .ag-q-manual { color: var(--mc-premium); border-color: currentColor; }
+.ag-q-estimated { color: var(--mc-warning); border-color: currentColor; } .ag-q-manual { color: var(--mc-text); border-color: var(--mc-border-strong); background: var(--mc-elevated); }
 .ag-q-unavailable { color: var(--mc-text-2); border-style: dashed; }
 /* tables: sticky header inside a bounded scroll box */
 .ag-table { max-height: 520px; overflow: auto; }
@@ -310,7 +310,8 @@ td .ag-clamp { max-width: 420px; }
 @media (max-width: 1279px) { .ag-cols2 { grid-template-columns: minmax(0, 1fr); } .ag-feed { position: static; max-height: none; } }
 /* live agent graph */
 .ag-gctl { padding-bottom: 8px; }
-.ag-g { position: relative; overflow: auto; padding: 16px; max-height: 70vh; display: flex; flex-direction: column; gap: 40px; }
+.ag-g { position: relative; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 40px; } /* E5 r2 #2: auto height - the last row is never clipped */
+.ag-gn[hidden], .ag-g-row[hidden], .ag-ti[hidden] { display: none !important; }
 .ag-g-edges { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .ag-g-row { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
 .ag-edge { fill: none; stroke: var(--mc-border-strong); stroke-width: 1.5; }
@@ -349,3 +350,86 @@ td .ag-clamp { max-width: 420px; }
 .pv-host { background: var(--mc-bg); border: 1px solid var(--mc-border); border-radius: 8px; }
 .pv-ta { background: var(--mc-surface); border-color: var(--mc-border-strong); border-radius: 6px; }
 .ag-argv { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 4px; } .ag-arg { padding: 0 6px; border: 1px solid var(--mc-border-strong); border-radius: 4px; background: var(--mc-surface); }
+
+/* parallel instances: one node per RUNNING run, same tier colour and reporting line */
+.ag-gn-p { color: var(--mc-text-2); overflow-wrap: anywhere; font-size: .75rem; }
+.ag-ti-p { color: var(--mc-text-2); font-size: .75rem; overflow-wrap: anywhere; }
+.ag-inst-group { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line-2); border-left: 3px solid var(--mc-text-2); border-radius: 12px; min-width: 0; }
+.ag-inst-h { display: flex; flex-direction: column; font-size: 13px; } .ag-inst-h small { color: var(--muted); font-size: .75rem; }
+.ag-inst-group.ag-tier-top { border-left-color: var(--mc-premium-fill); } .ag-inst-group.ag-tier-senior { border-left-color: var(--mc-accent); } .ag-inst-group.ag-tier-standard { border-left-color: var(--mc-teal); }
+.ag-inst-more { justify-content: center; }
+
+/* ===== E5 design-critique round ===== */
+/* M7: purple is reserved for the top tier / advisor; every other former "violet" accent is the neutral accent blue */
+.ag-root { --violet: var(--mc-accent); }
+/* M1: buttons - icon + label, one size */
+.ag-root .btn { gap: 6px; }
+.ag-actions { gap: 8px; }
+/* M6: Overview - 4-column KPI row, link instead of a duplicate banner, info tooltip, feed rows like the Prehľad home feed */
+.ag-grid.ag-grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .ag-grid.ag-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .ag-grid.ag-grid4 { grid-template-columns: minmax(0, 1fr); } }
+.ag-kpi-n { overflow-wrap: anywhere; }
+.ag-linkbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .8125rem; color: var(--mc-text-2); margin: 0; }
+.ag-linkbar a, .ag-linkbar button.ag-lnk { color: var(--mc-accent); font-weight: 600; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; font-size: inherit; }
+.ag-linkbar.warn { color: var(--mc-text); } .ag-linkbar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mc-warning); flex: none; }
+.ag-linkbar.okay .dot { background: var(--mc-success); }
+.ag-info { display: inline-flex; vertical-align: middle; margin-left: 4px; }
+.ag-info > button { width: 20px; height: 20px; padding: 0; border: 1px solid var(--mc-border-strong); border-radius: 50%; background: none; color: var(--mc-text-2); font-size: .6875rem; font-weight: 700; line-height: 1; cursor: help; }
+.ag-info > button:focus-visible, .ag-info > button:hover { background: var(--mc-elevated); color: var(--mc-text); }
+.ag-info-t { position: absolute; z-index: 30; max-width: 320px; padding: 10px 12px; border: 1px solid var(--mc-border-strong); border-radius: 8px; background: var(--mc-elevated); color: var(--mc-text); font-size: .75rem; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,.18); font-weight: 400; text-transform: none; letter-spacing: 0; }
+.ag-info { position: relative; }
+.ag-info-t[hidden] { display: none; }
+.ag-feed-b .ag-feed-who { color: var(--mc-text); font-weight: 600; }
+.ag-feed-b .ag-feed-st { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; margin-top: 1px; }
+.ag-feed-more { padding: 10px 16px; border-top: 1px solid var(--mc-border); }
+/* M4: Live agents as a real tree: depth rows top-down, fixed node height */
+.ag-g-row { align-items: stretch; }
+.ag-gn { height: 138px; min-height: 138px; overflow: hidden; }
+.ag-g-hid { padding: 10px 14px; border-top: 1px solid var(--mc-border); display: flex; gap: 10px; align-items: center; font-size: .8125rem; color: var(--mc-text-2); }
+/* parallel instances keep the same fixed size */
+/* M5: the organisation chart is never rendered smaller than 80 % (it scrolls instead) */
+.ag-org { overflow: auto; }
+/* M9: compact header area */
+.ag-root > .mc-page-h { margin-bottom: 12px; }
+.ag-root > #ag-head:empty { display: none; }
+/* m6: Usage - fixed-width, right-aligned values; no unexplained amber border */
+.ag-hbars li { grid-template-columns: minmax(80px, 170px) minmax(0, 1fr) 128px; }
+.ag-hb-v { text-align: right; white-space: nowrap; }
+.ag-kpi.ag-warn { border-color: var(--mc-border); }
+.ag-kpi-flag { color: var(--mc-warning); font-size: .75rem; font-weight: 600; }
+/* m8: Approvals detail as a 2-column description list; Settings human labels */
+.ag-req .ag-cfg { display: grid; grid-template-columns: minmax(110px, 190px) minmax(0, 1fr); column-gap: 18px; }
+.ag-req .ag-dr { display: contents; }
+.ag-req .ag-dr dt, .ag-req .ag-dr dd { padding: 7px 0; border-bottom: 1px solid var(--mc-border); text-align: left; }
+@media (max-width: 600px) { .ag-req .ag-cfg { grid-template-columns: minmax(0, 1fr); } .ag-req .ag-dr dt { border-bottom: 0; padding-bottom: 0; } }
+/* m9: tabs scroll horizontally, comparison filters in a disclosure */
+.ag-tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
+.ag-tabs button { flex: none; }
+/* m10: plain status sentence, cards/table switch on the Factory */
+.fy-status { margin: 0 0 12px; font-size: .9375rem; }
+@media (max-width: 720px) { .ag-gn { height: auto; min-height: 0; } }
+.ag-gn { height: 156px; min-height: 156px; }
+.ag-gn .mc-chip { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.ag-gn-t { -webkit-line-clamp: 2; }
+.ag-grid4 .ag-kpi-v { font-size: clamp(1.25rem, 2.2vw, 1.75rem); white-space: nowrap; }
+@media (max-width: 720px) { .ag-gn { height: auto; min-height: 0; } }
+
+/* E5 r4 N1: "Waiting for you" - text on the left (clamped to 2 lines), actions in one fixed right column */
+.ag-todo-i { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; flex-wrap: nowrap; }
+.ag-todo-i > :first-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; min-width: 0; }
+.ag-todo-i > .ag-actions { margin-top: 0; justify-content: flex-end; flex-wrap: nowrap; grid-column: 2; }
+@media (max-width: 720px) { .ag-todo-i { grid-template-columns: minmax(0, 1fr); } .ag-todo-i > .ag-actions { grid-column: 1; justify-content: flex-start; flex-wrap: wrap; } }
+
+/* E5 r4 N6/N9: nowrap cells, one inline rating control */
+.ag-table td.mc-nw, .ag-table th.mc-nw { white-space: nowrap; }
+.ag-rate { display: inline-flex; flex-wrap: nowrap; gap: 4px; } .ag-rate .btn { min-width: 32px; padding: 0 8px; }
+
+/* E5 r4 N8: graph node text never cut mid-line - clamp with an ellipsis */
+.ag-gn { overflow: hidden; }
+.ag-gn-n, .ag-gn-m, .ag-gn-p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; max-width: 100%; }
+.ag-gn-m, .ag-gn-p { -webkit-line-clamp: 1; }
+
+/* E5 r4 N2: scroll cue for the organization chart - soft edge shadow on the side that still has content */
+.ag-org { background-image: linear-gradient(to right, var(--mc-surface) 30%, transparent), linear-gradient(to left, var(--mc-surface) 30%, transparent), linear-gradient(to right, color-mix(in srgb, var(--mc-text) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--mc-text) 18%, transparent), transparent);
+  background-position: left center, right center, left center, right center; background-size: 24px 100%, 24px 100%, 10px 100%, 10px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }

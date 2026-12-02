@@ -104,7 +104,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/i18n.js') return send(200, `window.AIH_LANG=${JSON.stringify(LANG)};window.AIH_I18N=${JSON.stringify(LANG === 'en' ? {} : dict(LANG))};`, 'text/javascript; charset=utf-8');
     const m = /^\/i18n\/(en|sk)\.json$/.exec(p);
     if (req.method === 'GET' && m) return send(200, dict(m[1]));
-    if (req.method === 'GET' && p === '/api/agents') { const d = await agentsData({ days: url.searchParams.get('days'), fresh: url.searchParams.has('fresh') }); if (!DEMO) return send(200, d);
+    if (req.method === 'GET' && p === '/api/agents') { const d = await agentsData({ days: url.searchParams.get('days'), fresh: url.searchParams.has('fresh'), lang: url.searchParams.get('lang') }); if (!DEMO) return send(200, d);
       // never show the temporary demo folder: present it as the usual location
       // mask the demo folder in both forms: raw, and JSON-escaped (on Windows backslashes are doubled inside the JSON text)
       const esc = (x) => JSON.stringify(x).slice(1, -1);

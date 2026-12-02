@@ -97,4 +97,35 @@
   }
   window.AIH_ICON = icon;
   window.AIH_ICON_NAMES = Object.keys(P);
+
+  // E5 r2 #8: ONE button component - every text action button (.btn / .mc-btn) gets an icon (chosen by its label; a neutral arrow when unknown), added once, no innerHTML.
+  const D = window.AIH_I18N || {}, TT = (x) => (Object.hasOwn(D, x) && D[x]) || x;
+  const BI = {}; for (const [en, ic] of [['Refresh', 'refresh'], ['Approve', 'okc'], ['Reject', 'xc'], ['Other', 'dots'], ['Rate', 'check'], ['Record', 'plus'], ['Save', 'check'], ['Save settings', 'check'], ['Save weights', 'check'], ['Add task', 'plus'], ['Acknowledge', 'check'], ['Acknowledge all', 'checklist'],
+    ['Cancel', 'x'], ['Close', 'x'], ['Hide', 'x'], ['Confirm', 'check'], ['Change', 'set'], ['Disable', 'pause'], ['Enable', 'play'], ['Export configuration', 'dl'], ['Try again', 'refresh'], ['Open approvals', 'shield'], ['Show the findings', 'list'], ['Open the preview', 'img'],
+    ['Time savings', 'clock'], ['Start rendering', 'play'], ['Stop rendering', 'pause'], ['Pause', 'pause'], ['Resume', 'play'], ['Restore', 'hist']]) BI[TT(en)] = ic;
+  function iconify(root) {
+    for (const b of (root || document).querySelectorAll('button.btn, button.mc-btn, a.btn, a.mc-btn')) {
+      if (b.querySelector('svg, i, .ic') || b.closest('.mc-seg, .seg, .tabs')) continue;
+      const txt = (b.textContent || '').trim(); if (!txt) continue;
+      // E5 r4 B2: no default arrow for symbol/number labels (zoom buttons) and anything inside a zoom group; a known label or .pri still gets its icon
+      const known = BI[txt] || (/^(Preview|Náhľad)\b/.test(txt) ? 'img' : b.classList.contains('pri') ? 'check' : null);
+      if (!known && (!/\p{L}{3,}/u.test(txt) || b.closest('.ag-zoom, [class*="zoom"]'))) continue;
+      b.insertBefore(icon(known || 'right', 'sm'), b.firstChild);
+    }
+    labelCells(root || document);
+  }
+  // E5 r4 B1/B3: every dashboard data table gets data-label on its cells so CSS can turn it into stacked cards under 720 px (one generic fallback, see mc.css).
+  function labelCells(root) {
+    for (const t of root.querySelectorAll('.mc-tbl, .ag-table table, .tablewrap table')) {
+      if (t.dataset.mcl === String(t.rows.length)) continue;
+      const heads = [...(t.tHead ? t.tHead.rows[0].cells : [])].map((c) => (c.textContent || '').trim());
+      if (!heads.length) continue;
+      t.classList.add('mc-cardable'); t.dataset.mcl = String(t.rows.length);
+      for (const tr of t.tBodies[0] ? t.tBodies[0].rows : []) [...tr.cells].forEach((td, i) => { if (heads[i] && td.getAttribute('data-label') !== heads[i]) td.setAttribute('data-label', heads[i]); });
+    }
+  }
+  window.AIH_ICONIFY = iconify;
+  let q = 0; const kick = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; iconify(document); }); };
+  const start = () => { iconify(document); new MutationObserver(kick).observe(document.body, { childList: true, subtree: true }); };
+  if (typeof MutationObserver !== 'undefined' && document.querySelectorAll) { if (document.body) start(); else document.addEventListener('DOMContentLoaded', start); }
 })();
