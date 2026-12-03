@@ -1,5 +1,5 @@
 // AI Software House - `house.mjs preview ...` (Extension 4, slice P1b). Dispatched from lib/factory-cli.mjs.
-//   preview add <file> --product <id> --screen <s> --title "<t>" [--artifact concept|wireframe|mockup|tokens|brand] [--direction <slug>] [--note ..] [--supersedes p-NNN] [--theme light,dark] [--frames ..] [--review] [--claimed-by <agent>]
+//   preview add <file> --product <id> --screen <s> --title "<t>" [--artifact concept|wireframe|mockup|tokens|brand] [--direction <slug>] [--note ..] [--supersedes p-NNN] [--theme light,dark] [--frames ..] [--review] [--claimed-by <agent>] [--set <slug>] [--set-label "<text>"]
 //   preview list --product <id> [--status ..] [--json]        preview show <p-NNN> --product <id> [--json]
 // Exit codes: 0 ok · 1 refused (sanitiser errors are listed with line + reason) or failed · 2 usage error.
 // `preview add` is a mutating command: its last output line is `RECORD <recId> <nonce>` (attestation, plan 2.3). Texts: messages/preview.{en,sk}.json.
@@ -9,7 +9,7 @@ import * as S from './factory-store.mjs';
 import * as P from './preview.mjs';
 
 const SPEC = {
-  add: { value: ['product', 'screen', 'title', 'note', 'supersedes', 'theme', 'frames', 'claimed-by', 'artifact', 'direction'], bool: ['review'] },
+  add: { value: ['product', 'screen', 'title', 'note', 'supersedes', 'theme', 'frames', 'claimed-by', 'artifact', 'direction', 'set', 'set-label'], bool: ['review'] },
   list: { value: ['product', 'status'], bool: ['json'] },
   show: { value: ['product'], bool: ['json'] },
 };
@@ -40,7 +40,8 @@ export async function previewCommand({ sub, rest = [], out, error, lang = curren
       if (!flags.screen) return usage(T('preview.usage.screen'));
       if (!flags.title) return usage(T('preview.usage.title'));
       const r = P.previewAdd({ productId: flags.product, file: resolve(pos[0]), screen: flags.screen, title: flags.title, note: flags.note, supersedes: flags.supersedes,
-        themes: flags.theme, frames: flags.frames, review: !!flags.review, claimedBy: flags['claimed-by'], artifact: flags.artifact, direction: flags.direction });
+        themes: flags.theme, frames: flags.frames, review: !!flags.review, claimedBy: flags['claimed-by'], artifact: flags.artifact, direction: flags.direction,
+        set: flags.set, setLabel: flags['set-label'], session: process.env.CLAUDE_CODE_SESSION_ID });
       const m = r.manifest;
       out.push(`PREVIEW ${m.id}`);
       out.push(T('preview.add.ok', { id: m.id, product: m.product, title: m.title, screen: m.screen, iteration: m.iteration, bytes: m.bytes, kind: m.kind }));

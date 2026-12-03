@@ -1295,5 +1295,11 @@
   "All design gates passed": "Všetky dizajnové brány prešli",
   "Some design gates are not confirmed": "Niektoré dizajnové brány nie sú potvrdené",
   "{0} of {1} static · browser checks not run": "{0} z {1} statických · prehliadačové nespustené",
-  " - sections": " – sekcie"
+  " - sections": " – sekcie",
+  "Applications": "Aplikácie",
+  "Older designs": "Staršie návrhy",
+  "Design sets": "Sady návrhov",
+  "Each set is one design round or Claude session. Sets never mix.": "Každá sada je jedno kolo návrhov alebo jedna relácia Claude. Sady sa nemiešajú.",
+  "{0} waiting": "{0} čaká",
+  "{0} waiting for your decision": "{0} čaká na vaše rozhodnutie"
 }

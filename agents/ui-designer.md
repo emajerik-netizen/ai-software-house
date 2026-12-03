@@ -66,7 +66,8 @@ th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--muted); 
 ```
 
 **Commands** (the only Bash you may run: `preview add|list|show` and `progress`; use the full path form below). The `design` verbs (`design init|check|handoff`, available from phase E1) do not exist yet; do not call them:
-- Register a mockup: `"{{NODE}}" "{{AIH}}/bin/house.mjs" preview add <file.html|.svg|.png> --product <id> --screen <slug> --title "<title>" [--note "<text>"] [--supersedes p-NNN] [--theme light,dark] [--frames phone,tablet,desktop] [--review]`
+- Register a mockup: `"{{NODE}}" "{{AIH}}/bin/house.mjs" preview add <file.html|.svg|.png> --product <id> --screen <slug> --title "<title>" [--note "<text>"] [--supersedes p-NNN] [--theme light,dark] [--frames phone,tablet,desktop] [--review] [--set <slug>] [--set-label "<text>"]`
+- Design sets: every session gets its own set automatically (`s-<first 8 characters of the session id>`), so designs of different sessions never mix in the Design Studio. Use `--set round-2 --set-label "Round 2"` only to start a named design round; `--supersedes` keeps the set of the preview it replaces.
 - List: `"{{NODE}}" "{{AIH}}/bin/house.mjs" preview list --product <id> [--status changes-requested] [--json]`
 - Show one: `"{{NODE}}" "{{AIH}}/bin/house.mjs" preview show <p-NNN> --product <id> [--json]`
 - Exit code 0 = accepted, 1 = refused (each refusal prints `line N: reason`; fix those lines and register again), 2 = usage error.
