@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 - 2026-12-03 - Mission Control v2, telemetry integrity
+- **Mission Control v2 ("Topology"):** Control Center redesign on graphite surfaces with one orange accent (recorded delegation, primary button, active menu only), hexagon nodes with a status ring, live delegation counts on edges, KPI strip, alarms panel and heat strip. Light and dark themes, minimum 12 px text, forced-colors and reduced-motion support.
+- **Graph engine:** vendored ELK 0.12.2 (unmodified, sha256-pinned, EPL-2.0 license in `dashboard/mc/vendor/elk/`) for layered layouts. Labels avoid collisions, the graph fits the window and refits on resize, and nodes are keyboard-focusable. CSP stays `script-src 'self'; style-src 'self'`.
+- **AI screens:**
+  - Overview lists only AI items (blocked runs, model mismatch, stale runs).
+  - Live agents shows only recorded delegations; only a new delegation is animated.
+  - Organization is laid out in layered columns, with the advisor shown as a dashed advisory edge.
+  - The agent drawer shows each run's stale or failed time.
+  - Factory never hides FAIL or BLOCKED gates; "without a tool" is counted separately.
+  - Design Studio separates measured results, AI estimates and checks not run, and shows no invented score.
+- **Navigation:** at most 12 menu entries. Related views become section tabs (`tabOf` in the nav model, `NAV.menu`, `NAV.tabsFor`, `NAV.entryOf`, `.mc-subnav`). Every old route and deep link still works.
+- **Telemetry read-time corrections** (`dashboard/usage-correct.mjs`): new tokens are separate from cache reads, backfilled history is not counted as "today", and model mismatch is visible.
+- **Telemetry integrity (hooks):**
+  - Agent tokens are counted once (per-agent usage deltas).
+  - Usage is bucketed per day.
+  - A running agent with no signal is shown as stale after 30 min and lost after 60 min.
+  - `--prune-stale` closes only lost agents and never deletes events.
+  - Existing installations get these fixes by re-running the installer.
+- **Demo and screenshots:** synthetic `concept` demo set (neutral names only) and `scripts/mc-v2-shots.mjs` (own headless Chromium; manifest with console errors, CSP violations, overflow and minimum font size).
+
 ## 0.5.0 - 2026-12-02 - software factory, design studio, Mission Control
 - **Auto-placed agents:** the Control Center shows every agent you run, placed in a department automatically: custom agents from `<project>/.claude/agents`, plugin agents (`plugin:agent`), agent types seen only in the activity log, and Claude Code built-ins while they run. `ai-house/lib/classify.mjs` uses keyword rules (EN + SK, diacritics-insensitive); no match = Engineering with low confidence. Auto-placed nodes carry an `auto` badge that explains the placement. Override with `house.mjs assign <agent> <department> [--reports-to <id>]` or `house.mjs assign <agent> --auto` (stored in `org.local.json`). Precedence: `org.json` / `org.custom.json` > `org.local.json` > automatic. Scan limits: 200 agent files, files above 200 KB ignored.
 - **Parallel instances:** running instances of the same agent type are shown as separate nodes in Live and Org.
