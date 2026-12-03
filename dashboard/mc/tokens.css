@@ -1,61 +1,100 @@
-/* Mission Control tokens (single source: the approved E0 prototypes, docs/internal/extension-5-6/prototypes/tokens.css, contrast-checked).
-   Dark is the default; light = [data-theme=light] (set by shell.js from the toggle / system preference) or the system preference when no theme is set. */
+/* Mission Control tokens v2 - concept C "Topology" (graphite + one warm accent).
+   Visual source of truth: docs/internal/mission-control-v2/concepts/c-topology/concept.css, FINAL (round 3), sha256 7c8a0d74cf702aa85f2cd70e36aff309d0d2a8564dcb46e67974b37304ea5746.
+   Dark is the default; light = [data-theme=light] (set by shell.js from the toggle / system preference) or the system preference when no theme is set.
+   Accent discipline (critique #5): orange (--mc-accent) = recorded delegations, active nav, the primary button, "Delegacie dnes". Neutral data colour = --mc-data.
+   DEVIATIONS from concept.css (owner Q4, checked by tests/mc-shell.test.mjs >= 4.5:1 on bg / surface / elevated; the concept's light values were 4.1-4.5:1 on --mc-elevated):
+     light --mc-accent #B84508 -> #B44408 (4.60), --mc-warning #946000 -> #905D00 (4.63), --mc-success #12804F -> #117749 (4.62), --mc-data #3C6FA8 -> #396AA0 (4.64);
+     Chip text: *-chip tints are light, and the status colour itself drops below 4.5:1 once blended over surface / elevated, so text on a tint uses the matching --mc-*-ink token (>= 4.5:1 on the blended chip over bg, surface AND elevated).
+     --mc-border-strong (control borders) is NEW: >= 3:1 on bg / surface; --mc-edge-structure is >= 3:1 on --mc-canvas (critique #10). */
 :root,[data-theme=dark]{
-  --mc-bg:#0B0F17;--mc-surface:#131A26;--mc-elevated:#1C2635;
-  --mc-border:#2B3748;--mc-border-strong:#5E7089;
-  --mc-text:#F5F7FA;--mc-text-2:#9AA8BA;
-  --mc-accent:#568BFF;--mc-on-accent:#0B0F17;
-  --mc-success:#35C48D;--mc-warning:#F4B942;--mc-error:#F16B73;
-  --mc-premium:#A487E6;--mc-premium-fill:#9472D5;--mc-teal:#2EC4B6;
-  --mc-accent-chip:rgba(86,139,255,.13);--mc-success-chip:rgba(53,196,141,.13);
-  --mc-warning-chip:rgba(244,185,66,.13);--mc-error-chip:rgba(241,107,115,.13);
-  --mc-premium-chip:rgba(164,135,230,.13);--mc-teal-chip:rgba(46,196,182,.13);
+  --mc-bg:#0F1012;--mc-surface:#16171A;--mc-elevated:#1D1F23;
+  --mc-border:#2A2C31;--mc-border-2:#383B41;--mc-border-strong:#6E727B;
+  --mc-text:#ECEDEF;--mc-text-2:#A0A4AC;--mc-text-3:#868A93;
+  --mc-accent:#FF8A3D;--mc-on-accent:#1A0E04;
+  --mc-success:#3DD68C;--mc-warning:#F5B83D;--mc-error:#FF6B6B;
+  --mc-on-warning:#0F1012;--mc-on-error:#0F1012;
+  --mc-premium:#A99BFF;--mc-premium-fill:#8F81EE;--mc-teal:#4CC9C0;
+  --mc-data:#7FA6D6;
+  --mc-model-opus:#A79FC9;--mc-model-sonnet:#6FA0D8;--mc-model-haiku:#4CC9C0;--mc-bar:#9AA0AA;
+  --mc-accent-chip:rgba(255,138,61,.14);--mc-success-chip:rgba(61,214,140,.16);
+  --mc-warning-chip:rgba(245,184,61,.2);--mc-error-chip:rgba(255,107,107,.17);
+  --mc-premium-chip:rgba(169,155,255,.14);--mc-teal-chip:rgba(76,201,192,.12);--mc-data-chip:rgba(127,166,214,.14);
+  --mc-success-ink:#3DD68C;--mc-warning-ink:#F5B83D;--mc-error-ink:#FF6B6B;--mc-accent-ink:#FF8A3D;--mc-premium-ink:#A99BFF;--mc-teal-ink:#4CC9C0;--mc-data-ink:#7FA6D6;
+  --mc-success-edge:rgba(61,214,140,.55);--mc-success-fill:rgba(61,214,140,.5);
+  --mc-canvas:#121315;--mc-canvas-dot:#26282D;--mc-canvas-glow:rgba(255,255,255,.035);
+  --mc-node-fill:#1D1F23;--mc-node-fill-void:#15161A;--mc-node-icon:#D8DADE;--mc-node-icon-dim:#8A8E97;
+  --mc-edge-structure:#6B707A;--mc-edge-recorded:var(--mc-accent);--mc-edge-new:#FFD2B0;
+  --mc-pill-bg:#1A1B1F;--mc-pill-border:rgba(255,138,61,.7);--mc-pill-text:#FFB27A;
+  --mc-kpi-top:#1B1C20;--mc-overlay:rgba(22,23,26,.94);--mc-shadow:rgba(0,0,0,.4);
   --mc-shadow-pop:0 8px 24px rgba(0,0,0,.45);
 }
 [data-theme=light]{
-  --mc-bg:#F5F7FA;--mc-surface:#FFFFFF;--mc-elevated:#E9EEF5;
-  --mc-border:#D8DFE9;--mc-border-strong:#6F7D90;
-  --mc-text:#172033;--mc-text-2:#58677A;
-  --mc-accent:#2859D9;--mc-on-accent:#FFFFFF;
-  --mc-success:#106F4A;--mc-warning:#865700;--mc-error:#B02C3B;
-  --mc-premium:#6A47C2;--mc-premium-fill:#6A47C2;--mc-teal:#0F6F68;
-  --mc-accent-chip:rgba(40,89,217,.13);--mc-success-chip:rgba(16,111,74,.13);
-  --mc-warning-chip:rgba(134,87,0,.13);--mc-error-chip:rgba(176,44,59,.13);
-  --mc-premium-chip:rgba(106,71,194,.13);--mc-teal-chip:rgba(15,111,104,.13);
-  --mc-shadow-pop:0 8px 24px rgba(23,32,51,.16);
+  --mc-bg:#F3F0EA;--mc-surface:#FCFBF9;--mc-elevated:#EDE9E2;
+  --mc-border:#DCD6CC;--mc-border-2:#C6BFB3;--mc-border-strong:#8D867A;
+  --mc-text:#1E1C19;--mc-text-2:#57524A;--mc-text-3:#69645B;
+  --mc-accent:#B44408;--mc-on-accent:#FFFFFF;
+  --mc-success:#117749;--mc-warning:#905D00;--mc-error:#C42B2B;
+  --mc-on-warning:#FFFFFF;--mc-on-error:#FFFFFF;
+  --mc-premium:#5A48C8;--mc-premium-fill:#5A48C8;--mc-teal:#0F7068;
+  --mc-data:#396AA0;
+  --mc-model-opus:#7A6FA8;--mc-model-sonnet:#3F73B0;--mc-model-haiku:#0F7068;--mc-bar:#6D675D;
+  --mc-accent-chip:rgba(180,68,8,.10);--mc-success-chip:rgba(17,119,73,.14);
+  --mc-warning-chip:rgba(144,93,0,.16);--mc-error-chip:rgba(196,43,43,.14);
+  --mc-premium-chip:rgba(90,72,200,.12);--mc-teal-chip:rgba(15,112,104,.12);--mc-data-chip:rgba(57,106,160,.12);
+  --mc-success-ink:#0F6840;--mc-warning-ink:#7C5000;--mc-error-ink:#AB2525;--mc-accent-ink:#A43E07;--mc-premium-ink:#5A48C7;--mc-teal-ink:#0E6861;--mc-data-ink:#335F8F;
+  --mc-success-edge:#117749;--mc-success-fill:rgba(17,119,73,.6);
+  --mc-canvas:#F7F5F0;--mc-canvas-dot:#DAD4C9;--mc-canvas-glow:rgba(60,40,10,.04);
+  --mc-node-fill:#FFFFFF;--mc-node-fill-void:#F7F5F0;--mc-node-icon:#3B3832;--mc-node-icon-dim:#6B665D;
+  --mc-edge-structure:#8C8478;--mc-edge-recorded:var(--mc-accent);--mc-edge-new:#B44408;
+  --mc-pill-bg:#FFFFFF;--mc-pill-border:rgba(180,68,8,.65);--mc-pill-text:#9A3A05;
+  --mc-kpi-top:#FFFFFF;--mc-overlay:rgba(252,251,249,.95);--mc-shadow:rgba(60,40,10,.18);
+  --mc-shadow-pop:0 8px 24px rgba(60,40,10,.16);
 }
 :root{
   --mc-s1:4px;--mc-s2:8px;--mc-s3:12px;--mc-s4:16px;--mc-s5:24px;--mc-s6:32px;
-  --mc-r1:6px;--mc-r2:8px;--mc-r3:10px;
-  --mc-fs-secondary:12px;--mc-fs-body:13px;--mc-fs-text:14px;--mc-fs-section:16px;--mc-fs-page:24px;--mc-fs-kpi:28px;
-  --mc-font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
-  --mc-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Cascadia Mono",monospace;
+  --mc-r1:6px;--mc-r2:8px;--mc-r3:10px;--mc-r4:12px;
+  --mc-fs-secondary:12px;--mc-fs-body:13px;--mc-fs-text:14px;--mc-fs-section:16px;--mc-fs-page:24px;--mc-fs-kpi:36px;
+  --mc-side-w:220px;--mc-top-h:52px;
+  --mc-font:-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mc-mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Cascadia Mono",monospace;
   --mc-dur-1:120ms;--mc-dur-2:200ms;--mc-ease:ease-out;
   --mc-bp-s:720px;--mc-bp-m:1024px;--mc-bp-l:1440px;
 }
+@media (max-width:1100px){:root{--mc-fs-kpi:30px}}
 /* No-JS / no-attribute fallback: follow the system preference (same values as [data-theme=light]) */
 @media (prefers-color-scheme: light){
   :root:not([data-theme]){
-    --mc-bg:#F5F7FA;--mc-surface:#FFFFFF;--mc-elevated:#E9EEF5;
-    --mc-border:#D8DFE9;--mc-border-strong:#6F7D90;
-    --mc-text:#172033;--mc-text-2:#58677A;
-    --mc-accent:#2859D9;--mc-on-accent:#FFFFFF;
-    --mc-success:#106F4A;--mc-warning:#865700;--mc-error:#B02C3B;
-    --mc-premium:#6A47C2;--mc-premium-fill:#6A47C2;--mc-teal:#0F6F68;
-    --mc-accent-chip:rgba(40,89,217,.13);--mc-success-chip:rgba(16,111,74,.13);
-    --mc-warning-chip:rgba(134,87,0,.13);--mc-error-chip:rgba(176,44,59,.13);
-    --mc-premium-chip:rgba(106,71,194,.13);--mc-teal-chip:rgba(15,111,104,.13);
-    --mc-shadow-pop:0 8px 24px rgba(23,32,51,.16);
+    --mc-bg:#F3F0EA;--mc-surface:#FCFBF9;--mc-elevated:#EDE9E2;
+    --mc-border:#DCD6CC;--mc-border-2:#C6BFB3;--mc-border-strong:#8D867A;
+    --mc-text:#1E1C19;--mc-text-2:#57524A;--mc-text-3:#69645B;
+    --mc-accent:#B44408;--mc-on-accent:#FFFFFF;
+    --mc-success:#117749;--mc-warning:#905D00;--mc-error:#C42B2B;
+    --mc-on-warning:#FFFFFF;--mc-on-error:#FFFFFF;
+    --mc-premium:#5A48C8;--mc-premium-fill:#5A48C8;--mc-teal:#0F7068;
+    --mc-data:#396AA0;
+    --mc-model-opus:#7A6FA8;--mc-model-sonnet:#3F73B0;--mc-model-haiku:#0F7068;--mc-bar:#6D675D;
+    --mc-accent-chip:rgba(180,68,8,.10);--mc-success-chip:rgba(17,119,73,.14);
+    --mc-warning-chip:rgba(144,93,0,.16);--mc-error-chip:rgba(196,43,43,.14);
+    --mc-premium-chip:rgba(90,72,200,.12);--mc-teal-chip:rgba(15,112,104,.12);--mc-data-chip:rgba(57,106,160,.12);
+    --mc-success-ink:#0F6840;--mc-warning-ink:#7C5000;--mc-error-ink:#AB2525;--mc-accent-ink:#A43E07;--mc-premium-ink:#5A48C7;--mc-teal-ink:#0E6861;--mc-data-ink:#335F8F;
+    --mc-success-edge:#117749;--mc-success-fill:rgba(17,119,73,.6);
+    --mc-canvas:#F7F5F0;--mc-canvas-dot:#DAD4C9;--mc-canvas-glow:rgba(60,40,10,.04);
+    --mc-node-fill:#FFFFFF;--mc-node-fill-void:#F7F5F0;--mc-node-icon:#3B3832;--mc-node-icon-dim:#6B665D;
+    --mc-edge-structure:#8C8478;--mc-edge-recorded:var(--mc-accent);--mc-edge-new:#B44408;
+    --mc-pill-bg:#FFFFFF;--mc-pill-border:rgba(180,68,8,.65);--mc-pill-text:#9A3A05;
+    --mc-kpi-top:#FFFFFF;--mc-overlay:rgba(252,251,249,.95);--mc-shadow:rgba(60,40,10,.18);
+    --mc-shadow-pop:0 8px 24px rgba(60,40,10,.16);
   }
 }
 :root{color-scheme:dark}
 [data-theme=light]{color-scheme:light}
 @media (prefers-color-scheme: light){:root:not([data-theme]){color-scheme:light}}
-/* Compat alias layer: old Prehlad / agenti.css variable names -> Mission Control tokens, so existing views switch palette without a rewrite */
+/* Compat alias layer: old Prehlad / agenti.css variable names -> Mission Control tokens, so existing views switch palette without a rewrite.
+   --cyan / --grad (Prehlad uses them as its "data" colour) point to the NEUTRAL --mc-data, not to the orange accent (owner Q3). */
 :root{
-  --bg:var(--mc-bg);--ink:var(--mc-text);--muted:var(--mc-text-2);--faint:var(--mc-text-2);
+  --bg:var(--mc-bg);--ink:var(--mc-text);--muted:var(--mc-text-2);--faint:var(--mc-text-3);
   --line:var(--mc-border);--line-2:var(--mc-border-strong);--glass:var(--mc-surface);--glass-2:var(--mc-elevated);
-  --sink:var(--mc-bg);--cyan:var(--mc-accent);--green:var(--mc-success);--amber:var(--mc-warning);
-  --rose:var(--mc-error);--violet:var(--mc-premium);--slate:var(--mc-text-2);--grad:var(--mc-accent);
+  --sink:var(--mc-bg);--cyan:var(--mc-data);--green:var(--mc-success);--amber:var(--mc-warning);
+  --rose:var(--mc-error);--violet:var(--mc-premium);--slate:var(--mc-text-2);--grad:var(--mc-data);
   --display:var(--mc-font);--sans:var(--mc-font);
 }

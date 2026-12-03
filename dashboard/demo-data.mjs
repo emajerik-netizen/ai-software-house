@@ -411,6 +411,19 @@ export function buildDemo(dir) {
   for (const k of [0, 1, 2, 3]) dEv('visual.finding.created', 60 - k * 5, { severity: 'major' }); dEv('visual.finding.resolved', 20, {});
   add({ type: 'turn.completed', ts: iso(dt), session_id: dsid, project: dsp }); add({ type: 'session.completed', ts: iso(dt + min), session_id: dsid, project: dsp, status: 'COMPLETED', meta: { reason: 'other' } });
 
+  // telemetry corrections (Mission Control v2, WP-C): fixed numbers, no rng. (1) one agent stopped three times with growing cumulative snapshots (counted once by the reader),
+  // (2) an old session that ended today and flushed its whole history in one event (BACKFILL: not in "today"), (3) an agent whose recorded model is the parent's pick.
+  const csid = 'demo-sess-corr'; const cp = projects[1]; const ct = now - 100 * min;
+  add({ type: 'session.started', ts: iso(ct), session_id: csid, project: cp, model: MODEL_ID.opus, status: 'RUNNING', meta: { mode: 'BALANCED' } });
+  add({ type: 'prompt.submitted', ts: iso(ct + min), session_id: csid, project: cp, meta: { chars: 120 } });
+  add({ type: 'task.assigned', ts: iso(ct + 2 * min), session_id: csid, project: cp, task_id: 'demo-tool-corr', tool_use_id: 'demo-tool-corr', meta: { subagent: 'code-reviewer', description: 'Demo review with repeated stops' } });
+  add({ type: 'agent.started', ts: iso(ct + 2 * min), session_id: csid, project: cp, agent_id: 'demo-run-corr', agent_type: 'code-reviewer', status: 'RUNNING' });
+  [[1400000, 26], [2600000, 41], [4100000, 58]].forEach(([tot, rq], i) => add({ type: 'model.usage', ts: iso(ct + (4 + 3 * i) * min), session_id: csid, project: cp, scope: 'agent', agent_id: 'demo-run-corr', agent_type: 'code-reviewer', task_id: 'demo-tool-corr', model: MODEL_ID.sonnet,
+    usage: { input: Math.round(tot * 0.00005), output: Math.round(tot * 0.005), cache_creation: Math.round(tot * 0.02), cache_read: tot - Math.round(tot * 0.00005) - Math.round(tot * 0.005) - Math.round(tot * 0.02), thinking: 0, requests: rq, total: tot }, offset_from: 0, offset_to: 100000 * (i + 1) }));
+  add({ type: 'agent.completed', ts: iso(ct + 13 * min), session_id: csid, project: cp, agent_id: 'demo-run-corr', agent_type: 'code-reviewer', status: 'COMPLETED', duration_ms: 11 * min, task_id: 'demo-tool-corr', tool_use_id: 'demo-tool-corr', model: MODEL_ID.opus, model_picked: MODEL_ID.opus, meta: { description: 'Demo review with repeated stops', reads: 12 } });
+  add({ type: 'model.usage', ts: iso(now - 45 * min), session_id: 'demo-sess-old', project: cp, scope: 'main', model: MODEL_ID.opus, usage: { input: 30000, output: 2800000, cache_creation: 11000000, cache_read: 330000000, thinking: 0, requests: 2100, total: 343830000 }, offset_from: 0, offset_to: 9000000 });
+  add({ type: 'session.completed', ts: iso(now - 45 * min), session_id: 'demo-sess-old', project: cp, status: 'COMPLETED', meta: { reason: 'other' } });
+
   // ---- write the demo root ----
   mkdirSync(join(dir, 'events'), { recursive: true });
   const byMonth = {};

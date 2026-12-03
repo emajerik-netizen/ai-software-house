@@ -79,6 +79,12 @@
     "list": "<path d=\"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01\"/>",
     "pauseb": "<rect x=\"6\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/><rect x=\"14\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/>",
     "left": "<path d=\"m15 6-6 6 6 6\"/>",
+    "hex": "<path d=\"M12 2 21 7v10l-9 5-9-5V7z\"/>",
+    "full": "<path d=\"M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3\"/>",
+    "fit": "<path d=\"M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7\"/>",
+    "minimap": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><rect x=\"12\" y=\"12\" width=\"6\" height=\"6\" rx=\"1\"/>",
+    "gate": "<path d=\"M5 21V4M5 4h13l-3 4.5L18 13H5\"/>",
+    "minus": "<path d=\"M5 12h14\"/>",
     "arrowr": "<path d=\"M5 12h14M12 5l7 7-7 7\"/>",
   };
   const NS = 'http://www.w3.org/2000/svg';

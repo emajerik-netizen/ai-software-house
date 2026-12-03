@@ -2,7 +2,7 @@
 // and the views registry. Pure file / vm checks (no browser): the real keyboard / screen reader runs are done separately (E2-3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { REPO } from './helpers.mjs';
@@ -90,23 +90,43 @@ test('dashboard CSP stays strict and unchanged (script / style / connect self, n
   for (const f of ['shell.js', 'agenti.js', 'preview-view.js', 'mc/icons.js', 'mc/nav-model.js']) { const src = read('dashboard/' + f); assert.ok(!/\.innerHTML\s*=|insertAdjacentHTML|document\.write\(/.test(src), f + ' builds DOM without innerHTML'); assert.ok(!/setAttribute\(\s*['"]style['"]/.test(src), f + ' sets no inline style attribute'); }
 });
 
-test('tokens: same values as the approved prototypes, dark default + light, alias layer; WCAG contrast of text / control borders on every surface', () => {
+test('tokens v2 (concept C): graphite dark default + warm light, orange accent, alias layer; WCAG contrast of text / control borders on every surface', () => {
   const css = read('dashboard/mc/tokens.css');
-  const proto = join(REPO, 'docs/internal/extension-5-6/prototypes/tokens.css');
-  const decls = (src, sel) => { const m = new RegExp(sel.replace(/[[\]]/g, '\\$&') + '\\{([^}]*)\\}').exec(src.replace(/\/\*[\s\S]*?\*\//g, '')); return m ? Object.fromEntries([...m[1].matchAll(/(--mc-[a-z0-9-]+):([^;]+);/g)].map((x) => [x[1], x[2].trim()])) : {}; };
+  const decls = (src, sel) => { const m = new RegExp(sel.replace(/[[\]()]/g, '\\$&') + '\\{([^}]*)\\}').exec(src.replace(/\/\*[\s\S]*?\*\//g, '')); return m ? Object.fromEntries([...m[1].matchAll(/(--mc-[a-z0-9-]+):([^;]+);/g)].map((x) => [x[1], x[2].trim()])) : {}; };
   const dark = decls(css, ':root,[data-theme=dark]'), light = decls(css, '[data-theme=light]');
-  assert.equal(dark['--mc-accent'], '#568BFF'); assert.equal(light['--mc-accent'], '#2859D9'); assert.equal(dark['--mc-on-accent'], '#0B0F17');
-  if (existsSync(proto)) { const p = read('docs/internal/extension-5-6/prototypes/tokens.css'); assert.deepEqual(dark, decls(p, ':root,[data-theme=dark]')); assert.deepEqual(light, decls(p, '[data-theme=light]')); }
+  assert.equal(dark['--mc-bg'], '#0F1012'); assert.equal(dark['--mc-accent'], '#FF8A3D'); assert.equal(dark['--mc-on-accent'], '#1A0E04'); assert.equal(light['--mc-bg'], '#F3F0EA');
+  // light accent / warning / success are darkened minimally from concept.css (#B84508 / #946000 / #12804F) so they pass >= 4.5:1 on --mc-elevated (owner Q4); the deviation is documented in tokens.css
+  assert.equal(light['--mc-accent'], '#B44408'); assert.equal(light['--mc-warning'], '#905D00'); assert.equal(light['--mc-success'], '#117749'); assert.match(css, /DEVIATIONS from concept\.css/);
+  assert.match(css, /sha256 7c8a0d74cf702aa85f2cd70e36aff309d0d2a8564dcb46e67974b37304ea5746/);
   const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   for (const [name, t] of [['dark', dark], ['light', light]]) {
     for (const bg of ['--mc-bg', '--mc-surface', '--mc-elevated']) {
-      for (const fg of ['--mc-text', '--mc-text-2', '--mc-accent', '--mc-success', '--mc-warning', '--mc-error', '--mc-premium', '--mc-teal']) assert.ok(ratio(t[fg], t[bg]) >= 4.5, `${name} ${fg} on ${bg} = ${ratio(t[fg], t[bg]).toFixed(2)}`);
+      for (const fg of ['--mc-text', '--mc-text-2', '--mc-text-3', '--mc-accent', '--mc-success', '--mc-warning', '--mc-error', '--mc-premium', '--mc-teal', '--mc-data']) assert.ok(ratio(t[fg], t[bg]) >= 4.5, `${name} ${fg} on ${bg} = ${ratio(t[fg], t[bg]).toFixed(2)}`);
     }
     for (const bg of ['--mc-bg', '--mc-surface']) assert.ok(ratio(t['--mc-border-strong'], t[bg]) >= 3, `${name} border-strong on ${bg}`);
-    assert.ok(ratio(t['--mc-on-accent'], t['--mc-accent']) >= 4.5, name + ' on-accent');
+    assert.ok(ratio(t['--mc-edge-structure'], t['--mc-canvas']) >= 3, name + ' structure edge on the canvas (critique #10)');
+    assert.ok(ratio(t['--mc-on-accent'], t['--mc-accent']) >= 4.5, name + ' on-accent'); assert.ok(ratio(t['--mc-on-warning'], t['--mc-warning']) >= 4.5, name + ' on-warning'); assert.ok(ratio(t['--mc-on-error'], t['--mc-error']) >= 4.5, name + ' on-error');
   }
-  for (const v of ['bg', 'ink', 'muted', 'line', 'glass', 'sink', 'cyan', 'green', 'amber', 'rose', 'violet', 'slate', 'grad']) assert.match(css, new RegExp('--' + v + ':var\\(--mc-'));
+  // status chips: text on its own tint, blended over bg / surface / elevated, must stay >= 4.5:1 (tint alpha comes from the rgba() chip token; text = matching -ink token)
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const lumRgb = (c) => { const k = c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * k[0] + 0.7152 * k[1] + 0.0722 * k[2]; };
+  for (const [name, t] of [['dark', dark], ['light', light]]) {
+    for (const k of ['success', 'warning', 'error', 'accent', 'premium', 'teal', 'data']) {
+      const m = /rgba\((\d+),(\d+),(\d+),([.\d]+)\)/.exec(t['--mc-' + k + '-chip']); assert.ok(m, name + ' chip token ' + k); const a = Number(m[4]);
+      for (const bg of ['--mc-bg', '--mc-surface', '--mc-elevated']) {
+        const base = rgb(t[bg]), tint = [m[1], m[2], m[3]].map(Number), blended = tint.map((v, i) => Math.round(v * a + base[i] * (1 - a)));
+        const [x, y] = [lumRgb(rgb(t['--mc-' + k + '-ink'])), lumRgb(blended)].sort((p, q) => q - p); const r = (x + 0.05) / (y + 0.05);
+        assert.ok(r >= 4.5, `${name} ${k}-ink on its chip over ${bg} = ${r.toFixed(2)}`);
+      }
+    }
+  }
+  // the no-attribute system-preference fallback carries exactly the light values
+  const fb = decls(css, ':root:not([data-theme])'); assert.deepEqual(fb, light);
+  for (const v of ['bg', 'ink', 'muted', 'line', 'glass', 'sink', 'green', 'amber', 'rose', 'violet', 'slate']) assert.match(css, new RegExp('--' + v + ':var\\(--mc-'));
+  // owner Q3: Prehlad's data colour (--cyan / --grad) is the neutral --mc-data, not the orange accent; --faint follows --mc-text-3
+  assert.match(css, /--cyan:var\(--mc-data\)/); assert.match(css, /--grad:var\(--mc-data\)/); assert.match(css, /--faint:var\(--mc-text-3\)/);
+  assert.ok(!/Inter/.test(css), 'Inter is gone from the font stack (the concept uses system fonts)');
 });
 
 test('icons: licence notices (ISC + MIT) shipped with the set, hand-built via DOMParser from constants, no network', () => {
@@ -120,7 +140,7 @@ test('icons: licence notices (ISC + MIT) shipped with the set, hand-built via DO
 
 test('CSS accessibility rules are present: global focus ring, forced-colors, reduced motion, rail < 1024, drawer < 720, 44 px touch targets, sticky table header', () => {
   const css = read('dashboard/mc/mc.css'), ag = read('dashboard/agenti.css');
-  assert.match(css, /:focus-visible\s*\{[^}]*outline: 2px solid var\(--mc-accent\)/); assert.match(css, /scroll-padding-top/);
+  assert.match(css, /:focus-visible\s*\{[^}]*outline: 2px solid var\(--mc-text\)/); assert.match(css, /scroll-padding-top/);
   assert.match(css, /@media \(forced-colors: active\)/); assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(css, /@media \(max-width: 1023px\)/); assert.match(css, /@media \(max-width: 720px\)/); assert.match(css, /min-height: 44px/);
   assert.match(css, /\.mc-seg button\[aria-pressed="true"\][^}]*box-shadow: inset 0 -2px 0 var\(--mc-accent\)/);

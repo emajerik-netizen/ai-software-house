@@ -1,0 +1,3 @@
+{"v":1,"id":"fresh-37","type":"session.started","ts":"2026-12-02T08:00:00.000Z","session_id":"s1","project":"code/demo","model":"claude-opus-4-8","status":"RUNNING","meta":{"mode":"BALANCED"}}
+{"v":1,"id":"fresh-38","type":"prompt.submitted","ts":"2026-12-02T08:01:00.000Z","session_id":"s1","project":"code/demo","meta":{"chars":80}}
+{"v":1,"id":"fresh-39","type":"model.usage","ts":"2026-12-02T08:03:00.000Z","session_id":"s1","project":"code/demo","scope":"main","model":"claude-opus-4-8","usage":{"input":10258,"output":4710000,"cache_creation":19950000,"cache_read":855560000,"thinking":0,"requests":4766,"total":880230258},"offset_from":0,"offset_to":77000}

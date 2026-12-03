@@ -50,7 +50,7 @@ test('GET / serves the shell with a token, security headers and no Prehľad depe
   const tok = (await req('/mc/tokens.css')).text;
   for (const v of ['--muted', '--amber', '--cyan', '--line-2', '--green', '--slate', '--rose', '--faint', '--violet', '--line', '--glass', '--glass-2', '--display', '--sink', '--ink', '--sans', '--grad', '--bg']) assert.ok(tok.includes(v + ':'), v);
   assert.ok(tok.includes('prefers-color-scheme: light') && tok.includes('[data-theme=dark]') && tok.includes('[data-theme=light]'));
-  assert.ok(tok.includes('--bg:var(--mc-bg)') && tok.includes('--cyan:var(--mc-accent)'));
+  assert.ok(tok.includes('--bg:var(--mc-bg)') && tok.includes('--cyan:var(--mc-data)'));
 });
 
 test('GET /api/agents returns available:true with the seeded events', async () => {
@@ -58,6 +58,13 @@ test('GET /api/agents returns available:true with the seeded events', async () =
   assert.equal(r.status, 200); assert.equal(j.available, true);
   assert.equal(j.overview.activeSessions >= 0, true); assert.ok(j.usage.byFamily.some((x) => x.key === 'Sonnet'));
   assert.equal(j.telemetry.status, 'OK');
+  // WP-C: additive shape - tokens today/7d carry fresh/cacheRead/processed/backfill; usage rows carry fresh + cacheRead; corrections summary present
+  const t = j.overview.tokensToday; assert.equal(t.value, t.fresh); assert.equal(t.quality, 'MEASURED'); assert.equal(t.corrected, true);
+  for (const k of ['fresh', 'cacheRead', 'processed']) assert.equal(typeof t[k], 'number', k);
+  assert.ok(t.backfill && typeof t.backfill.value === 'number' && typeof t.backfill.events === 'number');
+  assert.ok(j.usage.byFamily.every((x) => typeof x.fresh === 'number' && typeof x.cacheRead === 'number'));
+  assert.deepEqual(Object.keys(j.usage.backfill).sort(), ['fresh', 'sessions', 'total']);
+  assert.equal(j.telemetryCorrections.version, 1); assert.ok(Array.isArray(j.live.delegations));
 });
 
 test('POST without a token is 403; wrong content type 415; foreign Origin 403; wrong Host 403', async () => {
