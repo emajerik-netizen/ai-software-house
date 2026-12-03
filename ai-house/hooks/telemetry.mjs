@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, statSync, unlinkSync, existsSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, dirname, basename, resolve } from 'node:path';
-import { readStdin, emit, heartbeat, loadConfig, projectOf, projectSettings, sanitize, readJson, STATE_DIR, eventId } from './lib.mjs';
+import { readStdin, emit, heartbeat, loadConfig, projectOf, projectSettings, sanitize, readJson, writeJsonAtomic, STATE_DIR, eventId } from './lib.mjs';
 
 const GRAPHIFY_RE = /(?:^|[\s;&|(])(?:\S*[\\/])?graphify(?:\.exe|\.cmd)?\s+(query|path|explain|affected|update|god-nodes|cycles|check-update|section|cluster-only)\b/;
 // test runners (Extension 4 adds the platform ones: Gradle, .NET, Xcode, SwiftPM, Cargo). `(?:\b|^)` lets a path-led runner such as ./gradlew match at index 0.
@@ -29,14 +29,21 @@ const base = {
 const stFile = (k) => join(STATE_DIR, k.replace(/[^A-Za-z0-9_.-]/g, '_') + '.json');
 const stGet = (k) => readJson(stFile(k), null);
 const stSet = (k, v) => { try { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(stFile(k), JSON.stringify(v)); } catch { /* silent */ } };
+// usage-offset state (sess-*, aus-*): temp file + rename, so a parallel hook never reads a half-written file
+const stSetAtomic = (k, v) => { try { writeJsonAtomic(stFile(k), v); } catch { /* silent */ } };
 const stDel = (k) => { try { unlinkSync(stFile(k)); } catch { /* silent */ } };
 
 // Sum usage from the JSONL transcript starting at an offset; deduplicated by message.id (one response = several lines).
+// Telemetry-integrity patch (F2): usage is also grouped per LOCAL day of the transcript line's own timestamp (byDay), so reading old history never
+// stamps it with today's date. byModel (all days together) is kept for the model attribution of agents.
+const localDayOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 function usageFrom(file, offset = 0, seen = [], main = false) {
-  const out = {}; const ids = new Set(seen);
+  offset = Number.isFinite(offset) && offset >= 0 ? offset : 0; seen = Array.isArray(seen) ? seen : []; // saved state may be damaged
+  const out = {}; const byDay = {}; const ids = new Set(seen);
+  const today = localDayOf(new Date());
   let size = 0;
-  try { size = statSync(file).size; } catch { return { byModel: out, offset, seen }; }
-  if (size <= offset) return { byModel: out, offset: size < offset ? 0 : offset, seen };
+  try { size = statSync(file).size; } catch { return { byModel: out, byDay, offset, seen }; }
+  if (size <= offset) return { byModel: out, byDay, offset: size < offset ? 0 : offset, seen };
   const fd = openSync(file, 'r');
   const buf = Buffer.alloc(size - offset);
   readSync(fd, buf, 0, buf.length, offset); closeSync(fd);
@@ -55,15 +62,28 @@ function usageFrom(file, offset = 0, seen = [], main = false) {
     t.cache_read += m.usage.cache_read_input_tokens || 0; t.cache_creation += m.usage.cache_creation_input_tokens || 0;
     t.thinking += m.usage.output_tokens_details?.thinking_tokens || 0;
     t.requests += 1;
+    let tsv = new Date(o.timestamp); if (!(tsv.getTime() > 0)) tsv = new Date();
+    const day = localDayOf(tsv);
+    const dk = model + '|' + day;
+    const d = (byDay[dk] ||= { model, day, first_ts: tsv.toISOString(), last_ts: tsv.toISOString(), u: { input: 0, output: 0, cache_read: 0, cache_creation: 0, thinking: 0, requests: 0 } });
+    d.u.input += m.usage.input_tokens || 0; d.u.output += m.usage.output_tokens || 0;
+    d.u.cache_read += m.usage.cache_read_input_tokens || 0; d.u.cache_creation += m.usage.cache_creation_input_tokens || 0;
+    d.u.thinking += m.usage.output_tokens_details?.thinking_tokens || 0; d.u.requests += 1;
+    const iso = tsv.toISOString(); if (iso < d.first_ts) d.first_ts = iso; if (iso > d.last_ts) d.last_ts = iso;
   }
-  return { byModel: out, offset: offset + Buffer.byteLength(usable) + (lastNl >= 0 ? 1 : 0), seen: [...ids].slice(-200) };
+  return { byModel: out, byDay, today, offset: offset + Buffer.byteLength(usable) + (lastNl >= 0 ? 1 : 0), seen: [...ids].slice(-200) };
 }
 
-function emitUsage(byModel, extra) {
-  for (const [model, u] of Object.entries(byModel)) {
-    if (!u.requests) continue;
-    emit({ ...base, ...extra, type: 'model.usage', model, usage: { ...u, total: u.input + u.output + u.cache_read + u.cache_creation } /* thinking is part of output */,
-      source: 'transcript', quality: 'MEASURED', id: eventId(['usage', extra.scope, p.session_id, extra.agent_id, model, extra.offset_to]) });
+// One model.usage event per (model, usage_day). `extra` carries scope/offset fields (+ usage_mode, offset_from, backfill). The event ts stays the write time;
+// usage_day / first_ts / last_ts say when the requests really happened. The id keeps the old parts and adds the day (unique + deterministic).
+function emitUsage(u, extra) {
+  const rows = Object.values(u.byDay || {}).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.model < b.model ? -1 : 1));
+  for (const r of rows) {
+    if (!r.u.requests) continue;
+    const { backfill, ...ex } = extra;
+    emit({ ...base, ...ex, type: 'model.usage', model: r.model, usage: { ...r.u, total: r.u.input + r.u.output + r.u.cache_read + r.u.cache_creation } /* thinking is part of output */,
+      usage_day: r.day, first_ts: r.first_ts, last_ts: r.last_ts, ...(backfill && r.day < u.today ? { backfill: true } : {}),
+      source: 'transcript', quality: 'MEASURED', id: eventId(['usage', extra.scope, p.session_id, extra.agent_id, r.model, extra.offset_to, r.day]) });
   }
 }
 
@@ -199,12 +219,25 @@ try {
     case 'SubagentStop': {
       const st = stGet('agent-' + p.agent_id); stDel('agent-' + p.agent_id);
       const tp = p.agent_transcript_path;
+      // F1: per-agent usage state (key aus-<id>, NOT deleted at SubagentStop: a resumed agent gets another SubagentStop). With state -> only the increment
+      // ('delta'); without state (agent started before this patch, state lost) -> whole transcript marked 'cumulative' (offset_from 0).
+      const ak = 'aus-' + p.agent_id;
+      const ast = p.agent_id ? stGet(ak) : null;
+      const hasAs = !!(ast && Number.isFinite(ast.offset) && ast.offset >= 0);
+      let u = null; try { u = tp ? usageFrom(tp, hasAs ? ast.offset : 0, hasAs && Array.isArray(ast.seen) ? ast.seen : []) : null; } catch { u = null; } // a bad transcript must never stop agent.completed
+      const models = { ...(hasAs && ast.models && typeof ast.models === 'object' && !Array.isArray(ast.models) ? ast.models : {}) }; // requests per model, accumulated over all reads of this agent
+      for (const [k, v] of Object.entries(u?.byModel || {})) models[k] = (Number(models[k]) || 0) + v.requests;
       const meta = tp ? readJson(tp.replace(/\.jsonl$/, '.meta.json'), {}) : {};
       const reads = stGet('reads-' + p.session_id + '-' + p.agent_id); stDel('reads-' + p.session_id + '-' + p.agent_id);
+      // F5: the agent's OWN model (meta.model, else the model with most requests); the parent's picked value is kept separately
+      const dom = Object.entries(models).sort((x, y) => y[1] - x[1])[0]?.[0];
+      const ownModel = meta.model || dom || meta.pickedEffortModel;
       emit({ ...base, type: 'agent.completed', status: 'COMPLETED', duration_ms: st ? now - st.t : undefined,
-        tool_use_id: meta.toolUseId, task_id: meta.toolUseId, model: meta.pickedEffortModel || meta.model,
+        tool_use_id: meta.toolUseId, task_id: meta.toolUseId, model: ownModel, model_picked: meta.pickedEffortModel,
         meta: { description: sanitize(meta.description, 80), background: meta.requestShape === 'background', spawn_depth: meta.spawnDepth, reads: reads?.n } });
-      if (tp) { const u = usageFrom(tp); emitUsage(u.byModel, { scope: 'agent', agent_id: p.agent_id, agent_type: p.agent_type, task_id: meta.toolUseId, offset_to: u.offset }); }
+      if (u) emitUsage(u, { scope: 'agent', agent_id: p.agent_id, agent_type: p.agent_type, task_id: meta.toolUseId, offset_to: u.offset,
+        usage_mode: hasAs ? 'delta' : 'cumulative', offset_from: hasAs ? ast.offset : 0, backfill: !hasAs });
+      if (u && p.agent_id) stSetAtomic(ak, { offset: u.offset, seen: u.seen, at: now, models }); // state last, after the events (like the main session)
       break;
     }
 
@@ -214,10 +247,10 @@ try {
       // token increment of the main session since the last reading
       if (p.transcript_path && !p.agent_id) {
         const k = 'sess-' + p.session_id;
-        const s = stGet(k) || { offset: 0, seen: [] };
+        const prior0 = stGet(k); const prior = prior0 && Number.isFinite(prior0.offset) && prior0.offset >= 0 ? prior0 : null; const s = prior || { offset: 0, seen: [] };
         const u = usageFrom(p.transcript_path, s.offset, s.seen, true);
-        emitUsage(u.byModel, { scope: 'main', offset_to: u.offset });
-        stSet(k, { offset: u.offset, seen: u.seen, at: now });
+        emitUsage(u, { scope: 'main', offset_to: u.offset, usage_mode: 'delta', offset_from: s.offset || 0, backfill: !prior });
+        stSetAtomic(k, { offset: u.offset, seen: u.seen, at: now });
       }
       if (ev === 'Stop') emit({ ...base, type: 'turn.completed' });
       if (ev === 'PreCompact') emit({ ...base, type: 'context.compacted', meta: { trigger: p.trigger } });

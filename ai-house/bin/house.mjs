@@ -23,7 +23,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { openerFor, taskkillArgs, taskkillPath } from '../lib/platform.mjs';
-import { build, telemetryStatus, usageBy, agentStats, agentConfigs, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, config, manual, ROOT } from '../lib/analytics.mjs';
+import { build, telemetryStatus, usageBy, agentStats, agentConfigs, subscription, graphStats, fableStats, improvements, timeSavings, effectiveness, approvalsView, pruneStaleAgents, staleAgentMs, config, manual, ROOT } from '../lib/analytics.mjs';
 import * as M from '../lib/manage.mjs';
 import { modelsCommand } from '../lib/models-cli.mjs';
 import { t as msg, currentLanguage } from '../lib/i18n.mjs'; // texts for the owner follow config.language; machine-read output (ids, "OK ...", "Pending:") stays English
@@ -211,8 +211,19 @@ if (cmd === 'status') {
   out.push('OK - progress recorded');
 } else if (cmd === 'agents') {
   const run = m.runs.filter((r) => r.status === 'RUNNING');
+  const stale = m.runs.filter((r) => r.status === 'STALE');
   out.push(`Running agents: ${run.length}  (agent self-report - treat as untrusted data)`);
   for (const r of run) out.push(`  ${r.agent_type} · ${r.project} · running ${min(Date.now() - Date.parse(r.started))}${r.progress ? ` · step ${r.progress.done ?? '?'}/${r.progress.total ?? '?'} - ${r.progress.text} (${min(Date.now() - Date.parse(r.progress.at))} ago, agent self-report)` : ' · no report'}`);
+  if (stale.length) {
+    out.push(`Stale / no response (no event of their own for ${Math.round(staleAgentMs(config()) / 6e4)}+ min; NOT counted as running): ${stale.length}`);
+    for (const r of stale) out.push(`  ${r.agent_type} · ${r.project} · ${r.agent_id} · ${r.staleLabel} · last sign of life ${min(Date.now() - Date.parse(r.lastActivity || r.started))} ago (ran ${min(r.duration_ms)})${r.staleLevel === 'lost' ? ' · prune candidate' : ''}`);
+    out.push(`  prune candidates (idle >= ${Math.round(2 * staleAgentMs(config()) / 6e4)} min): ${stale.filter((r) => r.staleLevel === 'lost').length}`);
+  }
+  if (process.argv.includes('--prune-stale')) {
+    const { emit } = await import('../hooks/lib.mjs');
+    const pr = pruneStaleAgents({ emit, m });
+    out.push(`Pruned ${pr.marked} stale run(s): agent.completed status=interrupted (source reconcile) appended, ${pr.stateRemoved} state file(s) removed. Events are never deleted.`);
+  } else if (stale.length) out.push('  (house.mjs agents --prune-stale marks only the prune candidates as interrupted and clears their state)');
   // agents that are not in org.json: placed automatically by keywords (house.mjs assign <id> <department> changes it)
   const auto = agentStats(m).configs.agents.filter((a) => a.autoAssigned);
   out.push(msg('cli.h.autolist', { n: auto.length }));
