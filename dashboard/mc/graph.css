@@ -1,0 +1,130 @@
+/* Mission Control graph (WP-B): canvas, hex nodes, edges, pills, zoom controls, minimap, floating state bar, legend, fullscreen.
+   Tokens come from mc/tokens.css (plan section 2, names --mc-canvas, --mc-node-fill, ...). Each one has a fallback (concept C values, dark + light), so the graph also
+   renders before the design-system tokens exist. No inline styles are needed by graph.js: everything visual is a class. */
+.mc-gcanvas{
+  --gc-canvas:var(--mc-canvas,#121315);--gc-dot:var(--mc-canvas-dot,#26282d);--gc-glow:var(--mc-canvas-glow,rgba(255,138,61,.07));
+  --gc-nfill:var(--mc-node-fill,#1D1F23);--gc-vfill:var(--mc-node-fill,#15161a);--gc-icon:var(--mc-node-icon,#d8dade);--gc-icond:var(--mc-node-icon-dim,#8a8e97);
+  --gc-es:var(--mc-edge-structure,#6B707A);--gc-er:var(--mc-edge-recorded,var(--mc-accent,#FF8A3D));--gc-new:var(--mc-edge-new,#ffd2b0);
+  --gc-pbg:var(--mc-pill-bg,#1a1b1f);--gc-pbd:var(--mc-pill-border,rgba(255,138,61,.7));--gc-ptx:var(--mc-pill-text,#ffb27a);
+  --gc-ovl:var(--mc-overlay,rgba(22,23,26,.94));--gc-ona:var(--mc-on-warning,#1a1200);--gc-onr:var(--mc-on-error,#220606);--gc-sh:var(--mc-shadow,rgba(0,0,0,.4));
+  --gc-tx:var(--mc-text,#ECEDEF);--gc-mu:var(--mc-text-2,#A0A4AC);--gc-fa:var(--mc-text-3,#868A93);--gc-bd:var(--mc-border,#2A2C31);--gc-bd2:var(--mc-border-2,#383B41);
+  --gc-g:var(--mc-success,#3DD68C);--gc-a:var(--mc-warning,#F5B83D);--gc-r:var(--mc-error,#FF6B6B);--gc-vi:var(--mc-premium,#A99BFF);--gc-o:var(--mc-accent,#FF8A3D);
+  --gc-font:var(--mc-font,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif);--gc-mono:var(--mc-mono,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);
+}
+[data-theme=light] .mc-gcanvas{
+  --gc-canvas:var(--mc-canvas,#F7F5F0);--gc-dot:var(--mc-canvas-dot,#DAD4C9);--gc-glow:var(--mc-canvas-glow,rgba(184,69,8,.06));
+  --gc-nfill:var(--mc-node-fill,#FFFFFF);--gc-vfill:var(--mc-node-fill,#F7F5F0);--gc-icon:var(--mc-node-icon,#3b3832);--gc-icond:var(--mc-node-icon-dim,#6b665d);
+  --gc-es:var(--mc-edge-structure,#8d867a);--gc-new:var(--mc-edge-new,#B84508);--gc-pbg:var(--mc-pill-bg,#FFFFFF);--gc-pbd:var(--mc-pill-border,rgba(184,69,8,.65));--gc-ptx:var(--mc-pill-text,#9A3A05);
+  --gc-ovl:var(--mc-overlay,rgba(252,251,249,.95));--gc-ona:var(--mc-on-warning,#FFFFFF);--gc-onr:var(--mc-on-error,#FFFFFF);--gc-sh:var(--mc-shadow,rgba(60,40,10,.18));
+  --gc-tx:var(--mc-text,#1E1C19);--gc-mu:var(--mc-text-2,#57524A);--gc-fa:var(--mc-text-3,#69645B);--gc-bd:var(--mc-border,#DCD6CC);--gc-bd2:var(--mc-border-2,#C6BFB3);
+  --gc-g:var(--mc-success,#12804F);--gc-a:var(--mc-warning,#946000);--gc-r:var(--mc-error,#C42B2B);--gc-vi:var(--mc-premium,#5A48C8);--gc-o:var(--mc-accent,#B84508);
+}
+.mc-gcanvas{position:relative;overflow:hidden;min-height:360px;height:100%;border:1px solid var(--gc-bd);border-radius:var(--mc-r4,12px);font-family:var(--gc-font);color:var(--gc-tx);
+  background:radial-gradient(ellipse 60% 55% at 40% 45%,var(--gc-glow),transparent 70%),radial-gradient(circle,var(--gc-dot) 1px,transparent 1.3px) 0 0/22px 22px,var(--gc-canvas)}
+.mc-gsvg{display:block;position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.mc-gdrag .mc-gsvg{cursor:grabbing}
+.mc-gsr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mc-gnote{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:var(--gc-ovl);border:1px solid var(--gc-a);color:var(--gc-tx);border-radius:8px;padding:5px 12px;font-size:12px;z-index:3}
+.mc-gnote[hidden]{display:none}
+/* column headers */
+.mc-colh{fill:var(--gc-mu);font:700 12px var(--gc-font);font-size:calc(12px*var(--gls,1));letter-spacing:.1em;text-transform:uppercase}
+.mc-colline{stroke:var(--gc-bd);stroke-width:1}
+/* edges */
+.mc-epath{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.mc-edge.k-structure .mc-epath{stroke:var(--gc-es);stroke-width:1.2;stroke-dasharray:4 5}
+.mc-edge.k-recorded .mc-epath{stroke:var(--gc-er);opacity:.85}
+.mc-edge.k-advisor .mc-epath{stroke:var(--gc-vi);stroke-width:1.4;stroke-dasharray:3 3}
+.mc-edge.k-team .mc-epath{stroke:var(--gc-tx);stroke-width:1.5;stroke-dasharray:2 4;opacity:.7}
+.mc-edge.is-hot .mc-epath{opacity:1;stroke-width:2}
+.mc-edge.is-dim{opacity:.35}
+.mc-edge.is-new .mc-epath{stroke:var(--gc-new);stroke-width:2.6;stroke-dasharray:5 9;opacity:1;animation:mc-gflow 1s linear infinite;filter:drop-shadow(0 0 4px var(--gc-o))}
+@keyframes mc-gflow{to{stroke-dashoffset:-14}}
+.mc-epill rect{fill:var(--gc-pbg);stroke:var(--gc-pbd);stroke-width:1}
+.mc-epill text{fill:var(--gc-ptx);font:600 12px var(--gc-mono)}
+.mc-epill.adv rect{stroke:var(--gc-vi)}.mc-epill.adv text{fill:var(--gc-vi);font-family:var(--gc-font)}
+/* nodes */
+.mc-node{cursor:pointer;outline:none}
+.mc-hit{fill:transparent}
+.mc-nf{fill:var(--gc-nfill)}
+.mc-nb{fill:none;stroke-width:3;stroke-linejoin:round;stroke:var(--gc-es)}
+.mc-node .mc-nf.mc-nb{fill:var(--gc-nfill)}
+.mc-node.s-RUNNING .mc-nb{stroke:var(--gc-g)}
+.mc-node.s-WAITING .mc-nb,.mc-node.s-BLOCKED .mc-nb{stroke:var(--gc-a)}
+.mc-node.s-FAILED .mc-nb{stroke:var(--gc-r)}
+.mc-node.s-STALE .mc-nb{stroke:var(--gc-a);stroke-dasharray:5 4}
+.mc-node.s-IDLE .mc-nb{stroke:var(--gc-es)}
+.mc-node.s-NEVER .mc-nb{stroke:var(--gc-es);stroke-dasharray:4 4}
+.mc-ceoh{fill:var(--gc-glow);stroke:var(--gc-o);stroke-opacity:.35;stroke-width:1}
+.mc-glyph path{fill:none;stroke:var(--gc-icon);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mc-glyph.dim path{stroke:var(--gc-icond)}
+.mc-vnode{stroke:var(--gc-es);stroke-width:1.4;stroke-dasharray:3 3;fill:var(--gc-vfill);stroke-linejoin:round}
+.mc-vadv{stroke:var(--gc-vi);stroke-width:1.4;stroke-dasharray:3 3;fill:var(--gc-vfill)}
+.mc-vown{stroke:var(--gc-es);stroke-width:1.4;fill:var(--gc-vfill)}
+.mc-nlabel{fill:var(--gc-tx);font:600 13px var(--gc-font);font-size:calc(13px*var(--gls,1))}
+.mc-lbg{fill:var(--gc-canvas);stroke:none;pointer-events:none}
+.mc-selring{display:none;fill:none;stroke:var(--gc-o);stroke-width:2;stroke-dasharray:4 3;pointer-events:none}
+.mc-node.is-sel .mc-selring{display:block}
+.mc-nolabel .mc-lbg,.mc-nosub .mc-lbg.s{display:none}
+.mc-minimap[hidden]{display:none}
+.mc-nlabel,.mc-nsub,.mc-epill text{paint-order:stroke;stroke:var(--gc-canvas);stroke-width:3px;stroke-linejoin:round}
+.mc-epill text{stroke:var(--gc-pbg)}
+.mc-nsub{fill:var(--gc-mu);font:12px var(--gc-mono);font-size:calc(12px*var(--gls,1))}
+.mc-nsub.a{fill:var(--gc-a)}.mc-nsub.r{fill:var(--gc-r)}
+.mc-ncount{fill:var(--gc-tx);font:700 16px var(--gc-font)}
+.mc-ncard{fill:var(--gc-ovl);stroke:var(--gc-tx);stroke-width:1.2}
+.mc-rowbg{fill:transparent}
+.mc-nrow:hover .mc-rowbg{fill:var(--gc-glow)}
+.mc-nrow .mc-nlabel{font-size:calc(13px*var(--gls,1))}
+.mc-chev path{fill:none;stroke:var(--gc-mu);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mc-badge circle{stroke:var(--gc-canvas);stroke-width:2}
+.mc-badge.a circle{fill:var(--gc-a)}.mc-badge.r circle{fill:var(--gc-r)}
+.mc-badge.a text{fill:var(--gc-ona);font:700 12px var(--gc-font)}.mc-badge.r text{fill:var(--gc-onr);font:800 12px var(--gc-font)}
+.mc-badgeg path{fill:none;stroke:var(--gc-ona);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.mc-node.is-sel .mc-nb,.mc-node.is-sel .mc-vnode{stroke-width:4.5}
+.mc-node.is-sel .mc-ncard{stroke-width:1.8}
+.mc-node:focus-visible .mc-nb,.mc-node:focus-visible .mc-vnode,.mc-node:focus-visible .mc-ncard,.mc-node:focus-visible .mc-vown,.mc-node:focus-visible .mc-vadv{stroke:var(--gc-o);stroke-width:4.5;stroke-dasharray:none}
+.mc-node:focus-visible .mc-rowbg{stroke:var(--gc-o);stroke-width:2}
+.mc-node.is-dim{opacity:.28}
+/* level of detail: only a label that really collides with another one / a hex is hidden (graph.js lodPass; the tooltip + aria-label stay). Text keeps its base size on screen down to k 0.5 (--gls = 1/k, capped at 2, set by graph.js); below that, text that would be under 10 px is hidden */
+.mc-nosub .mc-nsub{display:none}
+.mc-nolabel .mc-nlabel{display:none}
+/* controls */
+.mc-zoomctl{position:absolute;left:14px;bottom:14px;display:flex;flex-direction:column;gap:6px;z-index:2}
+.mc-gbtn{width:34px;height:34px;display:grid;place-items:center;padding:0;border-radius:8px;border:1px solid var(--mc-border-strong,var(--gc-bd2));background:var(--gc-ovl);color:var(--gc-mu);cursor:pointer}
+.mc-gbtn:hover{color:var(--gc-tx);border-color:var(--gc-mu)}
+.mc-gbtn:focus-visible{outline:2px solid var(--gc-o);outline-offset:2px}
+.mc-gfullbtn{position:absolute;top:12px;right:12px;z-index:2}
+.mc-gi{display:block}
+.mc-minimap{position:absolute;right:14px;bottom:14px;width:150px;height:104px;border:2px solid var(--gc-bd2);border-radius:6px;background:var(--gc-ovl);z-index:2;cursor:pointer;touch-action:none}
+.mc-mmsvg{display:block;width:100%;height:100%}
+.mc-mmn{fill:var(--gc-icond);opacity:.8}
+.mc-mmn.s-RUNNING{fill:var(--gc-g)}.mc-mmn.s-FAILED{fill:var(--gc-r)}.mc-mmn.s-BLOCKED,.mc-mmn.s-WAITING,.mc-mmn.s-STALE{fill:var(--gc-a)}
+.mc-mmvp{fill:var(--gc-glow);stroke:var(--gc-tx);vector-effect:non-scaling-stroke;stroke-width:1.5}
+.mc-fbar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px;align-items:center;max-width:calc(100% - 270px);flex-wrap:wrap;justify-content:center;background:var(--gc-ovl);border:1px solid var(--gc-bd);border-radius:999px;padding:5px 12px;z-index:2;font-size:12px;box-shadow:0 4px 18px var(--gc-sh)}
+.mc-fchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--gc-bd2);border-radius:999px;padding:1px 9px;color:var(--gc-tx);white-space:nowrap}
+.mc-fchip i{width:7px;height:7px;border-radius:50%;background:var(--gc-es)}
+.mc-fchip.g i{background:var(--gc-g)}.mc-fchip.r i{background:var(--gc-r)}.mc-fchip.a i{background:var(--gc-a)}
+.mc-fchip .lb{text-transform:capitalize}
+.mc-fchip b{font:600 12px var(--gc-mono)}
+.mc-fshown{color:var(--gc-mu);margin-left:6px;white-space:nowrap}
+.mc-glegend{position:absolute;left:62px;bottom:14px;width:max-content;max-width:calc(100% - 80px);background:var(--gc-ovl);border:1px solid var(--gc-bd);border-radius:10px;padding:10px 14px;z-index:2}
+.mc-lg-t{font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--gc-mu);margin-bottom:8px}
+.mc-lg-t small{font-size:12px;text-transform:none;letter-spacing:0;color:var(--gc-fa);font-weight:400;margin-left:6px}
+.mc-lg-st{display:flex;gap:14px;margin-bottom:8px;font-size:12px;color:var(--gc-tx)}
+.mc-lg-st span{display:flex;align-items:center;gap:6px}
+.mc-lring{width:11px;height:11px;border-radius:50%;border:2.5px solid var(--gc-es);display:inline-block}
+.mc-lring.g{border-color:var(--gc-g)}.mc-lring.a{border-color:var(--gc-a)}.mc-lring.r{border-color:var(--gc-r)}
+.mc-lg-l{white-space:nowrap;display:flex;align-items:center;gap:10px;color:var(--gc-mu);min-height:20px;padding:2px 0;line-height:1.25;font-size:12px}.mc-lg-l svg{flex:none}
+.mc-lline{stroke-width:2;stroke-linecap:round}
+.mc-lline.rec{stroke:var(--gc-er)}.mc-lline.str{stroke:var(--gc-es);stroke-width:1.4;stroke-dasharray:4 5}.mc-lline.new{stroke:var(--gc-new);stroke-width:2.6;stroke-dasharray:5 9}
+/* fullscreen: native Fullscreen API when present, otherwise the CSS fallback (WKWebView) */
+.mc-gcanvas:fullscreen{width:100vw;height:100vh;border-radius:0;background-color:var(--gc-canvas)}
+.mc-gfull{position:fixed!important;inset:0;z-index:9999;width:auto!important;height:auto!important;border-radius:0!important}
+/* 1024: the legend moves up the left side of the zoom control; nothing overlaps the bar */
+@media (max-width:1100px){.mc-fbar{max-width:calc(100% - 200px)}.mc-minimap{width:120px;height:84px}.mc-glegend{max-width:calc(100% - 76px)}}
+@media (prefers-reduced-motion:reduce){.mc-edge.is-new .mc-epath{animation:none;stroke-dasharray:none}.mc-gcanvas *{transition:none!important}}
+@media (forced-colors:active){
+  .mc-nb,.mc-vnode,.mc-vadv,.mc-vown,.mc-ncard,.mc-epath,.mc-colline{stroke:CanvasText}.mc-nf,.mc-gcanvas{background:Canvas}
+  .mc-node.is-sel .mc-nb,.mc-node:focus-visible .mc-nb{stroke:Highlight}.mc-nlabel,.mc-nsub,.mc-colh,.mc-ncount{fill:CanvasText}.mc-lbg{fill:Canvas}.mc-selring{stroke:Highlight}
+  .mc-gbtn{border-color:ButtonText;background:ButtonFace;color:ButtonText}
+}

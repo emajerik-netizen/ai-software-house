@@ -5,7 +5,7 @@
 .fa-cards > li { min-width: 0; display: flex; }
 .fa-card { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: 100%; padding: 12px 14px; text-align: left; font: inherit; color: var(--mc-text); background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: var(--mc-r2); cursor: pointer; min-width: 0; }
 .fa-card:hover { background: var(--mc-elevated); }
-.fa-card[aria-pressed="true"] { border-color: var(--mc-accent); box-shadow: 0 0 0 1px var(--mc-accent) inset; }
+.fa-card[aria-pressed="true"] { border-color: var(--mc-text-2); box-shadow: 0 0 0 1px var(--mc-text-2) inset; }
 .fa-card-h { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .fa-card-t { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .fa-card-t b { font-size: var(--mc-fs-text); font-weight: 600; overflow-wrap: anywhere; }
@@ -21,7 +21,7 @@
 .fa-card > :last-child { margin-top: auto; }
 .fa-ph { padding: 12px 16px; border-bottom: 1px solid var(--mc-border); display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .fa-ph h2, .fa-ph h3 { font-size: var(--mc-fs-section); font-weight: 600; display: flex; align-items: center; gap: 8px; }
-.fa-cnt { display: inline-flex; min-width: 20px; height: 20px; padding: 0 6px; align-items: center; justify-content: center; border-radius: 10px; background: var(--mc-error-chip); color: var(--mc-error); font-size: var(--mc-fs-secondary); font-weight: 600; }
+.fa-cnt { display: inline-flex; min-width: 20px; height: 20px; padding: 0 6px; align-items: center; justify-content: center; border-radius: 10px; background: var(--mc-error-chip); color: var(--mc-error-ink); font-size: var(--mc-fs-secondary); font-weight: 600; }
 .fa-empty { padding: 24px; }
 .fa-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--mc-text); text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--mc-border-strong); text-underline-offset: 3px; }
 .fa-rowh { text-align: left; font-weight: 600; padding: 6px 16px; border-bottom: 1px solid var(--mc-border); }
@@ -37,7 +37,7 @@
 .fa-dot { position: relative; z-index: 1; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--mc-border-strong); background: var(--mc-surface); display: inline-flex; align-items: center; justify-content: center; color: var(--mc-success); }
 .fa-dot .ic { width: 14px; height: 14px; }
 .fa-steps li.done .fa-dot { border-color: var(--mc-success); }
-.fa-steps li.cur .fa-dot { border-color: var(--mc-accent); box-shadow: 0 0 0 3px var(--mc-accent-chip); }
+.fa-steps li.cur .fa-dot { border-color: var(--mc-data); box-shadow: 0 0 0 3px var(--mc-data-chip); }
 .fa-steps li.cur { color: var(--mc-text); font-weight: 600; }
 .fa-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); border-bottom: 1px solid var(--mc-border); }
 .fa-tile { padding: 12px 16px; border-right: 1px solid var(--mc-border); min-width: 0; }
@@ -72,7 +72,7 @@
 .fa-argv, .fa-log { font-family: var(--mc-mono); font-size: var(--mc-fs-secondary); overflow-wrap: anywhere; margin: 6px 0; }
 .fa-log { background: var(--mc-bg); border: 1px solid var(--mc-border); border-radius: var(--mc-r1); padding: 8px 10px; overflow: auto; max-height: 220px; white-space: pre-wrap; }
 .fa-hist { display: flex; flex-direction: column; gap: 6px; }
-.fa-card:focus-visible, .fa-link:focus-visible, .fa-log:focus-visible { outline: 2px solid var(--mc-accent); outline-offset: 2px; }
+/* focus ring: the global neutral one (mc.css), accent is reserved for the primary button / active nav */
 @media (max-width: 1024px) { .fa-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) {
   .fa-ready, .fa-cols { grid-template-columns: minmax(0, 1fr); }
@@ -93,3 +93,69 @@
 .fa-ev .mc-tbl td:last-child { display: table-cell; }
 #fa-detail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .fa-chips .mc-chip, .fa-sub, .mono.mc-nw { white-space: nowrap; }
+
+/* ---- Mission Control v2 concept 06: KPI strip, divisions, 8-stage lifecycle rows, right rail. Orange only on the primary button; states = icon + colour + word. */
+.fa-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.fa-g06 { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; align-items: start; min-width: 0; }
+.fa-pipe { display: flex; flex-direction: column; min-width: 0; --fa-name: 250px; }
+.fa-stg { display: grid; grid-template-columns: var(--fa-name) repeat(8, minmax(0, 1fr)); align-items: start; height: 36px; padding-right: 0; }
+.fa-stg span { font-size: .75rem; color: var(--mc-text-3); text-align: center; letter-spacing: .02em; line-height: 16px; white-space: nowrap; }
+.fa-stg span:nth-child(odd):not(:first-child) { padding-top: 16px; }
+.fa-div { min-width: 0; }
+.fa-dv { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; }
+.fa-dv h2 { margin: 0; font-size: .75rem; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--mc-text-2); }
+.fa-dv i { flex: 1; height: 1px; background: var(--mc-border); }
+.fa-dv small { color: var(--mc-text-3); font-size: .75rem; white-space: nowrap; }
+.fa-prs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.fa-pr { display: grid; grid-template-columns: calc(var(--fa-name) - 14px) minmax(0, 1fr); align-items: center; width: 100%; min-height: 52px; padding: 4px 0 4px 14px; font: inherit; color: var(--mc-text); text-align: left; background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: var(--mc-r3); cursor: pointer; min-width: 0; }
+.fa-pr:hover { background: var(--mc-elevated); }
+.fa-pr[aria-pressed="true"] { border-color: var(--mc-text-2); box-shadow: 0 0 0 1px var(--mc-text-2) inset; }
+.fa-nm { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-right: 10px; }
+.fa-nm b { font-weight: 600; font-size: .8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fa-nm b .mono { font-weight: 400; color: var(--mc-text-2); font-size: .75rem; margin-left: 6px; }
+.fa-nm small { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--mc-text-2); font-size: .75rem; }
+.fa-sm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fa-nm .mc-tag { flex: none; }
+.fa-nm .mc-tag .ic { width: 12px; height: 12px; }
+.fa-nm .mc-tag.a { color: var(--mc-warning-ink); } .fa-nm .mc-tag.r { color: var(--mc-error-ink); } .fa-nm .mc-tag.g { color: var(--mc-success-ink); }
+.fa-pr .mc-gates { min-width: 0; }
+.fa-rel { margin-top: 6px; border: 1px dashed var(--mc-border-2); border-radius: var(--mc-r3); padding: 0 14px; color: var(--mc-text-2); }
+.fa-rel > summary { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; list-style: none; }
+.fa-rel > summary::-webkit-details-marker { display: none; }
+.fa-rel > summary b { color: var(--mc-text); font-weight: 600; }
+.fa-rel > summary .ic { width: 15px; height: 15px; color: var(--mc-success); }
+.fa-relx { margin-left: auto; color: var(--mc-text); text-decoration: underline; text-underline-offset: 3px; }
+.fa-rel[open] .fa-relx { display: none; }
+.fa-rel[open] > .fa-prs { padding-bottom: 10px; }
+.fa-rail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.fa-rc { display: flex; flex-direction: column; gap: 6px; }
+.fa-rh { display: flex; align-items: center; gap: 10px; } .fa-rh b { font-size: .875rem; font-weight: 600; }
+.fa-rh em { margin-left: auto; font-style: normal; font-size: .75rem; font-weight: 600; color: var(--mc-text-2); } .fa-rh em .r { color: var(--mc-error-ink); } .fa-rh em .a { color: var(--mc-warning-ink); }
+.fa-root .mc-gate.bk .cc { color: var(--mc-warning-ink); border-color: var(--mc-warning-ink); } /* blocked: its own icon and colour, still a hard stop */
+.fa-ap, .fa-fl, .fa-lg { list-style: none; margin: 0; padding: 0; }
+.fa-ap li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--mc-border); font-size: .8125rem; min-width: 0; }
+.fa-ap li > span { min-width: 0; overflow-wrap: anywhere; } .fa-ap small { display: block; color: var(--mc-text-2); font-size: .75rem; }
+.fa-ap time { color: var(--mc-text-2); font-size: .75rem; white-space: nowrap; }
+.fa-fl li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; padding: 6px 0; font-size: .8125rem; }
+.fa-fl small { display: block; color: var(--mc-text-2); font-size: .75rem; overflow-wrap: anywhere; } .fa-fi { color: var(--mc-error); } .fa-fi .ic { width: 16px; height: 16px; }
+.fa-lg { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--mc-text-2); font-size: .75rem; }
+.fa-lg li { display: flex; align-items: center; gap: 8px; }
+.fa-lg .mc-gate { width: 26px; height: 26px; flex: none; } .fa-lg .mc-gate::before { display: none; }
+.fa-wide { width: 100%; margin-top: 6px; }
+.fa-sm, .fa-nm small { min-width: 0; }
+.fa-root .mc-kpis { margin-bottom: 28px; }
+.fa-root .mc-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1200px) { .fa-root .mc-kpis .mc-kr { display: none; } .fa-root .mc-kpis .mc-kpi-t { border: 0; margin: 0; } }
+@media (max-width: 1100px) { .fa-g06 { grid-template-columns: minmax(0, 1fr); } .fa-rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; } }
+@media (max-width: 900px) { .fa-rail { grid-template-columns: minmax(0, 1fr); } .fa-root .mc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) {
+  .fa-stg { display: none; }
+  .fa-pr { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 12px; }
+  .fa-pr .mc-gates { padding-right: 12px; }
+}
+@media (forced-colors: active) {
+  .fa-pr, .fa-rel, .fa-nm .mc-tag { border-color: CanvasText; }
+  .fa-pr[aria-pressed="true"] { outline: 2px solid Highlight; }
+}
+/* 390 px: nothing overflows - the section line wraps, the wrapped gate rows do not draw a connector out of the row */
+@media (max-width: 720px) { .fa-root .mc-sec { flex-wrap: wrap; } .fa-root .mc-sec > small { white-space: normal; } .fa-pr .mc-gate:nth-child(4n+1)::before { display: none; } }

@@ -1,7 +1,7 @@
 // Control Center "Design Studio" workspace (Extension 5 / E3, Mission Control style): design projects, the design team, gates, the Design Quality Score (measured vs AI),
 // findings, the Design Definition of Done and the existing app previews as one sub-view. Read-only: data from GET /api/agents/design and /design-product.
-// Sub-views (route #tvorba/dizajn/<view>, mc/nav-model.js): prehlad · nahlady (the existing preview-view, unchanged) · nalezy · kvalita · porovnanie (compare-view.js, phase V).
-// Simple mode = Prehlad + Nahlady + Nalezy; Kvalita and Porovnanie only under "Pre pokrocilych". Safety: every text from the data is placed with text nodes through h().
+// Sub-views (route #tvorba/dizajn/<view>, mc/nav-model.js): overview (id "prehlad") · nahlady (the existing preview-view, unchanged) · nalezy · kvalita · porovnanie (compare-view.js, phase V).
+// Simple mode = Overview + Previews + Nalezy; Kvalita and Porovnanie only under "the Advanced toggle". Safety: every text from the data is placed with text nodes through h().
 // Honesty: "Measured" (deterministic checks) and "AI assessment - subjective" are never merged into one unlabeled number; missing data is a dash, never 0; the comparison
 // with the real app is compare-view.js (real captures only; demo pictures are labelled as demo data).
 (function () {
@@ -63,6 +63,8 @@
   const PHASE_V = new Set(['not-run', 'no-real-screenshots']);
   const CHECK = { 'contrast-pairs': T('Colour contrast of the declared pairs'), 'img-alt': T('Images have a text alternative'), 'input-labels': T('Form fields have labels'), 'focus-visible': T('Focus is visible after Tab'), 'keyboard-reach': T('The keyboard reaches every control'),
     'touch-targets': T('Touch targets are at least 24 × 24 px'), 'reduced-motion': T('No animation with reduced motion'), 'hardcoded-literals': T('No colour literals outside the token files'), 'unknown-tokens': T('Only tokens that exist are used'), 'inventory-complete': T('Screen inventory is complete') };
+  // M8: a measured bar is never painted green while the gate that covers the same area is red: it turns neutral and the gate's reason is shown under the name
+  const CAT_GATE = { a11y: 'accessibility' };
   const CAT_CHECK = { responsive: T('Layout at 390 / 820 / 1280 px without horizontal scrolling'), visual: T('Pixel comparison with the approved baseline'), interaction: T('Scripted walk without console errors') };
   const CST = { pass: [T('Passed'), 'ok', 'okc'], fail: [T('Failed'), 'er', 'xc'], na: [T('Not applicable'), 'ln', 'circ'], notrun: [T('Not run'), 'ln', 'circ'] };
   const AGENT = { 'ui-designer': T('UI designer'), 'design-director': T('Design director'), pristupnost: T('Accessibility reviewer'), 'qa-tester': T('QA tester') };
@@ -104,7 +106,8 @@
     const b = d.blended;
     return b.complete ? TF('Design quality: {0} of 100', score(b.value)) : T('Design quality cannot be confirmed yet - some checks are still missing.');
   }
-  const dqsTip = (c) => { const d = c.dqs; return d ? T('Measured') + ' ' + score(d.measured.value) + ' · ' + T('AI assessment – subjective') + ' ' + score(d.assessed.value) : ''; };
+  // the list card: three honest counts, no overall number (measured, AI estimate and not-run categories are never merged)
+  const splitLine = (c) => { const sp = c.dqs && c.dqs.split; return sp ? [TP('1 AI estimate (1-5)', '{0} AI estimates (1-5)', sp.ai), TP('1 measured', '{0} measured', sp.measured), TP('1 not run', '{0} not run', sp.notRun)].join(' · ') : NA; };
   const reasonOf = (line, d) => {
     const gateOf = { direction: 'design-direction', a11y: 'accessibility' }[line.id];
     const g = gateOf && d && (d.gates || []).find((x) => x.gate === gateOf);
@@ -143,15 +146,20 @@
   const openPreview = (pid) => { if (window.AIH_PREVIEW && S.sel) window.AIH_PREVIEW.open(S.sel, pid); setView('nahlady', true); };
 
   // ---------------------------------------------------------------- Overview
+  // M10: a card carries at most ONE colour chip (the open findings); gates, approvals and the phase are plain icon + text rows, the gates as one summary
   function projectCard(c) {
-    const gates = (c.gates || []).filter((g) => g.state !== 'na');
+    const gates = (c.gates || []).filter((g) => g.state !== 'na'); const cnt = (st) => gates.filter((g) => g.status === st).length;
+    const nF = cnt('FAIL'), nB = cnt('BLOCKED');
+    const row = (cls, icon, text) => h('span', { class: 'ds-mg ' + cls }, ico(icon), h('span', null, text));
+    const gateRows = [nF ? row('er', 'xc', TP('1 design gate failed', '{0} design gates failed', nF)) : null, nB ? row('er', 'xc', TP('1 design gate blocked', '{0} design gates blocked', nB)) : null,
+      gates.length && !nF && !nB ? (gates.every((g) => g.status === 'PASS') ? row('ok', 'okc', T('All design gates passed')) : row('wa', 'warn', T('Some design gates are not confirmed'))) : null].filter(Boolean);
     return h('button', { type: 'button', class: 'ds-card', 'aria-pressed': String(c.id === S.sel), 'data-pid': c.id, onclick: () => select(c.id) },
-      h('span', { class: 'ds-card-h' }, h('span', { class: 'ds-ico' }, ico('layers')), h('span', { class: 'ds-card-t' }, h('b', null, c.name), h('small', null, platformOf(c) + ' · ' + (c.version || NA))), chip((PHASES.find((p) => p[0] === c.designPhase) || [0, NA])[1], 'ac')),
+      h('span', { class: 'ds-card-h' }, h('span', { class: 'ds-ico' }, ico('layers')), h('span', { class: 'ds-card-t' }, h('b', null, c.name), h('small', null, platformOf(c) + ' · ' + (c.version || NA) + ' · ' + (PHASES.find((p) => p[0] === c.designPhase) || [0, NA])[1]))),
       c.error ? chip(T('Could not be read'), 'er', 'warn') : [
-        h('span', { class: 'ds-q', title: dqsTip(c) || null }, dqsLine(c)),
-        gates.length ? h('span', { class: 'ds-mini' }, gates.map((g) => { const [t, cl, i] = stOf(g.status); return h('span', { class: 'ds-mg ' + cl }, ico(i), h('span', null, GATE[g.gate] || g.gate), h('span', { class: 'mc-sr' }, ': ' + t)); })) : null,
-        h('span', { class: 'ds-chips' }, c.findings && c.findings.open ? chip(TP('1 open finding', '{0} open findings', c.findings.open), 'wa', 'warn') : chip(T('No open finding'), 'ok', 'okc'),
-          c.pending && c.pending.length ? chip(TP('1 approval waiting', '{0} approvals waiting', c.pending.length), 'wa', 'okc') : null)]);
+        h('span', { class: 'ds-q' }, splitLine(c)),
+        gateRows.length ? h('span', { class: 'ds-mini' }, gateRows) : null,
+        h('span', { class: 'ds-chips' }, c.findings && c.findings.open ? chip(TP('1 open finding', '{0} open findings', c.findings.open), 'wa', 'warn') : row('ln', 'okc', T('No open finding')),
+          c.pending && c.pending.length ? row('ln', 'clock', TP('1 approval waiting', '{0} approvals waiting', c.pending.length)) : null)]);
   }
   function steps(d) {
     const idx = PHASES.findIndex((p) => p[0] === d.designPhase);
@@ -163,35 +171,59 @@
       return h('li', null, stChip(g.status), h('span', { class: 'ds-txt' }, h('b', null, GATE[g.gate] || g.gate), reason ? [': ', reason] : g.status === 'PASS' ? [': ', T('everything required is confirmed')] : null, g.hint ? h('span', { class: 'mc-why' }, ' (' + g.hint + ')') : null));
     })), h('p', { class: 'mc-why ds-pad' }, T('These gates decide only "ready for handover", never "code verified".')));
   }
-  function kpi(label, value, cov, note, cls) {
-    return h('div', { class: 'ds-kpi' }, h('small', null, label, cls ? [' ', chip(cls, 'ln')] : null), h('div', { class: 'ds-kv' }, value == null ? NA : [h('span', null, score(value)), h('small', null, ' / 100')]),
+  function kpi(label, value, unit, cov, note, cls) {
+    return h('div', { class: 'ds-kpi' }, h('small', null, label, cls ? [' ', chip(cls, 'ln')] : null), h('div', { class: 'ds-kv' }, value == null ? NA : [h('span', null, value), h('small', null, ' / ' + unit)]),
       h('p', { class: 'mc-why' }, value == null ? T('not measured yet') : TF('Covers {0} % of the weights', cov)), h('p', { class: 'mc-why' }, note));
   }
+  const aiAvg = (q) => { const r = (q.categories || []).map((c) => c.assessed && c.assessed.rating).filter((x) => Number.isFinite(x)); return r.length ? nf(r.reduce((a, b) => a + b, 0) / r.length, 1) : null; };
+  // Quality tab (advanced): the derived overall of design-score.mjs; the AI part is shown on its own 1-5 scale. The Overview never shows an overall number.
   function dqsBlock(d) {
     const q = d.dqsFull || d.dqs; const b = q.blended;
     const overall = b.complete
       ? h('p', { class: 'ds-overall' }, chip(q.meetsThreshold ? T('Meets the threshold') : T('Below the threshold'), q.meetsThreshold ? 'ok' : 'wa', q.meetsThreshold ? 'okc' : 'warn'), ' ', TF('Overall {0} / 100 (threshold {1})', score(b.value), q.threshold))
       : h('p', { class: 'ds-overall' }, chip(T('Incomplete'), 'wa', 'warn'), ' ', TF('Not enough categories are rated yet (coverage {0} %, at least {1} % needed).', b.coverage, b.minCoverage || 60));
     return sec('ds-dq-h', T('Design quality score'), chip(T('DERIVED'), 'ln'), h('div', { class: 'ds-kpis' },
-      kpi(T('Measured'), q.measured.value, q.measured.coverage, T('Automatic checks. They are facts.'), null),
-      kpi(T('AI assessment – subjective'), q.assessed.value, q.assessed.coverage, T('The opinion of a reviewing agent. It is not a measurement.'), T('subjective'))), overall);
+      kpi(T('Measured'), q.measured.value == null ? null : score(q.measured.value), 100, q.measured.coverage, T('Automatic checks. They are facts.'), null),
+      kpi(T('AI assessment – subjective'), aiAvg(q), 5, q.assessed.coverage, T('The opinion of a reviewing agent. It is not a measurement.'), T('subjective'))), overall, h('p', { class: 'mc-why ds-pad' }, dqsLine(d)));
+  }
+  // Overview card (concept 07): three groups. Measured = checks that ran (passed / total); AI estimate = rating 1-5 with the word ODHAD; not run = hatched bar, never a number.
+  function dqsRow(name, hint, kind, value, frac, note) {
+    const bar = h('span', { class: 'mc-bar' + (kind === 'na' ? ' na' : ''), 'aria-hidden': 'true' }, kind === 'na' ? null : h('i', { class: kind })); if (kind !== 'na') bar.firstChild.style.width = Math.max(0, Math.min(100, frac * 100)) + '%';
+    return h('div', { class: 'mc-dq ds-dqr' }, h('span', { class: 'ds-dqn' }, h('b', null, name), hint ? h('small', null, hint) : null), bar, h('b', { class: 'mono' }, value), note ? h('small', { class: 'ds-dqnote' }, note) : null);
+  }
+  function dqsCard(d) {
+    const q = d.dqsFull || d.dqs; const cats = q.categories || []; const sp = (d.dqs && d.dqs.split) || null;
+    const m = cats.filter((c) => c.measured && c.measured.value != null); const a = cats.filter((c) => c.assessed && Number.isFinite(c.assessed.rating)); const nr = cats.filter((c) => !(c.measured && c.measured.value != null) && !(c.assessed && Number.isFinite(c.assessed.rating)));
+    const summary = h('p', { class: 'ds-dqi' }, h('b', null, nr.length || !(q.blended && q.blended.complete) ? T('Overall DQS: incomplete') : T('Overall DQS: not combined')), ' · ', TF('{0} of {1} categories have an AI estimate (1-5), {2} are measured, {3} not run · no overall score is shown', a.length, cats.length || (sp ? sp.total : 0), m.length, nr.length));
+    const grp = (title, tagEl, note, rows) => [h('div', { class: 'mc-dg' }, h('span', null, title), tagEl, note ? h('small', { class: 'ds-dgn' }, note) : null), rows.length ? rows : h('p', { class: 'mc-why ds-none' }, NA)];
+    return sec('ds-dqc-h', T('Design Quality Score · DQS'), d.demo ? h('span', { class: 'mc-tag' }, T('DEMO DATA')) : null, summary,
+      h('div', { class: 'ds-dqg' },
+        grp(T('Measured'), null, q.measured && q.measured.coverage ? TF('Covers {0} % of the weights', q.measured.coverage) : T('not measured yet'),
+          m.map((c) => { const gt = (d.gates || []).find((g) => g.gate === CAT_GATE[c.id]); const hard = gt && (gt.status === 'FAIL' || gt.status === 'BLOCKED'); return dqsRow(CAT[c.id] || c.id, null, hard ? 'n' : 'g', (hard ? TF('{0} of {1} static · browser checks not run', c.measured.passed, c.measured.passed + c.measured.failed) : TF('{0} of {1} checks', c.measured.passed, c.measured.passed + c.measured.failed)), c.measured.passed + c.measured.failed ? c.measured.passed / (c.measured.passed + c.measured.failed) : 0, hard ? (gt.text || (gt.reason ? String(gt.reason) : T('Blocked'))) : null); })),
+        grp(T('AI assessment – subjective'), h('span', { class: 'mc-tag nv' }, T('ESTIMATE')), T('scale 1-5, an opinion, not a measurement'),
+          a.map((c) => dqsRow(CAT[c.id] || c.id, null, 'v', c.assessed.rating + ' / 5', c.assessed.rating / 5))),
+        grp(T('Not run'), null, T('no data - never shown as a number'),
+          nr.map((c) => dqsRow(CAT[c.id] || c.id, CAT_CHECK[c.id] || null, 'na', T('NOT RUN'), 0)))));
   }
   function findingsBlock(d) {
     const f = d.findings || {}; const parts = sevCounts(f);
     return sec('ds-fn-h', T('Open findings'), h('button', { type: 'button', class: 'mc-btn sm', onclick: () => setView('nalezy', true) }, ico('list'), T('Show the findings')),
       h('div', { class: 'ds-pad ds-chips' }, f.open ? [parts, f.openUnverified ? chip(TP('1 not verified', '{0} not verified', f.openUnverified), 'wa', 'info') : null] : chip(T('No open finding'), 'ok', 'okc'), f.resolved ? chip(TP('1 resolved', '{0} resolved', f.resolved), 'ln', 'okc') : null));
   }
+  // the owner's decision: the ONE primary action of the page (only while an approval waits); everything else is secondary
   function approvalsBlock(d) {
     const pend = d.pending || [];
-    return sec('ds-ap-h', T('Design approvals'), pend.length && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => window.AIH_NAVIGATE('schvalenia') }, ico('shield'), T('Open approvals')) : null,
-      pend.length ? h('ul', { class: 'ds-list' }, pend.map((a) => h('li', null, chip(STAGE[a.stage] || a.stage, 'wa', 'okc'), h('span', { class: 'ds-txt' }, a.title || a.id), a.previewId ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(a.previewId) }, ico('img'), T('Open the preview') + ' ' + a.previewId) : null))) : empty(T('No design approval is waiting.')));
+    return sec('ds-ap-h', T('Design approvals'), null,
+      pend.length ? h('ul', { class: 'ds-list' }, pend.map((a) => h('li', null, chip(STAGE[a.stage] || a.stage, 'wa', 'okc'), h('span', { class: 'ds-txt' }, a.title || a.id), a.previewId ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(a.previewId) }, ico('img'), T('Open the preview') + ' ' + a.previewId) : null))) : empty(T('No design approval is waiting.')),
+      pend.length && window.AIH_NAVIGATE ? h('div', { class: 'ds-pad ds-decide' }, h('button', { type: 'button', class: 'mc-btn pri', onclick: () => window.AIH_NAVIGATE('schvalenia') }, ico('shield'), T('Open approvals'))) : null,
+      h('p', { class: 'mc-why ds-pad' }, T('The owner decides in the Approvals tab. This page writes nothing.')));
   }
   function teamBlock(d) {
     const team = d.team || [];
     return sec('ds-tm-h', T('Design team'), null, team.length ? h('ul', { class: 'ds-list' }, team.map((m) => h('li', null, h('span', { class: 'ds-txt' }, h('b', null, AGENT[m.agent] || m.agent), ' ', h('span', { class: 'mono ds-id' }, m.agent)),
       m.planned ? chip(T('in the plan'), 'ln') : null, m.attested ? chip(T('confirmed review'), 'ok', 'okc') : null))) : empty(T('No design agent is assigned yet.')));
   }
-  const provChip = () => chip(T('DESIGN (mockup)'), 'ac', 'file');
+  const provChip = () => h('span', { class: 'mc-tag nv' }, ico('file'), T('DESIGN (mockup)')); // NAVRH: purple dashed, never confusable with a real screenshot
   function artifactsBlock(d) {
     const pv = d.previews || { concepts: [], mockups: [] }; const rows = [...pv.concepts.map((x) => ['concept', x]), ...pv.mockups.map((x) => ['mockup', x])];
     return sec('ds-ar-h', T('Concepts and designs'), h('span', { class: 'mc-why' }, TP('1 item', '{0} items', pv.total || 0)),
@@ -215,12 +247,13 @@
     const list = products();
     if (S.err && !S.list) return [h('p', { class: 'ag-err', role: 'alert' }, S.err)];
     if (!list.length) return [h('div', { class: 'mc-panel ds-empty' }, h('p', { role: 'status' }, T('No design project yet. When a product with a user interface gets its design, it appears here.')))];
+    const lead = h('div', { class: 'mc-sec' }, h('span', null, T('Design quality and gates')), h('i'), h('small', null, T('DESIGN and REAL SCREENSHOT are always kept apart')));
     const cards = h('ul', { class: 'ds-cards', 'aria-label': T('Design projects') }, list.map((c) => h('li', null, projectCard(c))));
     const d = det(); const c = card();
-    if (!c) return [cards];
-    if (!d) return [cards, h('section', { class: 'mc-panel' }, S.detailErr ? h('p', { class: 'ag-err ds-pad', role: 'alert' }, S.detailErr) : h('p', { class: 'mc-why ds-pad', role: 'status' }, T('Loading…')))];
-    return [cards, h('section', { class: 'mc-panel ds-sec', 'aria-labelledby': 'ds-ph-h' }, h('div', { class: 'ds-ph' }, h('h2', { id: 'ds-ph-h' }, d.name), h('button', { type: 'button', class: 'mc-btn sm', onclick: () => refresh(true) }, ico('refresh'), T('Refresh'))), steps(d), h('p', { class: 'ds-quality ds-pad' }, dqsLine(d))),
-      h('div', { class: 'ds-grid' }, h('div', { class: 'ds-col' }, gatesBlock(d), findingsBlock(d), approvalsBlock(d)), h('div', { class: 'ds-col' }, dqsBlock(d), teamBlock(d))), artifactsBlock(d), utilisationBlock(d)].filter(Boolean);
+    if (!c) return [lead, cards];
+    if (!d) return [lead, cards, h('section', { class: 'mc-panel' }, S.detailErr ? h('p', { class: 'ag-err ds-pad', role: 'alert' }, S.detailErr) : h('p', { class: 'mc-why ds-pad', role: 'status' }, T('Loading…')))];
+    return [lead, cards, h('section', { class: 'mc-panel ds-sec', 'aria-labelledby': 'ds-ph-h' }, h('div', { class: 'ds-ph' }, h('h2', { id: 'ds-ph-h' }, d.name), h('button', { type: 'button', class: 'mc-btn sm', onclick: () => refresh(true) }, ico('refresh'), T('Refresh'))), steps(d)),
+      h('div', { class: 'ds-g07' }, h('div', { class: 'ds-l' }, dqsCard(d), artifactsBlock(d), teamBlock(d), utilisationBlock(d)), h('aside', { class: 'ds-rail', 'aria-label': T('Decision, gates and findings') }, approvalsBlock(d), gatesBlock(d), findingsBlock(d)))].filter(Boolean);
   }
 
   // ---------------------------------------------------------------- Findings
@@ -263,7 +296,7 @@
       const bar = h('span', { class: 'ds-bar', 'aria-hidden': 'true' }, h('i')); if (c.score != null) bar.firstChild.style.width = Math.max(0, Math.min(100, c.score)) + '%';
       return h('tr', null, h('th', { scope: 'row' }, CAT[c.id] || c.id), h('td', { class: 'mono' }, String(c.weight)),
         h('td', null, m.value == null ? NA : [score(m.value), h('span', { class: 'mc-why' }, ' (' + TF('{0} of {1} checks', m.passed, total) + ')')]),
-        h('td', null, a.value != null ? [score(a.value), h('span', { class: 'mc-why' }, ' (' + TF('rating {0} of 5', a.rating) + ')')] : a.reason === 'no-vision' ? h('span', { class: 'mc-why' }, T('does not count: the reviewer cannot see images')) : NA),
+        h('td', null, a.value != null ? h('span', null, TF('rating {0} of 5', a.rating)) : a.reason === 'no-vision' ? h('span', { class: 'mc-why' }, T('does not count: the reviewer cannot see images')) : NA),
         h('td', null, h('span', { class: 'ds-sc' }, bar, h('b', { class: 'mono' }, score(c.score)))));
     });
     return sec('ds-ct-h', T('Score by category'), chip(TF('Profile: {0}', q.profile) + ' · ' + TF('threshold {0}', q.threshold), 'ln'),

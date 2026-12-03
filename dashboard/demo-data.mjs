@@ -270,7 +270,11 @@ const MODEL_ID = { opus: 'claude-opus-4-8', sonnet: 'claude-sonnet-5-5', haiku: 
 
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
+// AIH_DEMO_SET=concept -> the dataset of Mission Control v2 concept C (see the WP-E block in buildDemo); anything else = the classic demo
+const CONCEPT = () => process.env.AIH_DEMO_SET === 'concept';
 export function buildDemo(dir) {
+  const CONCEPT_ON = CONCEPT();
+  const dayStart0 = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime(); // concept set: history is anchored to midnight, so none of it ever lands in "today"
   const rnd = rng(20261201); const ri = (a, b) => Math.floor(a + rnd() * (b - a + 1));
   const now = Date.now(); const min = 60e3;
   const iso = (ms) => new Date(ms).toISOString();
@@ -289,7 +293,7 @@ export function buildDemo(dir) {
   // history: 6 days back, 2-3 sessions per day
   for (let d = 6; d >= 1; d--) {
     for (let k = 0; k < ri(2, 3); k++) {
-      const sid = `demo-sess-${d}-${k}`; const project = projects[ri(0, 2)]; let t = now - d * 24 * 60 * min + ri(8, 15) * 60 * min + k * 3 * 60 * min;
+      const sid = `demo-sess-${d}-${k}`; const project = projects[ri(0, 2)]; let t = (CONCEPT_ON ? dayStart0 : now) - d * 24 * 60 * min + ri(CONCEPT_ON ? 6 : 8, CONCEPT_ON ? 12 : 15) * 60 * min + k * 3 * 60 * min;
       add({ type: 'session.started', ts: iso(t), session_id: sid, project, model: MODEL_ID.opus, status: 'RUNNING', meta: { mode: 'BALANCED' } });
       for (let p = 0; p < ri(2, 3); p++) {
         t += ri(2, 6) * min; const pts = iso(t);
@@ -329,8 +333,9 @@ export function buildDemo(dir) {
   add({ type: 'session.completed', ts: iso(et + 11 * min), session_id: eSid, project: projects[0], status: 'COMPLETED', meta: { reason: 'other' } });
   outcomes['demo-tool-esc'] = { result: 'success', note: 'demo outcome', at: iso(et + 12 * min), quality: 'MANUAL' };
 
-  // today: a live session with running agents (ETA needs >= 3 completed runs of the same agent type - history above provides them)
   const live = 'demo-sess-live'; const lp = projects[0]; let lt = now - 38 * min;
+  if (!CONCEPT_ON) {
+  // today: a live session with running agents (ETA needs >= 3 completed runs of the same agent type - history above provides them)
   add({ type: 'session.started', ts: iso(lt), session_id: live, project: lp, model: MODEL_ID.opus, status: 'RUNNING', meta: { mode: 'BALANCED' } });
   add({ type: 'prompt.submitted', ts: iso(lt + 2 * min), session_id: live, project: lp, meta: { chars: 220 } });
   const finishedAgents = [['solution-architect', 6], ['business-analyst', 4]];
@@ -382,6 +387,7 @@ export function buildDemo(dir) {
   add({ type: 'task.assigned', ts: iso(now - 29 * min), session_id: live, project: lp, task_id: 't-retry-mig', tool_use_id: 't-retry-mig', meta: { subagent: 'backend-developer', description: 'Write the index migration' } });
   add({ type: 'agent.started', ts: iso(now - 29 * min), session_id: live, project: lp, agent_id: 'demo-retry-mig', agent_type: 'backend-developer', status: 'RUNNING' });
   add({ type: 'agent.completed', ts: iso(now - 27 * min), session_id: live, project: lp, agent_id: 'demo-retry-mig', agent_type: 'backend-developer', status: 'COMPLETED', duration_ms: 2 * min, task_id: 't-retry-mig', tool_use_id: 't-retry-mig', model: MODEL_ID.sonnet, meta: {} });
+  }
   add({ type: 'subscription.snapshot', ts: iso(now - 90e3), session_id: live, project: lp, source: 'statusline', quality: 'MEASURED', meta: { five_hour_pct: 37, five_hour_resets: Math.floor((now + 2 * 3600e3) / 1000), seven_day_pct: 18, seven_day_resets: Math.floor((now + 4 * 864e5) / 1000) } });
 
   // a second, idle session today
@@ -396,7 +402,7 @@ export function buildDemo(dir) {
   const dsid = 'demo-sess-design'; const dsp = projects[0]; const dpid = DEMO_PRODUCTS[0].id; let dt = now - 3 * 60 * min;
   add({ type: 'session.started', ts: iso(dt), session_id: dsid, project: dsp, model: MODEL_ID.opus, status: 'RUNNING', meta: { mode: 'BALANCED' } });
   add({ type: 'prompt.submitted', ts: iso(dt + min), session_id: dsid, project: dsp, meta: { chars: 180 } });
-  for (const [ag, mins, tok] of [['ui-designer', 7, 52000], ['ui-designer', 9, 64000], ['ui-designer', 5, 38000], ['design-director', 6, 71000], ['design-director', 4, 45000], ['pristupnost', 3, 22000], ['pristupnost', 4, 27000]]) {
+  for (const [ag, mins, tok] of CONCEPT_ON ? [] : [['ui-designer', 7, 52000], ['ui-designer', 9, 64000], ['ui-designer', 5, 38000], ['design-director', 6, 71000], ['design-director', 4, 45000], ['pristupnost', 3, 22000], ['pristupnost', 4, 27000]]) {
     const aid = 'demo-design-' + (++runN); const tid = 'demo-dtool-' + runN; const model = ag === 'design-director' ? MODEL_ID.opus : MODEL_ID.sonnet; const dur = mins * min;
     add({ type: 'task.assigned', ts: iso(dt), session_id: dsid, project: dsp, task_id: tid, tool_use_id: tid, meta: { subagent: ag, description: 'Demo design task for ' + ag } });
     add({ type: 'agent.started', ts: iso(dt), session_id: dsid, project: dsp, agent_id: aid, agent_type: ag, status: 'RUNNING' }); dt += dur;
@@ -410,6 +416,100 @@ export function buildDemo(dir) {
   dEv('design.review.completed', 90, {}); dEv('design.review.completed', 40, {}); dEv('accessibility.test.completed', 35, { passed: 3, failed: 0, notRun: 4 });
   for (const k of [0, 1, 2, 3]) dEv('visual.finding.created', 60 - k * 5, { severity: 'major' }); dEv('visual.finding.resolved', 20, {});
   add({ type: 'turn.completed', ts: iso(dt), session_id: dsid, project: dsp }); add({ type: 'session.completed', ts: iso(dt + min), session_id: dsid, project: dsp, status: 'COMPLETED', meta: { reason: 'other' } });
+
+  // telemetry corrections (Mission Control v2, WP-C): fixed numbers, no rng. (1) one agent stopped three times with growing cumulative snapshots (counted once by the reader),
+  // (2) an old session that ended today and flushed its whole history in one event (BACKFILL: not in "today"), (3) an agent whose recorded model is the parent's pick.
+  const csid = 'demo-sess-corr'; const cp = projects[1]; const ct = now - 100 * min;
+  add({ type: 'session.started', ts: iso(ct), session_id: csid, project: cp, model: MODEL_ID.opus, status: 'RUNNING', meta: { mode: 'BALANCED' } });
+  add({ type: 'prompt.submitted', ts: iso(ct + min), session_id: csid, project: cp, meta: { chars: 120 } });
+  add({ type: 'task.assigned', ts: iso(ct + 2 * min), session_id: csid, project: cp, task_id: 'demo-tool-corr', tool_use_id: 'demo-tool-corr', meta: { subagent: 'code-reviewer', description: 'Demo review with repeated stops' } });
+  add({ type: 'agent.started', ts: iso(ct + 2 * min), session_id: csid, project: cp, agent_id: 'demo-run-corr', agent_type: 'code-reviewer', status: 'RUNNING' });
+  [[1400000, 26], [2600000, 41], [4100000, 58]].forEach(([tot, rq], i) => add({ type: 'model.usage', ts: iso(ct + (4 + 3 * i) * min), session_id: csid, project: cp, scope: 'agent', agent_id: 'demo-run-corr', agent_type: 'code-reviewer', task_id: 'demo-tool-corr', model: MODEL_ID.sonnet,
+    usage: { input: Math.round(tot * 0.00005), output: Math.round(tot * 0.005), cache_creation: Math.round(tot * 0.02), cache_read: tot - Math.round(tot * 0.00005) - Math.round(tot * 0.005) - Math.round(tot * 0.02), thinking: 0, requests: rq, total: tot }, offset_from: 0, offset_to: 100000 * (i + 1) }));
+  add({ type: 'agent.completed', ts: iso(ct + 13 * min), session_id: csid, project: cp, agent_id: 'demo-run-corr', agent_type: 'code-reviewer', status: 'COMPLETED', duration_ms: 11 * min, task_id: 'demo-tool-corr', tool_use_id: 'demo-tool-corr', model: MODEL_ID.opus, model_picked: MODEL_ID.opus, meta: { description: 'Demo review with repeated stops', reads: 12 } });
+  add({ type: 'model.usage', ts: iso(now - 45 * min), session_id: 'demo-sess-old', project: cp, scope: 'main', model: MODEL_ID.opus, usage: { input: 30000, output: 2800000, cache_creation: 11000000, cache_read: 330000000, thinking: 0, requests: 2100, total: 343830000 }, offset_from: 0, offset_to: 9000000 });
+  add({ type: 'session.completed', ts: iso(now - 45 * min), session_id: 'demo-sess-old', project: cp, status: 'COMPLETED', meta: { reason: 'other' } });
+
+  // ---- Mission Control v2 / WP-E: the dataset of concept C (prototypes/README.md "Jedna sada demo dat"). Only with AIH_DEMO_SET=concept (the default demo and tests/demo.test.mjs stay as they were).
+  // Deterministic (no rng, fixed offsets). Uses the live event contract: model.usage with patch-006 fields (usage_mode / offset_* / usage_day / first_ts / last_ts), a STALE run (patch-007: session idle > 60 min).
+  // Real model limits (documented in the QA report): there is no BLOCKED run status (the blocked reviewer is a RUNNING run with a pending guard approval) and no FAILED run status (a failed agent = task.failed).
+  if (CONCEPT_ON) {
+    const dayStart = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate()).getTime();
+    // every event lies in "today" and never in the future, at ANY time of day: the 'ago' offsets (max 300 min) are scaled down proportionally when less of the day has passed
+    // (so the order and the spacing survive at 00:30 or 02:00 instead of collapsing onto one minute); the tick keeps the call order. Deterministic: depends only on `now`.
+    const room = Math.max(now - 1000 - (dayStart + 1000), 0); const scale = Math.min(1, room / (300 * min));
+    let tick = 0; const tc = (ago) => iso(Math.min(Math.max(now - 1000 - ago * min * scale, dayStart + 1000) + (tick++), now - 1));
+    const dayOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const PJ = { sp: 'demo/acme-portal', ex: 'demo/northwind-shop', rb: 'demo/contoso-booking', sc: 'demo/fabrikam-approvals', pr: 'demo/demo-app' };
+    const mkU = (fresh, reqs) => { const input = Math.round(fresh * 0.1), output = Math.round(fresh * 0.2), cache_creation = fresh - input - output, cache_read = fresh * 8; return { input, output, cache_creation, cache_read, thinking: 0, requests: reqs, total: input + output + cache_creation + cache_read }; };
+    const sess = {}; const openSession = (k, ago, mode = 'BALANCED') => { const sid = 'demo-c-' + k; sess[k] = sid; add({ type: 'session.started', ts: tc(ago), session_id: sid, project: PJ[k], model: MODEL_ID.opus, status: 'RUNNING', meta: { mode } }); add({ type: 'prompt.submitted', ts: tc(ago - 1), session_id: sid, project: PJ[k], meta: { chars: 200 } }); return sid; };
+    for (const [k, ago] of [['sp', 150], ['ex', 140], ['rb', 130], ['sc', 120]]) openSession(k, ago);
+    // one CEO delegation (task.assigned without agent_type = parent CEO) + optional run
+    let n = 0;
+    const task = (k, ag, ago, desc, o = {}) => { const tid = 't-c-' + (++n); const parent = o.parent ? { agent_type: o.parent } : {}; add({ type: 'task.assigned', ts: tc(ago), session_id: sess[k], project: PJ[k], task_id: tid, tool_use_id: tid, ...parent, meta: { subagent: ag, description: desc, background: !!o.bg } }); return tid; };
+    const modelOf = (ag) => MODEL_ID[AGENTS.find((x) => x[0] === ag)?.[1] || 'sonnet'];
+    const runDone = (k, ag, ago, dur, desc, fresh) => { const tid = task(k, ag, ago, desc); const aid = 'demo-c-run-' + tid; const model = modelOf(ag);
+      add({ type: 'agent.started', ts: tc(ago), session_id: sess[k], project: PJ[k], agent_id: aid, agent_type: ag, status: 'RUNNING' });
+      add({ type: 'agent.completed', ts: tc(ago - dur), session_id: sess[k], project: PJ[k], agent_id: aid, agent_type: ag, status: 'COMPLETED', duration_ms: dur * min, task_id: tid, tool_use_id: tid, model, meta: { description: desc } });
+      add({ type: 'model.usage', ts: tc(ago - dur), session_id: sess[k], project: PJ[k], scope: 'agent', agent_id: aid, agent_type: ag, task_id: tid, model, usage: mkU(fresh, 24), usage_mode: 'cumulative', offset_from: 0, offset_to: 6000, usage_day: dayOf(now), first_ts: tc(ago), last_ts: tc(ago - dur) });
+      add({ type: 'task.completed', ts: tc(ago - dur), session_id: sess[k], project: PJ[k], task_id: tid, tool_use_id: tid, duration_ms: dur * min }); return aid; };
+    // running run: cumulative snapshot + a later delta (patch-006), optional second model (the mismatch)
+    const runLive = (k, ag, ago, desc, fresh, extra = {}) => { const tid = task(k, ag, ago, desc, { bg: true }); const aid = 'demo-c-live-' + (extra.id || ag);
+      add({ type: 'agent.started', ts: tc(ago), session_id: sess[k], project: PJ[k], agent_id: aid, agent_type: ag, status: 'RUNNING' });
+      const model = extra.model || modelOf(ag);
+      if (extra.model2) add({ type: 'model.usage', ts: tc(1), session_id: sess[k], project: PJ[k], scope: 'agent', agent_id: aid, agent_type: ag, task_id: tid, model, usage: mkU(fresh, 30), usage_mode: 'cumulative', offset_from: 0, offset_to: 9000, usage_day: dayOf(now), first_ts: tc(ago), last_ts: tc(1) });
+      else {
+      add({ type: 'model.usage', ts: tc(ago / 2), session_id: sess[k], project: PJ[k], scope: 'agent', agent_id: aid, agent_type: ag, task_id: tid, model, usage: mkU(Math.round(fresh * 0.6), 18), usage_mode: 'cumulative', offset_from: 0, offset_to: 5000, usage_day: dayOf(now), first_ts: tc(ago), last_ts: tc(ago / 2) });
+      add({ type: 'model.usage', ts: tc(1), session_id: sess[k], project: PJ[k], scope: 'agent', agent_id: aid, agent_type: ag, task_id: tid, model, usage: mkU(Math.round(fresh * 0.4), 12), usage_mode: 'delta', offset_from: 5000, offset_to: 9000, usage_day: dayOf(now), first_ts: tc(ago / 2), last_ts: tc(1) });
+      }
+      if (extra.model2) add({ type: 'model.usage', ts: tc(1), session_id: sess[k], project: PJ[k], scope: 'agent', agent_id: aid, agent_type: ag, task_id: tid, model: extra.model2, usage: mkU(4000, 2), usage_mode: 'cumulative', offset_from: 0, offset_to: 9000, usage_day: dayOf(now), first_ts: tc(ago / 2), last_ts: tc(1) });
+      if (extra.progress) add({ type: 'agent.progress', ts: tc(1.5), session_id: sess[k], project: PJ[k], agent_type: ag, source: 'agent-report', quality: 'ESTIMATED', meta: extra.progress });
+      return aid; };
+    // --- completed CEO delegations today (13 + the corrected demo run from WP-C = 14) ---
+    [['solution-architect', 'sp', 118, 6], ['solution-architect', 'ex', 104, 5], ['solution-architect', 'rb', 96, 6]].forEach(([ag, k, a, d], i) => runDone(k, ag, a, d, dtx('Plan the next change #' + (i + 1), 'Plán ďalšej zmeny #' + (i + 1)), 90000 + i * 7000));
+    [['sp', 112], ['sp', 90], ['ex', 84], ['sc', 70]].forEach(([k, a], i) => runDone(k, 'backend-developer', a, 9, dtx('Backend step #' + (i + 1), 'Backend krok #' + (i + 1)), 150000 + i * 11000));
+    [['rb', 100], ['sc', 88]].forEach(([k, a], i) => runDone(k, 'm365-developer', a, 8, dtx('SPFx step #' + (i + 1), 'SPFx krok #' + (i + 1)), 120000 + i * 9000));
+    [['sc', 80], ['sp', 60]].forEach(([k, a], i) => runDone(k, 'qa-tester', a, 5, dtx('Test run #' + (i + 1), 'Testovací beh #' + (i + 1)), 60000 + i * 5000));
+    [['ex', 74], ['rb', 66]].forEach(([k, a], i) => runDone(k, 'tech-writer', a, 3, dtx('Handover note #' + (i + 1), 'Odovzdávacia správa #' + (i + 1)), 30000 + i * 3000));
+    // --- running now (6) ---
+    runLive('sp', 'solution-architect', 19, dtx('Plan the invitation filter', 'Plán filtra pozvánok'), 210000, { id: 'sa', progress: { done: 2, total: 4, text: dtx('options compared, drafting the plan', 'možnosti porovnané, píšem plán') } });
+    runLive('sp', 'backend-developer', 12, dtx('Invitation filter API + migration 0042', 'API filtra pozvánok + migrácia 0042'), 420000, { id: 'be1', model2: MODEL_ID.opus, progress: { done: 2, total: 4, text: dtx('migration drafted, writing the endpoint', 'migrácia hotová, píšem endpoint') } });
+    runLive('ex', 'backend-developer', 8, dtx('Attachment check endpoint', 'Endpoint kontroly príloh'), 260000, { id: 'be2', progress: { done: 1, total: 4, text: dtx('reading the attachment model', 'čítam model príloh') } });
+    runLive('rb', 'm365-developer', 7, dtx('Booking calendar web part', 'Web part kalendára rezervácií'), 180000, { id: 'm365', progress: { done: 3, total: 5, text: dtx('wiring the calendar to the list', 'napájam kalendár na zoznam') } });
+    runLive('sc', 'qa-tester', 3, dtx('Test the approval flow (3 of 9 tests)', 'Test schvaľovacieho flowu (3 z 9 testov)'), 70000, { id: 'qa', progress: { done: 3, total: 9, text: dtx('3 of 9 tests done', '3 z 9 testov hotové') } });
+    runLive('sp', 'git-manager', 1, dtx('Commit and open the pull request', 'Commit a pull request'), 20000, { id: 'git' });
+    // blocked reviewer: a RUNNING run with a pending guard approval (the real model has no BLOCKED run status)
+    runLive('rb', 'code-reviewer', 4, dtx('Review the holiday rules', 'Revízia pravidiel sviatkov'), 90000, { id: 'cr' });
+    add({ type: 'approval.requested', ts: tc(4), session_id: sess.rb, project: PJ.rb, agent_type: 'code-reviewer', source: 'hook:guard', meta: { tool: 'Bash', reason: dtx('Waiting for the owner to approve the SK/CZ holiday plan.', 'Čaká na schválenie plánu sviatkov SK/CZ.') } });
+    // failed reviewer: two attempts of the same brief, both failed (the UI shows one failure for one brief)
+    const f1 = task('ex', 'security-reviewer', 46, dtx('Attachment check', 'Kontrola príloh')); add({ type: 'task.failed', ts: tc(44), session_id: sess.ex, project: PJ.ex, task_id: f1, tool_use_id: f1 });
+    const f2 = task('ex', 'security-reviewer', 28, dtx('Attachment check (attempt 2)', 'Kontrola príloh · 2. pokus')); add({ type: 'task.failed', ts: tc(26), session_id: sess.ex, project: PJ.ex, task_id: f2, tool_use_id: f2 });
+    // second CEO delegation to a reviewer today is the WP-C corrected run (demo-sess-corr); one more brief (git-manager earlier) stays completed
+    // --- 8 delegations between agents (parent = agent_type of the task.assigned): 1 + 3 + 2 + 2 ---
+    const between = (parent, ag, k, ago, desc) => { const tid = task(k, ag, ago, desc, { parent }); add({ type: 'task.completed', ts: tc(ago - 1), session_id: sess[k], project: PJ[k], task_id: tid, tool_use_id: tid, duration_ms: 40e3 }); };
+    between('solution-architect', 'backend-developer', 'sp', 55, dtx('Spec of the filter endpoint', 'Špecifikácia endpointu filtra'));
+    [['sp', 52], ['ex', 50], ['sc', 47]].forEach(([k, a], i) => between('backend-developer', 'qa-tester', k, a, dtx('Test the endpoint #' + (i + 1), 'Test endpointu #' + (i + 1))));
+    [['rb', 42], ['sc', 38]].forEach(([k, a], i) => between('qa-tester', 'code-reviewer', k, a, dtx('Review the tests #' + (i + 1), 'Revízia testov #' + (i + 1))));
+    [['rb', 34], ['ex', 31]].forEach(([k, a], i) => between('code-reviewer', 'security-reviewer', k, a, dtx('Security check #' + (i + 1), 'Bezpečnostná kontrola #' + (i + 1))));
+    // --- project 5 (Demo App): no running agent; an old session with a STALE run (patch-007) and an unassigned brief ---
+    const stale = 'demo-c-stale'; add({ type: 'session.started', ts: tc(300), session_id: stale, project: PJ.pr, model: MODEL_ID.opus, status: 'RUNNING', meta: { mode: 'BALANCED' } });
+    add({ type: 'prompt.submitted', ts: tc(299), session_id: stale, project: PJ.pr, meta: { chars: 160 } });
+    const st = 't-c-stale'; add({ type: 'task.assigned', ts: tc(298), session_id: stale, project: PJ.pr, task_id: st, tool_use_id: st, meta: { subagent: 'power-automate-specialist', description: dtx('Draft the overview flow', 'Návrh flowu prehľadu'), background: true } });
+    add({ type: 'agent.started', ts: tc(298), session_id: stale, project: PJ.pr, agent_id: 'demo-c-live-stale', agent_type: 'power-automate-specialist', status: 'RUNNING' });
+    const st2 = 't-c-stale-2'; add({ type: 'task.assigned', ts: tc(297), session_id: stale, project: PJ.pr, task_id: st2, tool_use_id: st2, meta: { subagent: 'business-analyst', description: dtx('Collect requirements for the overview', 'Požiadavky na prehľad') } });
+    // --- token calibration so that today / the week match the concept (3.4 M / 23.9 M FRESH). Own sessions, patch-006 fields (usage_day) so they are never BACKFILL. ---
+    const FRESH_TODAY = 3.4e6, FRESH_WEEK = 23.9e6; const fresh = (e) => (e.usage.input || 0) + (e.usage.output || 0) + (e.usage.cache_creation || 0);
+    const countable = (e) => e.type === 'model.usage' && e.session_id !== 'demo-sess-old' && e.session_id !== 'demo-sess-corr' && e.session_id !== 'demo-sess-idle'; // the reader drops / re-classifies these (superseded snapshots, BACKFILL heuristic); their ~0.1 M is added below
+    const dOf = (e) => (e.usage_day || dayOf(Date.parse(e.ts))); const today = dayOf(now);
+    const sumFresh = (from) => events.filter(countable).filter((e) => dOf(e) >= from && dOf(e) <= today).reduce((a, e) => a + fresh(e), 0);
+    const weekFrom = dayOf(now - 6 * 864e5);
+    const needToday = Math.max(0, FRESH_TODAY - sumFresh(today) - 103320 - 34000);
+    const calib = (key, ago, day, f) => { const at = (a) => (key === 'today' ? tc(a) : iso(now - a * min)); const sid = 'demo-c-calib-' + key; add({ type: 'session.started', ts: at(ago), session_id: sid, project: PJ.pr, model: MODEL_ID.opus, status: 'RUNNING', meta: { mode: 'BALANCED' } }); add({ type: 'prompt.submitted', ts: at((ago - 1)), session_id: sid, project: PJ.pr, meta: { chars: 90 } });
+      add({ type: 'model.usage', ts: iso(now - (ago - 2) * min), session_id: sid, project: PJ.pr, scope: 'main', model: MODEL_ID.opus, usage: mkU(Math.round(f), 40), usage_mode: 'cumulative', offset_from: 0, offset_to: 12000, usage_day: day, first_ts: iso(now - ago * min), last_ts: iso(now - (ago - 2) * min) });
+      add({ type: 'session.completed', ts: iso(now - (ago - 3) * min), session_id: sid, project: PJ.pr, status: 'COMPLETED', meta: { reason: 'other' } }); };
+    calib('today', 11, today, needToday);
+    const needWeek = Math.max(0, FRESH_WEEK - sumFresh(weekFrom) - 103320 - 34000); calib('week', 3 * 24 * 60, dayOf(now - 3 * 864e5), needWeek);
+  }
 
   // ---- write the demo root ----
   mkdirSync(join(dir, 'events'), { recursive: true });
@@ -426,7 +526,9 @@ export function buildDemo(dir) {
   mkdirSync(join(dir, 'state'), { recursive: true }); writeFileSync(join(dir, 'state', 'telemetry.heartbeat'), iso(now));
 
   mkdirSync(join(dir, 'agents'), { recursive: true });
-  for (const [name, model, tools, desc] of AGENTS) writeFileSync(join(dir, 'agents', name + '.md'), `---\nname: ${name}\ndescription: ${desc}\ntools: ${tools}\nmodel: ${model}\n---\nSynthetic demo agent. Graphify-first.\n<!-- ai-house:protocol v2 -->\n`);
+  // concept C counts 24 agents (the classic demo 17): seven more house specialists, files only (they are placed in the org automatically)
+  const EXTRA = CONCEPT_ON ? ['design-director', 'ui-designer', 'pristupnost', 'minimalna-zmena', 'stavba-kodu', 'preklady', 'spfx-build', 'upratovac'].filter((x) => !AGENTS.some((a) => a[0] === x)).map((x) => [x, x === 'design-director' ? 'opus' : 'sonnet', 'Read, Grep, Glob, Bash', 'Synthetic demo specialist.']) : [];
+  for (const [name, model, tools, desc] of [...AGENTS, ...EXTRA]) writeFileSync(join(dir, 'agents', name + '.md'), `---\nname: ${name}\ndescription: ${desc}\ntools: ${tools}\nmodel: ${model}\n---\nSynthetic demo agent. Graphify-first.\n<!-- ai-house:protocol v2 -->\n`);
   for (const [i, [name, nodes]] of [['acme-portal', 1840], ['demo-app', 920], ['mobile-notes', 410]].entries()) {
     const gd = join(dir, 'projects', name, 'graphify-out'); mkdirSync(gd, { recursive: true });
     const ns = Array.from({ length: nodes }, (_, k) => ({ id: 'n' + k, source_file: `src/file${k % (60 + i * 20)}.ts` }));
@@ -441,8 +543,8 @@ export function buildDemo(dir) {
       { id: 'W-demo-0003', title: 'New approval flow (draft)', level: 'L3', project: projects[0], started: stamp(50 * 60e3), finished: null, result: null, attempts: 1, escalation: null, baseline: { minutes: 480, source: 'ESTIMATED', note: 'AI estimate of the effort without AI' } },
     ],
     approvals: [
-      { id: 'A-demo-0001', kind: 'production', title: 'Deploy portal v1.4 to production', reason: 'Release candidate passed all tests', benefit: 'Customers get the new filter', risks: 'Brief downtime during the switch', scope: 'demo/acme-portal', alternatives: 'Deploy next week', requestedBy: 'ceo', project: projects[0], created: stamp(20 * 60e3), status: 'PENDING', decidedAt: null, decisionNote: null },
-      { id: 'A-demo-0002', kind: 'migration', title: 'Run the database migration 0042', reason: 'Adds an index for the new filter', benefit: 'Faster queries', risks: 'Table lock for about 2 seconds', scope: 'demo/acme-portal', alternatives: 'Run it at night', requestedBy: 'ceo', project: projects[0], created: stamp(15 * 60e3), status: 'PENDING', decidedAt: null, decisionNote: null },
+      { id: 'A-demo-0001', kind: 'production', title: CONCEPT_ON ? dtx('Deploy Fabrikam Approvals 2.1', 'Nasadenie Fabrikam Approvals 2.1') : 'Deploy portal v1.4 to production', reason: 'Release candidate passed all tests', benefit: 'Customers get the new filter', risks: 'Brief downtime during the switch', scope: 'demo/acme-portal', alternatives: 'Deploy next week', requestedBy: 'ceo', project: projects[0], created: stamp(20 * 60e3), status: 'PENDING', decidedAt: null, decisionNote: null },
+      { id: 'A-demo-0002', kind: 'migration', title: CONCEPT_ON ? dtx('Migration 0042: index for the invitation filter', 'Migrácia 0042: index pre filter pozvánok') : 'Run the database migration 0042', reason: 'Adds an index for the new filter', benefit: 'Faster queries', risks: 'Table lock for about 2 seconds', scope: 'demo/acme-portal', alternatives: 'Run it at night', requestedBy: 'ceo', project: projects[0], created: stamp(15 * 60e3), status: 'PENDING', decidedAt: null, decisionNote: null },
       { id: 'A-demo-0003', kind: 'fable', title: 'Ask the advisor about the permission model', reason: 'Two failed attempts with evidence', benefit: 'A tested design', risks: 'Higher token cost', scope: 'demo/acme-portal', alternatives: 'Continue alone', requestedBy: 'ceo', project: projects[0], created: stamp(27 * 3600e3), status: 'APPROVED', decidedAt: stamp(26.9 * 3600e3), decisionNote: 'ok, demo', decidedBy: 'owner' },
       { id: 'A-demo-0004', kind: 'plan', title: 'Plan for Customer portal (demo)', reason: 'Approve the plan and the test commands before the build starts', benefit: 'The team can start building', risks: 'The listed commands may run on your computer', scope: 'demo/acme-portal', alternatives: 'Change the plan first', requestedBy: 'ceo', project: projects[0], created: stamp(3 * 3600e3), status: 'PENDING', decidedAt: null, decisionNote: null, subject: { productId: 'prd-de000001' } },
       { id: 'A-demo-0006', kind: 'design', title: 'Baseline orders dark 1280px (p-105)', reason: 'The owner confirms that orders (dark, 1280 px) looks right; later captures are compared with it.', benefit: 'Later captures of this screen are compared pixel by pixel with this approved look.', risks: 'The approved picture becomes the reference: a wrong baseline hides real regressions.', scope: 'demo/acme-portal', alternatives: 'Capture again', requestedBy: 'visual-baseline', project: projects[0], created: stamp(27 * 3600e3), status: 'PENDING', decidedAt: null, decisionNote: null, subject: demoCompare().approvals[0].subject },

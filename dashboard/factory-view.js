@@ -1,5 +1,5 @@
 // Control Center tab "Factory" (Extension 4 / P1d, Mission Control style): products, phase, the two readiness labels, blockers, approvals, artifacts, tokens.
-// Hidden in the sidebar until the first product exists (the view registers itself only then). Read-only: data from GET /api/agents/factory and /factory-product.
+// Always in the sidebar (Mission Control v2 / WP-D2): with no product the page shows an honest empty state, never made-up numbers. Read-only: data from GET /api/agents/factory and /factory-product.
 // Safety: every text from the data is placed with text nodes through h() (no HTML strings). Simple mode = cards + plain words; evidence, team, environment and history
 // are shown only in advanced mode ("Pre pokročilých"). Scope honesty: "code verified" is NOT "ready for handover" and neither means a finished, tested real app.
 (function () {
@@ -28,6 +28,12 @@
     return n;
   };
   const ico = (n, c) => (window.AIH_ICON ? window.AIH_ICON(n, c) : document.createTextNode(''));
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const lockIcon = () => { // no lock in icons.js: built with createElementNS (text-free, CSP-safe)
+    const n = document.createElementNS(SVGNS, 'svg'); n.setAttribute('class', 'ic'); n.setAttribute('viewBox', '0 0 24 24'); n.setAttribute('width', '14'); n.setAttribute('height', '14'); n.setAttribute('fill', 'none'); n.setAttribute('stroke', 'currentColor'); n.setAttribute('stroke-width', '1.8'); n.setAttribute('stroke-linecap', 'round'); n.setAttribute('stroke-linejoin', 'round'); n.setAttribute('aria-hidden', 'true');
+    const r = document.createElementNS(SVGNS, 'rect'); for (const [k, v] of [['x', '3'], ['y', '11'], ['width', '18'], ['height', '11'], ['rx', '2']]) r.setAttribute(k, v);
+    const pa = document.createElementNS(SVGNS, 'path'); pa.setAttribute('d', 'M7 11V7a5 5 0 0 1 10 0v4'); n.append(r, pa); return n;
+  };
   const expert = () => !!(window.AIH_AGENTI && window.AIH_AGENTI.expert());
 
   // ---- words. Gate labels are literal T() calls so the Slovak completeness test sees them.
@@ -62,7 +68,7 @@
   const whyNot = (c, n) => { const bs = sortB(c.blockers); if (!bs.length) return c.notes && c.notes[0] && c.notes[0].text ? c.notes[0].text : T('the results are missing'); const more = (c.blockerCount || bs.length) - Math.min(n, bs.length); return bs.slice(0, n).map(reasonLine).join('; ') + (more > 0 ? ' ' + TF('(+{0} more)', more) : ''); };
 
   // ---- state
-  const S = { list: null, err: '', sel: null, detail: null, detailId: null, detailErr: '', view: 'cards', busy: false, last: 0, registered: false, wantRoute: /^#tvorba\/tovaren/.test(location.hash || ''), timer: null, subscribed: false };
+  const S = { list: null, err: '', sel: null, detail: null, detailId: null, detailErr: '', view: 'pipe', busy: false, last: 0, registered: false, timer: null, subscribed: false };
   const root = h('div', { class: 'fa-root' });
   const headBox = h('div'), listBox = h('div'), detailBox = h('div', { id: 'fa-detail' });
   const live = h('div', { class: 'mc-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
@@ -76,12 +82,121 @@
   }
   const errText = (e) => (e && e.status ? T('The Control Center answered with an error') + ' (HTTP ' + e.status + ')' : T('Could not reach the Control Center'));
 
+  // ---------------------------------------------------------------- lifecycle (concept 06): divisions, 8 stages per product, right rail
+  // The 8 stages fold the real gates; the state of a stage is derived ONLY from recorded gate results and pending approvals (no invented "running").
+  const STAGES = [['requirements', T('Requirements'), ['requirements']], ['design', T('Design'), ['architecture', 'design-direction', 'design-review']], ['implementation', T('Implementation'), ['environment', 'code-review']], ['build', T('Build'), ['build']],
+    ['tests', T('Tests'), ['unit-tests', 'visual-qa', 'accessibility', 'design-quality']], ['security', T('Security'), ['security']], ['docs', T('Documentation'), ['docs']], ['release', T('Release'), ['package', 'checksums', 'release', 'sbom', 'licences', 'rollback', 'handover', 'signing']]];
+  const LOCK_STAGE = { plan: 'design', design: 'design', acceptance: 'tests', release: 'release', signing: 'release', production: 'release' }; // the stage an approval kind is waiting on
+  const SW = { d: T('Passed'), r: T('In progress'), w: T('Waiting'), f: T('Failed'), n: T('Not run'), skip: T('Not needed'), unk: T('No data') };
+  // a card from a server without `allGates` only has the "lite" gates: stages without data are UNKNOWN there (never "not run"), so nothing is inferred from them
+  const hasAll = (c) => Array.isArray(c.allGates) && c.allGates.length > 0;
+  const gatesOf = (c) => (hasAll(c) ? c.allGates : (c.gates || []).map((g) => ({ gate: g.gate, status: g.status, state: 'mandatory' })));
+  const liveGates = (c) => gatesOf(c).filter((g) => g.state !== 'na' && g.status !== 'NA');
+  const isHardG = (g) => g.status === 'FAIL' || g.status === 'BLOCKED'; // the same words as hard() for blockers: a stopping problem
+  // One truth for the strip, the row tag, the KPI and the rail: a recorded FAIL / BLOCKED is NEVER hidden. If earlier stages have not run, the stage is still failed and its tooltip says so (`ooo`).
+  // An approval that waits = lock on its stage; stale / unverified = amber warning; the connector into a failed / waiting / not-run / unknown stage stays neutral.
+  function lifecycle(c) {
+    const known = hasAll(c); const by = new Map(gatesOf(c).map((g) => [g.gate, g])); const locks = new Set((c.pending || []).map((a) => LOCK_STAGE[a.kind]).filter(Boolean));
+    const out = STAGES.map(([id, label, members]) => {
+      const ms = members.map((g) => by.get(g)).filter(Boolean); const live = ms.filter((g) => g.state !== 'na' && g.status !== 'NA'); let st; let icon = null; let blocked = false;
+      if (!ms.length) st = known ? 'n' : 'unk'; else if (!live.length) st = 'skip';
+      else if (live.some((g) => g.status === 'FAIL')) st = 'f';
+      else if (live.some((g) => g.status === 'BLOCKED')) { st = 'f'; blocked = true; }
+      else if (live.every((g) => g.status === 'PASS')) st = 'd';
+      else if (live.some((g) => g.status === 'STALE' || g.status === 'UNVERIFIED')) { st = 'w'; icon = 'warn'; }
+      else if (live.some((g) => g.status === 'PASS')) st = 'r';
+      else st = 'n';
+      if (locks.has(id) && st !== 'd' && st !== 'f') { st = 'w'; icon = 'lock'; }
+      return { id, label, st, icon, blocked, ooo: false, why: live.map((g) => gateName(g.gate) + ': ' + stOf(g.status)[0]) };
+    });
+    let notRun = false;
+    for (const s of out) { if (s.st === 'n') notRun = true; else if (s.st === 'f' && notRun) s.ooo = true; } // shown as failed anyway
+    out.forEach((s, i) => { const prev = out[i - 1]; s.conn = i && s.st === 'd' && prev && (prev.st === 'd' || prev.st === 'skip') ? 'cg' : i && s.st === 'r' && prev && (prev.st === 'd' || prev.st === 'skip' || prev.st === 'r') ? 'co' : ''; });
+    return out;
+  }
+  const stageIcon = (s) => (s.st === 'd' ? ico('check') : s.st === 'f' ? (s.blocked ? ico('pause') : ico('x')) : s.st === 'r' ? ico('play') : s.st === 'w' ? (s.icon === 'warn' ? ico('warn') : lockIcon()) : null);
+  const stageWord = (s) => (s.st === 'w' ? (s.icon === 'warn' ? T('Needs a new check') : T('Waiting for approval')) : s.st === 'f' && s.blocked ? T('Blocked') : SW[s.st]);
+  const gateCell = (s) => {
+    const word = stageWord(s); const own = s.label + ': ' + word; const why = s.why.filter((x) => x !== own); const tip = own + (why.length ? ' (' + why.join('; ') + ')' : '') + (s.ooo ? ' - ' + T('stopped although earlier stages have not run yet') : '');
+    return h('div', { class: 'mc-gate ' + s.st + (s.blocked ? ' bk' : '') + (s.conn ? ' ' + s.conn : '') }, h('span', { class: 'cc', role: 'img', 'aria-label': tip, title: tip }, stageIcon(s)));
+  };
+  // divisions: the first target decides (a product has one row); order = the concept, other targets after
+  const DIVS = [['android', T('Android'), ['android']], ['windows', T('Windows'), ['windows']], ['apple', T('iOS and macOS'), ['ios', 'macos']], ['web', T('Web'), ['web']], ['m365', T('Microsoft 365'), ['m365']]];
+  const divOf = (c) => { const t = (c.targets || [])[0]; const d = DIVS.find((x) => x[2].includes(t)); return d ? [d[0], d[1]] : [t ? 'x-' + t : 'x-none', t ? TARGET[t] || t : T('Other')]; };
+  const toolless = (g) => g.status === 'BLOCKED' && g.reason === 'tool-not-yet-available'; // blocked only because the check tool does not exist yet: counted apart from real failures
+  const failedOf = (c) => liveGates(c).filter(isHardG); // FAIL or BLOCKED: the same set the strip paints red
+  const AGE = (ms) => { if (!isFinite(ms) || ms < 0) return NA; const m = Math.round(ms / 60000); if (m < 60) return Math.max(m, 1) + ' min'; const hh = Math.floor(m / 60), mm = m % 60; return hh >= 24 ? Math.floor(hh / 24) + ' d' : hh + ' h' + (mm && hh < 3 ? ' ' + mm + ' min' : ''); };
+  const pendingAll = (list) => list.flatMap((c) => (c.pending || []).map((a) => ({ ...a, product: c.name, pid: c.id }))).sort((a, b) => (Date.parse(a.created) || 0) - (Date.parse(b.created) || 0));
+
+  function rowSummary(c) {
+    if (c.error) return T('Could not be read');
+    if (c.pending && c.pending.length) return c.pending[0].title || c.pending[0].id;
+    const bs = sortB(c.blockers); if (bs.length && !c.deliveryReady) return reasonLine(bs[0]);
+    return c.deliveryReady ? T('ready for handover') : phaseName(c.phase);
+  }
+  function rowTag(c) {
+    if (c.error) return h('span', { class: 'mc-tag r' }, ico('warn'), T('Could not be read'));
+    const hard = failedOf(c);
+    if (hard.length) { // FAIL = red; BLOCKED = amber with the pause icon of the legend; blocked only because the tool does not exist yet = the same amber "without a tool" style as the KPI
+      if (hard.some((g) => g.status === 'FAIL')) return h('span', { class: 'mc-tag r' }, ico('x'), T('Gate failed'));
+      return h('span', { class: 'mc-tag a' }, ico('pause'), hard.every(toolless) ? T('Without a tool') : T('Gate blocked'));
+    }
+    if (c.pending && c.pending.length) return h('span', { class: 'mc-tag a' }, lockIcon(), TP('1 approval waiting', '{0} approvals waiting', c.pending.length));
+    if (c.deliveryReady) return h('span', { class: 'mc-tag g' }, ico('check'), T('ready for handover'));
+    if (c.codeVerified) return h('span', { class: 'mc-tag g' }, ico('check'), T('code verified'));
+    return h('span', { class: 'mc-tag' }, c.phase ? phaseName(c.phase) : T('code not verified'));
+  }
+  function productRow(c) {
+    const stages = c.error ? [] : lifecycle(c);
+    return h('li', null, h('button', { type: 'button', class: 'fa-pr', 'aria-pressed': String(c.id === S.sel), 'data-fid': c.id, onclick: () => select(c.id) },
+      h('span', { class: 'fa-nm' }, h('b', null, c.name, c.version ? h('span', { class: 'mono' }, c.version) : null), h('small', null, rowTag(c), h('span', { class: 'fa-sm' }, rowSummary(c)))),
+      stages.length ? h('div', { class: 'mc-gates' }, stages.map(gateCell)) : h('span', { class: 'mc-why' }, T('Could not be read'))));
+  }
+  const stageHead = () => h('div', { class: 'fa-stg', 'aria-hidden': 'true' }, h('span'), STAGES.map((s) => h('span', null, s[1])));
+  function pipeline(list) {
+    const ready = list.filter((c) => c.deliveryReady && !c.error); const work = list.filter((c) => !(c.deliveryReady && !c.error));
+    const groups = new Map(); for (const c of work) { const [k, label] = divOf(c); if (!groups.has(k)) groups.set(k, { label, items: [] }); groups.get(k).items.push(c); }
+    const order = [...DIVS.map((d) => d[0]), ...[...groups.keys()].filter((k) => !DIVS.some((d) => d[0] === k)).sort()];
+    const blocks = order.filter((k) => groups.has(k)).map((k) => { const g = groups.get(k); const act = g.items.filter((c) => (c.pending && c.pending.length) || failedOf(c).length).length;
+      return h('section', { class: 'fa-div', 'aria-label': g.label }, h('div', { class: 'fa-dv' }, h('h2', null, g.label), h('i'), h('small', null, TP('1 product', '{0} products', g.items.length) + (act ? ' · ' + TP('1 needs attention', '{0} need attention', act) : ''))), h('ul', { class: 'fa-prs' }, g.items.map(productRow))); });
+    const rel = ready.length ? h('details', { class: 'fa-rel' }, h('summary', null, ico('check'), h('b', null, T('Ready for handover')), ' ' + TP('1 product', '{0} products', ready.length) + ' · ' + T('collapsed'), h('span', { class: 'fa-relx' }, T('Show'))), h('ul', { class: 'fa-prs' }, ready.map(productRow))) : null;
+    return h('div', { class: 'fa-pipe' }, stageHead(), blocks, rel);
+  }
+  const kpi = (label, value, rows, cls) => h('div', { class: 'mc-kpi' + (cls ? ' ' + cls : '') }, h('div', { class: 'mc-kpi-t' }, h('span', null, label), h('b', null, String(value))), rows.map(([k, v, c]) => h('div', { class: 'mc-kr' }, h('span', null, k), h('b', { class: c || null }, v))));
+  // real failures first, then the ones that wait for a tool
+  const hardList = (ok) => ok.flatMap((c) => failedOf(c).map((g) => ({ c, g }))).sort((a, b) => toolless(a.g) - toolless(b.g));
+  function kpiStrip(list) {
+    const ok = list.filter((c) => !c.error); const work = ok.filter((c) => !c.deliveryReady); const ready = ok.filter((c) => c.deliveryReady); const verified = ok.filter((c) => c.codeVerified);
+    const pend = pendingAll(ok); const oldest = pend.length ? AGE(Date.now() - (Date.parse(pend[0].created) || NaN)) : NA;
+    const all = hardList(ok); const fails = all.filter((x) => !toolless(x.g)); const noTool = all.length - fails.length; const failedProducts = new Set(fails.map((x) => x.c.id)).size;
+    return h('section', { class: 'mc-kpis', 'aria-label': T('Factory summary') },
+      kpi(T('Products in work'), work.length, [[T('All products'), String(ok.length)], [T('Ready for handover'), String(ready.length)]]),
+      kpi(T('Approvals waiting'), pend.length, [[T('Oldest'), oldest], [T('Products'), String(new Set(pend.map((a) => a.pid)).size)]]),
+      kpi(T('Failed gates'), fails.length, [[T('Products'), String(failedProducts)], [fails[0] ? fails[0].c.name : T('Latest'), fails[0] ? gateName(fails[0].g.gate) : NA, fails[0] ? 'r' : null], [T('Without a tool'), String(noTool), noTool ? 'a' : null]], fails.length ? 'bad' : ''),
+      kpi(T('Code verified'), verified.length, [[T('Not verified'), String(ok.length - verified.length)], [T('Ready for handover'), String(ready.length)]]));
+  }
+  // m9: the legend sits under the lifecycle (left column) so it is visible at 1440 x 900 without scrolling the rail
+  function legend() {
+    return h('div', { class: 'mc-card fa-rc' }, h('div', { class: 'fa-rh' }, h('b', null, T('Legend'))), h('ul', { class: 'fa-lg' }, [['d', SW.d, ico('check')], ['r', SW.r, ico('play')], ['w', T('Waiting for approval'), lockIcon()], ['w', T('Needs a new check'), ico('warn')], ['f', SW.f, ico('x')], ['f bk', T('Blocked'), ico('pause')], ['n', SW.n, null]].map(([c, t, i]) => h('li', null, h('span', { class: 'mc-gate ' + c }, h('span', { class: 'cc' }, i)), t))),
+      h('p', { class: 'mc-why' }, T('A failed or blocked gate is always shown. Not run is never a pass.')));
+  }
+  function rail(list) {
+    const ok = list.filter((c) => !c.error); const pend = pendingAll(ok); const fails = hardList(ok); const nReal = fails.filter((x) => !toolless(x.g)).length;
+    const waiting = h('div', { class: 'mc-card fa-rc' }, h('div', { class: 'fa-rh' }, h('b', null, T('Approvals waiting')), h('em', null, String(pend.length))),
+      pend.length ? h('ul', { class: 'fa-ap' }, pend.slice(0, 6).map((a) => h('li', null, h('span', null, a.title || a.id, h('small', null, a.product)), h('time', { class: 'mono' }, a.created ? AGE(Date.now() - Date.parse(a.created)) : NA)))) : h('p', { class: 'mc-why' }, T('No approval is waiting.')),
+      pend.length > 6 ? h('p', { class: 'mc-why' }, TF('+{0} more', pend.length - 6)) : null,
+      pend.length && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn pri fa-wide', onclick: () => window.AIH_NAVIGATE('schvalenia') }, T('Open approvals')) : null);
+    const failed = h('div', { class: 'mc-card fa-rc' }, h('div', { class: 'fa-rh' }, h('b', null, T('Failed gates')), h('em', null, h('span', { class: nReal ? 'r' : null }, TF('{0} failed', nReal)), ' · ', h('span', { class: fails.length - nReal ? 'a' : null }, TF('{0} without a tool', fails.length - nReal)))),
+      fails.length ? h('ul', { class: 'fa-fl' }, fails.slice(0, 5).map(({ c, g }) => h('li', null, h('span', { class: 'fa-fi' }, ico('xc')), h('span', null, h('b', null, c.name + ' · ' + gateName(g.gate)), h('small', null, ((c.blockers || []).find((b) => b.gate === g.gate) || {}).text || stOf(g.status)[0]))))) : h('p', { class: 'mc-why' }, T('No gate has failed or is blocked.')));
+    return h('aside', { class: 'fa-rail', 'aria-label': T('Gates and approvals') }, waiting, failed);
+  }
+
   // ---------------------------------------------------------------- list
   function cardBtn(c) {
     const lite = (c.gates || []).slice(0, 4);
     const ready = c.deliveryReady;
     return h('button', { type: 'button', class: 'fa-card', 'aria-pressed': String(c.id === S.sel), 'data-fid': c.id, onclick: () => select(c.id) },
-      h('span', { class: 'fa-card-h' }, h('span', { class: 'fa-ico' }, ico('fact')), h('span', { class: 'fa-card-t' }, h('b', null, c.name), h('small', null, platformOf(c) + ' · ' + (c.version || NA))), c.phase ? chip(phaseName(c.phase), 'ac') : null),
+      h('span', { class: 'fa-card-h' }, h('span', { class: 'fa-ico' }, ico('fact')), h('span', { class: 'fa-card-t' }, h('b', null, c.name), h('small', null, platformOf(c) + ' · ' + (c.version || NA))), c.phase ? chip(phaseName(c.phase), 'da') : null),
       lite.length ? h('span', { class: 'fa-mini' }, lite.map((g) => { const [t, cl, i] = stOf(g.status); return h('span', { class: 'fa-mg ' + cl }, ico(i), h('span', null, gateName(g.gate)), h('span', { class: 'mc-sr' }, ': ' + t)); })) : null,
       h('span', { class: 'fa-lab' }, c.error ? chip(T('Could not be read'), 'er', 'warn') : chip(c.codeVerified ? T('code verified') : T('code not verified'), c.codeVerified ? 'ok' : 'ln', c.codeVerified ? 'okc' : 'circ'),
         ready ? chip(T('ready for handover'), 'ok', 'okc') : null),
@@ -90,7 +205,7 @@
   }
   function tableOf(list) {
     const rows = list.map((c) => h('tr', { class: c.id === S.sel ? 'sel' : null }, h('th', { scope: 'row', class: 'fa-rowh' }, h('button', { type: 'button', class: 'fa-link', 'data-fid': c.id, 'aria-pressed': String(c.id === S.sel), onclick: () => select(c.id) }, c.name)),
-      h('td', null, platformOf(c)), h('td', { class: 'mono mc-nw' }, c.version || NA), h('td', null, c.phase ? chip(phaseName(c.phase), 'ac') : NA),
+      h('td', null, platformOf(c)), h('td', { class: 'mono mc-nw' }, c.version || NA), h('td', null, c.phase ? chip(phaseName(c.phase), 'da') : NA),
       h('td', null, h('span', { class: 'fa-mini' }, (c.gates || []).map((g) => { const [t, cl, i] = stOf(g.status); return h('span', { class: 'fa-mg ' + cl }, ico(i), h('span', null, gateName(g.gate)), h('span', { class: 'mc-sr' }, ': ' + t)); }))),
       h('td', null, c.deliveryReady ? chip(T('Ready'), 'ok', 'okc') : c.codeVerified ? chip(T('code verified'), 'ok', 'okc') : chip(T('not verified'), 'ln', 'circ')),
       h('td', { class: 'mono mc-nw' }, c.tokens && c.tokens.value != null ? fmtTok(c.tokens.value) : NA)));
@@ -100,16 +215,18 @@
   }
   function renderHead() {
     const n = S.list ? S.list.products.length : 0;
-    const seg = h('div', { class: 'mc-seg', role: 'group', 'aria-label': T('View') }, [['cards', T('Cards'), 'grid'], ['table', T('Table'), 'checklist']].map(([k, label, i]) => h('button', { type: 'button', 'aria-pressed': String(S.view === k), onclick: () => { S.view = k; renderList(); renderHead(); } }, ico(i), label)));
+    const seg = n ? h('div', { class: 'mc-seg', role: 'group', 'aria-label': T('View') }, [['pipe', T('Lifecycle'), 'gate'], ['cards', T('Cards'), 'grid'], ['table', T('Table'), 'checklist']].map(([k, label, i]) => h('button', { type: 'button', 'aria-pressed': String(S.view === k), onclick: () => { S.view = k; renderList(); renderHead(); } }, ico(i), label))) : null;
     headBox.replaceChildren(h('div', { class: 'mc-page-h' }, h('div', null, h('h1', null, T('Factory')), h('p', { class: 'mc-sub' }, T('Products, phases and readiness for handover') + ' · ' + TP('1 product', '{0} products', n))), seg));
   }
   function renderList() {
     const focus = document.activeElement && root.contains(document.activeElement) ? document.activeElement.getAttribute('data-fid') : null;
     if (S.err && !S.list) { listBox.replaceChildren(h('p', { class: 'ag-err', role: 'alert' }, S.err)); return; }
     const list = (S.list && S.list.products) || [];
-    if (!list.length) { listBox.replaceChildren(h('div', { class: 'mc-panel fa-empty' }, h('p', { role: 'status' }, T('No product yet. When you ask for a new app, the product appears here.')))); return; }
+    if (!list.length) { listBox.replaceChildren(h('div', { class: 'mc-panel fa-empty' }, h('p', { role: 'status' }, T('No product yet. When you ask for a new app, the product appears here.')), h('p', { class: 'mc-why' }, T('Products appear after "house.mjs factory ..." or when you ask the CEO for a new app. Nothing on this page is made up.')))); return; }
+    const sec = h('div', { class: 'mc-sec' }, h('span', null, S.view === 'cards' ? T('Cards') : S.view === 'table' ? T('Table') : T('Lifecycle')), h('i'), h('small', null, T('every product passes the lifecycle with gates')));
     const cards = h('ul', { class: 'fa-cards', 'aria-label': T('Products') }, list.map((c) => h('li', null, cardBtn(c))));
-    listBox.replaceChildren(S.view === 'table' ? tableOf(list) : cards);
+    const main = S.view === 'table' ? tableOf(list) : S.view === 'cards' ? cards : h('div', { class: 'fa-g06' }, h('div', { class: 'fa-main' }, pipeline(list), legend()), rail(list));
+    listBox.replaceChildren(kpiStrip(list), sec, main);
     if (focus) { const el = listBox.querySelector('[data-fid="' + focus + '"]'); if (el) el.focus({ preventScroll: true }); }
   }
 
@@ -213,19 +330,17 @@
     catch (e) { if (S.sel === id) { S.detailErr = errText(e); if (!quiet || !S.detail) renderDetail(); } }
   }
   function select(id) { S.sel = id; S.detail = S.detail && S.detail.id === id ? S.detail : null; S.detailErr = ''; renderList(); renderDetail(); loadDetail(false); live.textContent = ''; }
-  function registerIfNeeded() {
-    const n = S.list ? S.list.products.length : 0;
-    if (n > 0 && !S.registered && window.AIH_VIEWS) {
-      S.registered = true; window.AIH_VIEWS.tovaren = { show };
-      if (window.AIH_HOST && window.AIH_HOST.refreshNav) window.AIH_HOST.refreshNav();
-      if (S.wantRoute && window.AIH_NAVIGATE) { S.wantRoute = false; window.AIH_NAVIGATE('tovaren'); } // a deep link opened before the data arrived
-    }
+  // always registered at load: the sidebar item (nav-model needs:'factory') exists even with no product - the page shows an honest empty state
+  function register() {
+    if (S.registered || !window.AIH_VIEWS) return;
+    S.registered = true; window.AIH_VIEWS.tovaren = { show };
+    try { if (window.AIH_HOST && window.AIH_HOST.refreshNav) window.AIH_HOST.refreshNav(); } catch { /* the shell is not mounted yet: it reads the registry when it mounts */ }
   }
   async function refresh(manual) {
     if (S.busy) return; S.busy = true; S.last = Date.now();
     try {
       const j = await api('factory'); const changed = JSON.stringify(j) !== JSON.stringify(S.list); S.list = j; S.err = '';
-      pickDefault(); registerIfNeeded();
+      pickDefault();
       if (root.isConnected) { if (changed || manual) { renderHead(); renderList(); } if (S.sel) loadDetail(!manual && !!S.detail && S.detail.id === S.sel); }
     } catch (e) { S.err = errText(e); if (root.isConnected) renderList(); }
     S.busy = false;
@@ -237,8 +352,8 @@
     if (Date.now() - S.last > 4000) refresh(false); else if (S.sel && (!S.detail || S.detail.id !== S.sel)) loadDetail(false);
     return [root];
   }
-  // the first look happens at load: the sidebar item exists only after the first product was found
+  register();
   refresh(false);
   S.timer = setInterval(tick, 20000);
-  window.AIH_FACTORY = { root, refresh: () => refresh(true) };
+  window.AIH_FACTORY = { root, refresh: () => refresh(true), lifecycle, divOf, failedOf }; // lifecycle / divOf: pure helpers, also used by the tests
 })();

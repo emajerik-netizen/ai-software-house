@@ -92,3 +92,34 @@ test('demo: a plain GET / (no navigation headers) carries the marker and no toke
   const r = await get('/'); assert.equal(r.status, 200); assert.ok(r.text.includes('<meta name="aih-app" content="control-center">')); assert.ok(!r.text.includes('aih-token'));
   assert.ok(html.includes('aih-token'), 'the navigation request got the token (needed to prove the demo still refuses every write)');
 });
+
+test('demo: telemetry corrections are visible - repeated agent snapshots counted once, history flush is BACKFILL, model from real usage', async () => {
+  const j = JSON.parse((await get('/api/agents')).text);
+  const run = [...j.live.recent, ...j.live.agents].find((r) => r.agent_id === 'demo-run-corr');
+  assert.ok(run, 'the corrected demo agent is listed'); assert.equal(run.usage.total, 4100000);
+  assert.deepEqual([run.model, run.modelRecorded, run.modelSource], ['claude-sonnet-5-5', 'claude-opus-4-8', 'usage']);
+  assert.ok(j.telemetryCorrections.superseded >= 2 && j.telemetryCorrections.backfillTokens >= 343830000 && j.telemetryCorrections.modelFixed >= 1);
+  assert.ok(j.usage.backfill.total >= 343830000 && j.usage.backfill.sessions.some((s) => s.key === 'demo-sess-old'));
+  const t = j.overview.tokensToday; assert.equal(t.value, t.fresh); assert.equal(t.corrected, true); assert.equal(t.processed, t.fresh + t.cacheRead);
+  assert.ok(t.processed < 343830000, 'the 344 M history flush is not in today');
+  assert.ok(j.live.delegations.some((d) => d.to === 'code-reviewer' && d.count >= 1));
+});
+
+// WP-E review L5: the concept set puts every "today" event in today and never in the future, at any time of day (00:00:30, 00:45, 03:00), keeping the order and spacing.
+test('concept demo set: events of today never lie in the future or before midnight, also right after midnight', async () => {
+  const { spawnSync } = await import('node:child_process'); const { readdirSync, readFileSync: rf, mkdtempSync, rmSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join: j } = await import('node:path');
+  for (const [hh, mm, ss] of [[0, 0, 30], [0, 45, 0], [3, 0, 0]]) {
+    const dir = mkdtempSync(j(tmpdir(), 'aih-demo-time-'));
+    const code = `const d=new Date();d.setHours(${hh},${mm},${ss},0);const fixed=d.getTime();Date.now=()=>fixed;const OD=Date;globalThis.Date=class extends OD{constructor(...a){a.length?super(...a):super(fixed)}static now(){return fixed}};
+      const {buildDemo}=await import(${JSON.stringify(new URL('../dashboard/demo-data.mjs', import.meta.url).href)});buildDemo(${JSON.stringify(dir)});console.log(fixed);`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, AIH_DEMO_SET: 'concept', TZ: 'Europe/Bratislava' }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr); const fixed = Number(r.stdout.trim()); const d0 = new Date(fixed); const dayStart = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime();
+    const evs = readdirSync(j(dir, 'events')).flatMap((f) => rf(j(dir, 'events', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
+    const today = evs.filter((e) => Date.parse(e.ts) >= dayStart - 1);
+    assert.ok(today.length > 20, 'there are events of today at ' + hh + ':' + mm);
+    assert.ok(today.every((e) => Date.parse(e.ts) <= fixed), 'no event in the future at ' + hh + ':' + mm + ':' + ss);
+    const times = [...new Set(today.map((e) => Math.floor(Date.parse(e.ts) / 60e3)))];
+    if (fixed - dayStart > 20 * 60e3) assert.ok(times.length > 5, 'events keep their spacing and do not collapse onto one minute at ' + hh + ':' + mm);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
