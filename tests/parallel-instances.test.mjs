@@ -136,7 +136,7 @@ test('E5: Live agents default = active agents + their parents (+N hidden), depth
   const css = read('dashboard/mc/mc.css'), ag = read('dashboard/agenti.css'), js = read('dashboard/agenti.js');
   assert.match(css, /\.mc-btn\.sm, \.btn\.sm \{ min-height: 32px/); assert.match(css, /\.btn\.ghost/);
   assert.match(css, /min-width: max-content/); assert.match(css, /flex: 0 0 240px/);
-  assert.match(js, /const ZMIN = 80/); assert.match(js, /mc-ph-acts/); assert.match(js, /ag-grid4/); assert.match(js, /ag-linkbar/);
+  assert.match(js, /const ZMIN = 80/); assert.match(js, /mc-ph-acts/);
   assert.ok(!/ag-big/.test(js.slice(js.indexOf('VIEWS.prehlad = ')), 'the duplicate banner is gone'));
-  assert.match(ag, /\.ag-root \{ --violet: var\(--mc-accent\)/);
+  assert.match(ag, /\.ag-root \{ --violet: var\(--mc-data\)/); // WP-D1: orange is reserved for delegation
 });

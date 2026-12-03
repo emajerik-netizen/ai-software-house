@@ -13,7 +13,7 @@
 //   g.select(id|null)           mark a node selected (visual only; does not call onSelect)       g.getSelected()
 //   g.focusNode(id)             move keyboard focus to the node and scroll it into view (use after closing the drawer: Esc -> g.focusNode(id))
 //   g.highlight(text)           search highlight: nodes that do not match the text are dimmed (not removed); '' clears
-//   g.fit()  g.zoomBy(f, at?)  g.setView({x,y,k})  g.getView()     k in [0.5, 2]; x/y = translation in px
+//   g.fit()  g.zoomBy(f, at?)  g.setView({x,y,k})  g.getView()     k in [0.25, 2]; x/y = translation in px
 //   g.toggleFullscreen()  g.isFullscreen()                          Fullscreen API when available, else the CSS fallback class .mc-gfull
 //   g.flashEdge(edgeId)         animate ONE delegation edge for 4 s (setData does it itself for the edge with isNew; never more than one at a time)
 //   g.getLayout()               { pos, bounds, columns, engine } of the last layout (tests / QA)
@@ -23,7 +23,7 @@
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
   const M = () => window.AIH_GRAPH_MODEL;
-  const K_MIN = 0.5, K_MAX = 2, LOD1 = 0.8, LOD2 = 0.6;
+  const K_MIN = 0.25, K_MAX = 2;
   const num = (v) => Math.round(v * 100) / 100;
   const sv = (tag, attrs, kids) => { const e = document.createElementNS(NS, tag); for (const k in attrs || {}) if (attrs[k] !== null && attrs[k] !== undefined) e.setAttribute(k, String(attrs[k])); for (const c of [].concat(kids || [])) if (c) e.append(c); return e; };
   const hx = (tag, attrs, kids) => { const e = document.createElement(tag); for (const k in attrs || {}) if (attrs[k] !== null && attrs[k] !== undefined) e.setAttribute(k, String(attrs[k])); for (const c of [].concat(kids || [])) if (c !== null && c !== undefined && c !== false) e.append(c); return e; };
@@ -91,9 +91,9 @@
   // ---- create -------------------------------------------------------------------------------------------------------------------------------
   function create(host, opts) {
     opts = opts || {}; const T = opts.t || ((s) => s), kind = opts.kind || 'org'; const Mdl = M();
-    const S = { spec: null, lay: null, key: '', seq: 0, view: { x: 0, y: 0, k: 1 }, moved: false, sel: null, focus: null, hl: '', cache: new Map(), nodeEls: new Map(), edgeEls: new Map(), flash: null, flashT: 0, animated: new Set(), fs: false, fsCss: false, w: 0, h: 0, dead: false, suppress: false, hasView: false };
+    const S = { spec: null, lay: null, key: '', seq: 0, view: { x: 0, y: 0, k: 1 }, moved: false, sel: null, focus: null, hl: '', cache: new Map(), nodeEls: new Map(), edgeEls: new Map(), flash: null, flashT: 0, animated: new Set(), fs: false, fsCss: false, w: 0, h: 0, dead: false, suppress: false, hasView: false, gls: 1, tiny: false, fw: 0, fh: 0 };
     const root = hx('div', { class: 'mc-gcanvas mc-g-' + kind, role: 'group', 'aria-label': opts.label || T('Topology graph') });
-    const svg = sv('svg', { class: 'mc-gsvg', width: '100%', height: '100%', focusable: 'false' });
+    const svg = sv('svg', { class: 'mc-gsvg', width: '100%', height: '100%', focusable: 'false', tabindex: '-1', role: 'presentation' }); // not a Tab stop of its own (the nodes are)
     const view = sv('g', { class: 'mc-gview' }), gCols = sv('g', { class: 'mc-gcols', 'aria-hidden': 'true' }), gEdges = sv('g', { class: 'mc-gedges', 'aria-hidden': 'true' }), gOver = sv('g', { class: 'mc-gover', 'aria-hidden': 'true' }), gNodes = sv('g', { class: 'mc-gnodes' });
     view.append(gCols, gEdges, gOver, gNodes); svg.append(view);
     const status = hx('div', { class: 'mc-gsr', role: 'status', 'aria-live': 'polite' }), note = hx('div', { class: 'mc-gnote', role: 'status', hidden: '' });
@@ -121,15 +121,35 @@
     function size() { const r = svg.getBoundingClientRect(); S.w = r.width; S.h = r.height; return r; }
     function applyView() {
       const v = S.view; view.setAttribute('transform', 'translate(' + num(v.x) + ' ' + num(v.y) + ') scale(' + Math.round(v.k * 10000) / 10000 + ')');
-      root.classList.toggle('mc-glod', v.k < LOD1); root.classList.toggle('mc-glod2', v.k < LOD2); drawVp();
+      // text keeps >= its base size ON SCREEN (12-13 px): below k 1 the world font grows by 1/k (quantised, so a zoom step rebuilds the labels only when needed)
+      const g = Math.ceil(Math.min(2, Math.max(1, 1 / v.k)) * 10 - 1e-9) / 10;
+      if (g !== S.gls) { S.gls = g; root.style.setProperty('--gls', String(g)); if (S.spec && S.lay) { drawNodes(); drawEdges(); } }
+      const tiny = 12 * g * v.k < 10; if (tiny !== S.tiny) { S.tiny = tiny; if (S.spec && S.lay) lodPass(); } // text that would be under 10 px on screen is hidden (tooltip + aria-label stay) instead of shown tiny
+      drawVp();
     }
     function zoomAt(f, cx, cy) { const v = S.view, k2 = clampK(v.k * f), r = k2 / v.k; v.x = cx - (cx - v.x) * r; v.y = cy - (cy - v.y) * r; v.k = k2; S.moved = true; applyView(); }
     function zoomBy(f, at) { size(); zoomAt(f, at ? at.x : S.w / 2, at ? at.y : S.h / 2); }
     function setView(v) { S.view = { x: Number(v.x) || 0, y: Number(v.y) || 0, k: clampK(Number(v.k) || 1) }; S.moved = true; S.hasView = true; applyView(); }
+    // the graph may use the whole canvas: first without any reserve; the bottom reserve (legend / minimap / state bar) is only taken when an overlay would really cover a node
+    function overlayHit(v) {
+      const sr = svg.getBoundingClientRect(), boxes = [zoomCtl, mini, fbar, legend, opts.fullscreenButton === false ? null : bFull].filter(Boolean).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => ({ x0: r.left - sr.left - 6, x1: r.right - sr.left + 6, y0: r.top - sr.top - 6, y1: r.bottom - sr.top + 6 }));
+      for (const n of S.spec.nodes) {
+        const p = S.lay.pos[n.id]; if (!p || n.parent) continue; const x0 = (p.x - 24) * v.k + v.x, x1 = (p.x + p.w + 24) * v.k + v.x, y0 = p.y * v.k + v.y, y1 = (p.y + p.h) * v.k + v.y;
+        if (boxes.some((o) => x0 < o.x1 && x1 > o.x0 && y0 < o.y1 && y1 > o.y0)) return true;
+      }
+      return false;
+    }
+    const reserve = () => (legend ? legend.offsetHeight + 4 : mini ? 112 : fbar ? 44 : 0);
+    function adapt() { // re-flow tall columns / spare width for the current canvas (cached by topology; only while the user has not moved the view)
+      if (!S.lay || !S.lay.raw || S.w < 10 || S.h < 10) return false;
+      const L2 = Mdl.finishLayout(S.spec, S.lay.raw, { view: { w: S.w - 32, h: S.h - 32 - reserve() / 2 } }); if (L2.sig === S.lay.sig) return false;
+      L2.engine = S.lay.engine; S.lay = L2; S.cache.set(S.key, L2); drawColumns(); drawNodes(); drawEdges(); drawMini(); return true;
+    }
     function fit() {
-      if (!S.lay) return; size(); if (S.w < 10 || S.h < 10) return; const b = S.lay.bounds, p = 16, bot = p + (legend ? legend.offsetHeight + 4 : mini ? 112 : fbar ? 44 : 0), H = S.h - p - bot; // keep the legend / state bar clear of the graph
-      const k = Math.min(1.25, Math.max(K_MIN, Math.min((S.w - 2 * p) / b.w, H / b.h)));
-      S.view = { k, x: (S.w - b.w * k) / 2 - b.x * k, y: p + (H - b.h * k) / 2 - b.y * k }; S.hasView = true; applyView();
+      if (!S.lay) return; size(); syncMini(); if (S.w < 10 || S.h < 10) return; adapt(); const b = S.lay.bounds, p = 16;
+      const calc = (res) => { const H = S.h - 2 * p - res, W = S.w - 2 * p, k = Math.min(1.25, Math.max(K_MIN, Math.min(W / b.w, H / b.h))); return { k, x: p + (W - b.w * k) / 2 - b.x * k, y: p + (H - b.h * k) / 2 - b.y * k }; };
+      let v = calc(0); if (overlayHit(v)) v = calc(reserve());
+      S.view = v; S.hasView = true; S.fw = S.w; S.fh = S.h; applyView();
     }
     const toWorld = (sx, sy) => ({ x: (sx - S.view.x) / S.view.k, y: (sy - S.view.y) / S.view.k });
     function panTo(wx, wy) { size(); S.view.x = S.w / 2 - wx * S.view.k; S.view.y = S.h / 2 - wy * S.view.k; S.moved = true; applyView(); }
@@ -184,7 +204,7 @@
       const p = S.lay && S.lay.pos[id]; if (!p) return; size(); if (S.w < 10) return; const m = 36, v = S.view;
       const x0 = p.x * v.k + v.x, x1 = (p.x + p.w) * v.k + v.x, y0 = p.y * v.k + v.y, y1 = (p.y + p.h) * v.k + v.y; let dx = 0, dy = 0;
       if (x0 < m) dx = m - x0; else if (x1 > S.w - m) dx = S.w - m - x1; if (y0 < m) dy = m - y0; else if (y1 > S.h - m) dy = S.h - m - y1;
-      if (dx || dy) { v.x += dx; v.y += dy; S.moved = true; applyView(); }
+      if (dx || dy) { v.x += dx; v.y += dy; applyView(); } // keeps the focused node in view; this is NOT a user move (a later refit on resize stays allowed)
     }
     function focusNode(id) { const el = S.nodeEls.get(id); if (!el) return; S.focus = id; rove(); el.focus({ preventScroll: true }); ensureVisible(id); }
     function spatial(fromId, dir) {
@@ -229,7 +249,9 @@
     }
     const onFsChange = () => syncFs(); document.addEventListener('fullscreenchange', onFsChange);
     const onDocKey = (e) => { if (e.key === 'Escape' && S.fsCss) { e.preventDefault(); toggleFullscreen(); } }; document.addEventListener('keydown', onDocKey);
-    let ro = null; if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(() => { const w0 = S.w, h0 = S.h; size(); if (S.lay && (!S.hasView || (!S.moved && (Math.abs(S.w - w0) > 2 || Math.abs(S.h - h0) > 2)))) fit(); else drawVp(); }); ro.observe(svg); }
+    const syncMini = () => { if (mini) mini.hidden = S.w > 0 && S.w < 560; }; // narrow canvas (host drawer open): the minimap would cover nodes
+    let ro = null; if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(() => { size(); syncMini(); const ch = Math.abs(S.w - S.fw) > 2 || Math.abs(S.h - S.fh) > 2; // compared with the size of the last fit (other code measures the canvas too)
+      if (S.lay && (!S.hasView || (!S.moved && ch))) fit(); else if (S.lay && ch && S.moved && S.sel) { S.fw = S.w; S.fh = S.h; ensureVisible(S.sel); drawVp(); } else drawVp(); }); ro.observe(svg); }
 
     // ---- minimap -------------------------------------------------------------------------------------------------------------------------
     function drawMini() {
@@ -248,13 +270,15 @@
     if (mini) { let md = false; mini.addEventListener('pointerdown', (e) => { if (!S.lay) return; md = true; try { mini.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ } miniTo(e); }); mini.addEventListener('pointermove', (e) => { if (md && S.lay) miniTo(e); }); const up = () => { md = false; }; mini.addEventListener('pointerup', up); mini.addEventListener('pointercancel', up); }
 
     // ---- drawing -------------------------------------------------------------------------------------------------------------------------
-    const labelY = (n) => n.cy + (n.kind === 'ceo' ? 62 : n.kind === 'owner' || n.kind === 'advisor' ? 38 : n.kind === 'team' ? 42 : 46);
+    const labelY = (n, g) => n.cy + (n.kind === 'ceo' ? 62 : n.kind === 'owner' || n.kind === 'advisor' ? 38 : n.kind === 'team' ? 42 : 46) + ((g || 1) - 1) * 13;
+    const LCH = 7.9; // generous average glyph width (px per char at font-size 13) for the label overlap estimate
+    const subMax = (n, g) => Math.max(6, Math.floor((n.w + (n.kind === 'team' ? 90 : 20)) / (7.3 * (g || 1)))); // the second line may use the node width + a little of the gap; longer text ends with an ellipsis (full text in the tooltip)
     function buildNode(n, el) {
       const kids = [], cx = n.w / 2, cy = n.cy; kids.push(sv('rect', { class: 'mc-hit', x: 0, y: 0, width: n.w, height: n.h }));
       const glyph = (sc, dim, x, y) => sv('g', { class: 'mc-glyph' + (dim ? ' dim' : ''), transform: 'translate(' + num(x - 12 * sc) + ' ' + num(y - 12 * sc) + ') scale(' + sc + ')' }, glyphFor(n).map((d) => sv('path', { d })));
       const badge = (bx, by) => {
         if (!n.badge) return null; const b = n.badge;
-        return sv('g', { class: 'mc-badge ' + b.tone }, [sv('circle', { cx: bx, cy: by, r: 9 }), b.glyph === 'wait' ? sv('g', { class: 'mc-badgeg', transform: 'translate(' + (bx - 6) + ' ' + (by - 6) + ') scale(.5)' }, ICON.wait.map((d) => sv('path', { d }))) : sv('text', { x: bx, y: by + 4, 'text-anchor': 'middle' }, [document.createTextNode(b.text)])]);
+        return sv('g', { class: 'mc-badge ' + b.tone, transform: S.gls > 1 ? 'translate(' + bx + ' ' + by + ') scale(' + S.gls + ') translate(' + (-bx) + ' ' + (-by) + ')' : null }, [sv('circle', { cx: bx, cy: by, r: 9 }), b.glyph === 'wait' ? sv('g', { class: 'mc-badgeg', transform: 'translate(' + (bx - 6) + ' ' + (by - 6) + ') scale(.5)' }, ICON.wait.map((d) => sv('path', { d }))) : sv('text', { x: bx, y: by + 4, 'text-anchor': 'middle' }, [document.createTextNode(b.text)])]);
       };
       if (n.parent) { // row inside an expanded department card
         kids.push(sv('rect', { class: 'mc-rowbg', x: 0, y: 0, width: n.w, height: n.h, rx: 8 }), sv('polygon', { class: 'mc-nf mc-nb', points: hexPts(22, 23, 17) }), glyph(0.58, false, 22, 23),
@@ -266,19 +290,22 @@
           sv('g', { class: 'mc-chev', transform: 'translate(' + (n.w - 30) + ' 18) scale(.75)' }, ICON.chev.map((d) => sv('path', { d, transform: 'rotate(180 12 12)' }))));
         const b = badge(46, 13); if (b) kids.push(b);
       } else {
+        kids.push(n.kind === 'ceo' ? sv('circle', { class: 'mc-selring', cx, cy, r: 52 }) : n.kind === 'owner' || n.kind === 'advisor' ? sv('circle', { class: 'mc-selring', cx, cy, r: 29 }) : sv('polygon', { class: 'mc-selring', points: hexPts(cx, cy, n.kind === 'team' ? 31 : 34) })); // selection ring (dashed, like the concept)
         if (n.kind === 'owner' || n.kind === 'advisor') kids.push(sv('circle', { class: 'mc-nf ' + (n.kind === 'advisor' ? 'mc-vadv' : 'mc-vown'), cx, cy, r: 22 }), glyph(0.67, true, cx, cy));
         else if (n.kind === 'ceo') kids.push(sv('circle', { class: 'mc-ceoh', cx, cy, r: 46 }), sv('circle', { class: 'mc-nb', cx, cy, r: 36 }), sv('circle', { class: 'mc-nf', cx, cy, r: 31 }), glyph(1.08, false, cx, cy));
         else if (n.kind === 'team') kids.push(sv('polygon', { class: 'mc-vnode', points: hexPts(cx, cy, 24) }), glyph(0.67, true, cx, cy));
         else { kids.push(sv('polygon', { class: 'mc-nf mc-nb', points: hexPts(cx, cy, 27) }));
           if (n.glyph === 'count') kids.push(sv('text', { class: 'mc-ncount', x: cx, y: cy + 6, 'text-anchor': 'middle' }, [document.createTextNode(String(n.count))])); else kids.push(glyph(0.75, false, cx, cy)); }
         if (n.kind !== 'owner') { const bb = badge(cx + 23, cy - 21); if (bb) kids.push(bb); }
-        const ly = labelY(n), max = Math.floor((n.w - 4) / 7.4);
-        kids.push(sv('text', { class: 'mc-nlabel', x: cx, y: ly, 'text-anchor': 'middle' }, [document.createTextNode(trunc(n.label, max))]));
-        if (n.sub) kids.push(sv('text', { class: 'mc-nsub' + (n.subTone ? ' ' + n.subTone : ''), x: cx, y: ly + 16, 'text-anchor': 'middle' }, [document.createTextNode(trunc(n.sub, Math.floor((n.w - 2) / 6.6)))]));
+        const ly = labelY(n, S.gls), max = Math.floor((n.w - 4) / 7.4);
+        const g0 = S.gls, lt = trunc(n.label, max), st = n.sub ? trunc(n.sub, subMax(n, g0)) : '', bg = (len, w1, y0, h0, cls) => sv('rect', { class: 'mc-lbg ' + cls, x: num(cx - (len * w1 * g0 + 8) / 2), y: num(y0), width: num(len * w1 * g0 + 8), height: num(h0), rx: 3 }); // solid canvas-coloured patch behind the text: an edge never runs through a name
+        kids.push(bg(lt.length, 7.4, ly - 12 * g0, 16 * g0, 'l'), sv('text', { class: 'mc-nlabel', x: cx, y: ly, 'text-anchor': 'middle' }, [document.createTextNode(lt)]));
+        if (st) kids.push(bg(st.length, 7.3, ly + 16 + (g0 - 1) * 12 - 11 * g0, 15 * g0, 's'));
+        if (n.sub) kids.push(sv('text', { class: 'mc-nsub' + (n.subTone ? ' ' + n.subTone : ''), x: cx, y: ly + 16 + (S.gls - 1) * 12, 'text-anchor': 'middle' }, [document.createTextNode(trunc(n.sub, subMax(n, S.gls)))]));
       }
-      el.replaceChildren(...kids);
+      el.replaceChildren(sv('title', {}, [document.createTextNode(n.a11yLabel || n.label)]), ...kids); // native tooltip: a label hidden by the overlap pass stays readable
     }
-    const nodeSig = (n, p) => [n.kind, n.state, n.label, n.sub, n.subTone, n.count, n.expanded ? 1 : 0, n.w, n.h, n.badge ? n.badge.tone + n.badge.text + n.badge.glyph : '', n.a11yLabel, p ? num(p.x) + ',' + num(p.y) : ''].join('|');
+    const nodeSig = (n, p) => [n.kind, n.state, n.label, n.sub, n.subTone, n.count, n.expanded ? 1 : 0, n.w, n.h, n.badge ? n.badge.tone + n.badge.text + n.badge.glyph : '', n.a11yLabel, S.gls, p ? num(p.x) + ',' + num(p.y) : ''].join('|');
     function drawNodes() {
       const seen = new Set();
       for (const n of S.spec.nodes) {
@@ -299,7 +326,26 @@
       }
       // keep spec order in the DOM (cards under their rows)
       let prev = null; for (const n of S.spec.nodes) { const el = S.nodeEls.get(n.id); if (!el) continue; if (prev ? prev.nextSibling !== el : gNodes.firstChild !== el) gNodes.insertBefore(el, prev ? prev.nextSibling : gNodes.firstChild); prev = el; }
-      select(S.sel); rove();
+      select(S.sel); rove(); lodPass();
+    }
+    // label level of detail: a name stays visible unless it really collides with another label / hex (then the second line goes first, then the name; tooltip + aria-label remain)
+    function nodeBoxes() { // world boxes of every node's hex, name and second line (label estimate, shared by lodPass and the edge pill placement)
+      const g = S.gls, it = [];
+      for (const n of S.spec.nodes) {
+        const p = S.lay.pos[n.id]; if (!p || n.parent || n.box) continue; const cx = p.x + n.w / 2, ly = p.y + labelY(n, g), ls = Math.min(String(n.label).length, Math.floor((n.w - 4) / 7.4)), ss = n.sub ? Math.min(String(n.sub).length, subMax(n, g)) : 0, sy = ly + 16 + (g - 1) * 12;
+        it.push({ id: n.id, hex: { x0: cx - 28, x1: cx + 28, y0: p.y + n.cy - 28, y1: p.y + n.cy + 28 }, l: { x0: cx - ls * LCH * g / 2, x1: cx + ls * LCH * g / 2, y0: ly - 11 * g, y1: ly + 3 * g }, s: ss ? { x0: cx - ss * 7.3 * g / 2, x1: cx + ss * 7.3 * g / 2, y0: sy - 10 * g, y1: sy + 3 * g } : null });
+      }
+      return it;
+    }
+    function lodPass() {
+      if (!S.spec || !S.lay) return; const it = nodeBoxes().filter((x) => S.nodeEls.has(x.id));
+      const hit = (a, b) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0, noSub = new Set(), noLab = new Set();
+      for (const a of it) for (const b of it) { if (a === b) continue;
+        if (hit(a.s, b.l) || hit(a.s, b.s) || hit(a.s, b.hex)) noSub.add(a.id);
+        if (hit(a.l, b.hex) || (hit(a.l, b.l) && a.id > b.id)) noLab.add(a.id); }
+      if (S.tiny) for (const a of it) noLab.add(a.id);
+      for (const id of noLab) noSub.add(id); // never a second line without its name
+      for (const a of it) { const el = S.nodeEls.get(a.id); el.classList.toggle('mc-nosub', noSub.has(a.id)); el.classList.toggle('mc-nolabel', noLab.has(a.id)); }
     }
     function anchor(n, p, side) { return n.box || n.parent ? { x: side === 'out' ? p.x + p.w : p.x, y: p.y + n.cy } : { x: p.x + p.w / 2 + (side === 'out' ? n.r : -n.r), y: p.y + n.cy }; }
     function rounded(pts, r) { // polyline with rounded corners
@@ -313,11 +359,12 @@
     }
     // Organisation: channel routing - verticals only in the gaps between columns; a horizontal run across columns in between uses the nearest free lane (never through a node / label)
     function orgPath(A, B, a, b) {
-      const cols = S.lay.columns, ca = A.column, cb = B.column; if (cb <= ca || !cols[ca] || !cols[cb]) return rounded([a, { x: (a.x + b.x) / 2, y: a.y }, { x: (a.x + b.x) / 2, y: b.y }, b], 8);
-      const gapAfter = cols[ca + 1] ? cols[ca + 1].x - (cols[ca].x + cols[ca].w) : 96, gapBefore = cols[cb].x - (cols[cb - 1].x + cols[cb - 1].w);
-      const t1 = cols[ca].x + cols[ca].w + gapAfter / 2, t2 = cols[cb].x - gapBefore / 2;
+      const L = S.lay, V = L.vcols || L.columns, pa = L.pos[A.id], pb = L.pos[B.id], ca = pa && pa.vc !== undefined ? pa.vc : A.column, cb = pb && pb.vc !== undefined ? pb.vc : B.column; // sub-columns of a wrapped column count as columns
+      if (cb <= ca || !V[ca] || !V[cb]) return rounded([a, { x: (a.x + b.x) / 2, y: a.y }, { x: (a.x + b.x) / 2, y: b.y }, b], 8);
+      const gapAfter = V[ca + 1] ? V[ca + 1].x - (V[ca].x + V[ca].w) : 96, gapBefore = V[cb].x - (V[cb - 1].x + V[cb - 1].w);
+      const t1 = V[ca].x + V[ca].w + gapAfter / 2, t2 = V[cb].x - gapBefore / 2;
       if (cb === ca + 1) return rounded([a, { x: t1, y: a.y }, { x: t1, y: b.y }, b], 8);
-      const boxes = S.spec.nodes.filter((n) => !n.parent && n.column > ca && n.column < cb && S.lay.pos[n.id]).map((n) => S.lay.pos[n.id]);
+      const boxes = S.spec.nodes.filter((n) => !n.parent && S.lay.pos[n.id] && S.lay.pos[n.id].vc > ca && S.lay.pos[n.id].vc < cb).map((n) => S.lay.pos[n.id]);
       const ivs = boxes.map((p) => [p.y - 3, p.y + p.h + 3]).sort((x, y) => x[0] - y[0]), merged = [];
       for (const v of ivs) { const l = merged[merged.length - 1]; if (l && v[0] <= l[1]) l[1] = Math.max(l[1], v[1]); else merged.push(v.slice()); }
       let ly = b.y; if (merged.some((v) => b.y >= v[0] && b.y <= v[1])) { // the straight run would cross a node: take the nearest free lane between two nodes of the columns in between
@@ -331,27 +378,33 @@
       return orgPath(A, B, a, b);
     }
     function pill(cx, cy, text, cls) {
-      const w = Math.max(30, text.length * 7.6 + 16);
-      return sv('g', { class: 'mc-epill' + (cls ? ' ' + cls : ''), transform: 'translate(' + num(cx) + ' ' + num(cy) + ')' }, [sv('rect', { x: num(-w / 2), y: -11, width: num(w), height: 22, rx: 11 }), sv('text', { x: 0, y: 4.5, 'text-anchor': 'middle' }, [document.createTextNode(text)])]);
+      const g = S.gls, w = Math.max(30, text.length * 7.6 + 16);
+      return sv('g', { class: 'mc-epill' + (cls ? ' ' + cls : ''), transform: 'translate(' + num(cx) + ' ' + num(cy) + ')' + (g > 1 ? ' scale(' + g + ')' : '') }, [sv('rect', { x: num(-w / 2), y: -11, width: num(w), height: 22, rx: 11 }), sv('text', { x: 0, y: 4.5, 'text-anchor': 'middle' }, [document.createTextNode(text)])]);
     }
     function drawEdges() {
+      const boxes = nodeBoxes(), placed = [], hitB = (a, b) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+      const pillBox = (x, y, text) => { const g = S.gls, w = Math.max(30, text.length * 7.6 + 16) * g, h = 22 * g; return { x0: x - w / 2 - 2, x1: x + w / 2 + 2, y0: y - h / 2 - 2, y1: y + h / 2 + 2 }; };
+      const clash = (r) => boxes.filter((b) => hitB(r, b.hex) + hitB(r, b.l) + hitB(r, b.s) > 0).length + placed.filter((q) => hitB(r, q)).length;
       const pos = S.lay.pos, byId = new Map(S.spec.nodes.map((n) => [n.id, n])), seen = new Set(), flashId = S.flash;
       const one = (e, layer, over) => {
         const A = byId.get(e.from), B = byId.get(e.to), pa = pos[e.from], pb = pos[e.to]; if (!A || !B || !pa || !pb) return;
         const key = (over ? 'o:' : 'e:') + e.id; seen.add(key); let rec = S.edgeEls.get(key);
         if (!rec) { rec = { el: sv('g', { class: 'mc-edge' }), from: e.from, to: e.to, sig: '' }; layer.append(rec.el); S.edgeEls.set(key, rec); }
         let d, midx, midy;
-        if (e.kind === 'advisor' || A.kind === 'owner') { const x = pa.x + pa.w / 2, y1 = pa.y + pa.h - 4, y2 = B.kind === 'advisor' ? pb.y + B.cy - 22 : pb.y + B.cy - 46; d = 'M' + num(x) + ' ' + num(y1) + 'V' + num(y2); midx = x; midy = (y1 + y2) / 2; }
-        else { const a = anchor(A, pa, 'out'), b = anchor(B, pb, 'in'); d = edgePath(a, b, S.spec.kind, A, B); midx = (a.x + b.x) / 2; midy = (a.y + b.y) / 2; }
+        if (e.kind === 'advisor' || A.kind === 'owner') { const x = pa.x + pa.w / 2, y1 = pa.y + pa.h - 4, y2 = B.kind === 'advisor' ? pb.y + B.cy - 22 : pb.y + B.cy - 46; d = 'M' + num(x) + ' ' + num(y1) + 'V' + num(y2); midx = x; midy = e.kind === 'advisor' ? Math.max((y1 + y2) / 2, y2 - 18 * S.gls) : (y1 + y2) / 2; } // advisor pill sits just above the advisor, clear of the CEO's second line
+        else { const a = anchor(A, pa, 'out'), b = anchor(B, pb, 'in'); d = edgePath(a, b, S.spec.kind, A, B); midx = (a.x + b.x) / 2; midy = (a.y + b.y) / 2; if (S.spec.kind === 'live' && e.count > 0) { // live count pill: near the target end of the curve; the first position that touches no hex / name / other pill wins (else the least crowded one)
+            const dx = Math.max(24, (b.x - a.x) * 0.5), at = (t) => { const u = 1 - t, bz = (p0, p1, p2, p3) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3; return { x: bz(a.x, a.x + dx, b.x - dx, b.x), y: bz(a.y, a.y, b.y, b.y) }; };
+            let best = null; for (const off of [0, -1, 1]) { for (const t of [0.78, 0.7, 0.62, 0.86, 0.54, 0.46, 0.38, 0.9]) { const c0 = at(t), c = { x: c0.x, y: c0.y + off * 24 * S.gls }, n0 = clash(pillBox(c.x, c.y, e.count + '×')); if (!best || n0 < best.n) best = { n: n0, c }; if (!n0) break; } if (best.n === 0) break; }
+            midx = best.c.x; midy = best.c.y; placed.push(pillBox(midx, midy, e.count + '×')); } }
         const lbl = e.kind === 'advisor' ? T('advises') : e.count > 0 ? e.count + '×' : '';
-        const sig = [d, e.kind, lbl, e.id === flashId ? 'n' : ''].join('|');
+        const sig = [d, e.kind, lbl, S.gls, num(midx), num(midy), e.id === flashId ? 'n' : ''].join('|');
         if (rec.sig !== sig) {
           rec.sig = sig; rec.from = e.from; rec.to = e.to; rec.el.setAttribute('class', 'mc-edge k-' + e.kind + (e.id === flashId ? ' is-new' : '') + (S.hl ? ' is-dim' : ''));
           const w = e.kind === 'recorded' ? Math.round((1.3 + Math.min(1.6, Math.log2(e.count + 1) * 0.35)) * 100) / 100 : 1.3;
           rec.el.replaceChildren(sv('path', { class: 'mc-epath', d, 'stroke-width': w }), ...(lbl ? [pill(midx, midy, lbl, e.kind === 'advisor' ? 'adv' : '')] : []));
         }
       };
-      for (const e of S.spec.edges) if (!e.layoutOnly) one(e, gEdges, false); for (const e of S.spec.overlays) one(e, gOver, true);
+      for (const e of S.spec.edges) one(e, gEdges, false); for (const e of S.spec.overlays) one(e, gOver, true);
       for (const [k, rec] of [...S.edgeEls]) if (!seen.has(k)) { rec.el.remove(); S.edgeEls.delete(k); }
       select(S.sel);
     }

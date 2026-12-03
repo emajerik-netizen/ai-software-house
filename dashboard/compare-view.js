@@ -103,10 +103,10 @@
   const provReal = (c, extra) => {
     const p = c.provenance || {}; const vp = p.viewport ? p.viewport.width + ' × ' + (p.viewport.height || '?') + ' px' : NA;
     const bits = [[p.engine, p.toolVersion].filter(Boolean).join(' '), p.browser, vp, THEMES[p.theme] || p.theme, when(p.capturedAt || c.ts), p.fixture ? T('fixture') + ' ' + p.fixture : null].filter(Boolean);
-    return h('div', { class: 'cm-prov cm-real' }, h('div', { class: 'cm-prov-h' }, chip(T('REAL SCREENSHOT'), 'ok', 'img'), extra || null),
+    return h('div', { class: 'cm-prov cm-real' }, h('div', { class: 'cm-prov-h' }, h('span', { class: 'mc-tag sk' }, ico('img'), T('REAL SCREENSHOT')), extra || null),
       h('p', { class: 'cm-prov-t' }, bits.join(' · ')), h('p', { class: 'mc-why cm-prov-t' }, c.id + ' · v' + c.iteration + ' · ', h('span', { class: 'mono', title: c.sha256 }, 'sha ' + c.sha256.slice(0, 12)), ' · ' + T('synthetic data (declared)')));
   };
-  const provMock = (m) => h('div', { class: 'cm-prov cm-mock' }, h('div', { class: 'cm-prov-h' }, chip(T('DESIGN (mockup)'), 'ac', 'file')),
+  const provMock = (m) => h('div', { class: 'cm-prov cm-mock' }, h('div', { class: 'cm-prov-h' }, h('span', { class: 'mc-tag nv' }, ico('file'), T('DESIGN (mockup)'))),
     h('p', { class: 'cm-prov-t' }, [m.title, when(m.ts)].filter(Boolean).join(' · ')), h('p', { class: 'mc-why cm-prov-t' }, m.id + (m.sha256 ? ' · ' : ''), m.sha256 ? h('span', { class: 'mono', title: m.sha256 }, 'sha ' + m.sha256.slice(0, 12)) : null));
   const side = (label, node) => h('div', { class: 'cm-provwrap' }, h('small', { class: 'mc-why' }, label), node);
 
@@ -288,7 +288,7 @@
     const say2 = (state) => { try { if (typeof report === 'function') report(state); } catch { /* the caller only wants to know */ } };
     const verdict = h('p', { class: 'mc-why', role: 'status' }, T('Checking the picture…'));
     const box = h('div', { class: 'ag-form cm-bl' },
-      h('p', null, chip(T('REAL SCREENSHOT'), 'ok', 'img'), ' ', status === 'PENDING' ? T('If you approve, this exact picture becomes the baseline: later captures are compared with it pixel by pixel. Look at it before you decide.') : T('This picture was the subject of the decision.')),
+      h('p', null, h('span', { class: 'mc-tag sk' }, ico('img'), T('REAL SCREENSHOT')), ' ', status === 'PENDING' ? T('If you approve, this exact picture becomes the baseline: later captures are compared with it pixel by pixel. Look at it before you decide.') : T('This picture was the subject of the decision.')),
       h('p', { class: 'mc-why' }, [x.screen, THEMES[x.theme] || x.theme, x.width ? x.width + ' px' : null, x.previewId].filter(Boolean).join(' · ')));
     const thumb = h('div', { class: 'cm-pic cm-thumb' }, h('p', { class: 'mc-why cm-load', role: 'status' }, T('Loading the picture…')));
     box.append(thumb, h('p', { class: 'mc-why' }, T('The approval is bound to this fingerprint (sha256)') + ':'), h('code', { class: 'mono cm-sha' }, x.sha || NA), verdict);
