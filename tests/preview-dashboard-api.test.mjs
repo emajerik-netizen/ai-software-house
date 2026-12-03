@@ -157,9 +157,9 @@ test('design sets: sets[] per product (newest first, pending count), ?set filter
   const j = await get('product=' + prod2.id);
   assert.equal(j.product, prod2.id); assert.deepEqual(j.sets.map((x) => x.id), ['round-2', 's-aaaa1111'], 'newest set first');
   assert.equal(j.sets[0].label, 'Round 2'); assert.equal(j.sets[0].count, 2); assert.equal(j.sets[0].pending, 0);
-  assert.equal(j.sets[1].count, 1); assert.equal(j.sets[1].pending, 1); assert.equal(j.sets[1].session8, 'AAAA1111'); assert.equal(j.sets[1].label, null);
+  assert.equal(j.sets[1].count, 1); assert.equal(j.sets[1].pending, 1); assert.equal(j.sets[1].session8, 'aaaa1111'); assert.equal(j.sets[1].label, null);
   assert.equal(j.set, 'round-2'); assert.deepEqual(j.screens.map((g) => g.screen).sort(), ['cart', 'pay']); assert.equal(j.screens.flatMap((g) => g.items).length, 2, 'only the chosen set');
-  const it = j.screens.flatMap((g) => g.items).find((x) => x.id === s2.id); assert.equal(it.set, 'round-2'); assert.equal(it.setLabel, 'Round 2'); assert.equal(it.session, 'BBBB2222');
+  const it = j.screens.flatMap((g) => g.items).find((x) => x.id === s2.id); assert.equal(it.set, 'round-2'); assert.equal(it.setLabel, 'Round 2'); assert.equal(it.session, 'bbbb2222');
   const a = await get('product=' + prod2.id + '&set=s-aaaa1111'); assert.equal(a.set, 's-aaaa1111'); assert.deepEqual(a.screens.flatMap((g) => g.items).map((x) => x.id), [s1.id]);
   const bogus = await get('product=' + prod2.id + '&set=nope'); assert.equal(bogus.set, 'round-2', 'unknown set falls back to the newest set of THIS product');
   // old manifests (no set) of the first product form one "no set" group; the set param never crosses products
@@ -170,6 +170,6 @@ test('design sets: sets[] per product (newest first, pending count), ?set filter
   assert.ok(!JSON.stringify(j).includes(HOME));
   // the design overview lists previews with their set (concepts + mockups of the Design Studio)
   const dp = J(await call(live, '/api/agents/design-product?id=' + prod2.id, { headers: { 'X-AIH-Token': tokL } }));
-  if (dp.previews) { const m = dp.previews.mockups; assert.ok(m.some((x) => x.set === 'round-2' && x.setLabel === 'Round 2'), 'mockups carry set + label'); assert.ok(m.some((x) => x.set === 's-aaaa1111' && x.session8 === 'AAAA1111')); }
+  if (dp.previews) { const m = dp.previews.mockups; assert.ok(m.some((x) => x.set === 'round-2' && x.setLabel === 'Round 2'), 'mockups carry set + label'); assert.ok(m.some((x) => x.set === 's-aaaa1111' && x.session8 === 'aaaa1111')); }
   void s2b;
 });

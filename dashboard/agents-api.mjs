@@ -213,7 +213,7 @@ function safeErr(e) {
   return e;
 }
 const clip = (v, n) => (v == null ? null : String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n));
-const s8 = (v) => String(v).replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || null; // the short session id shown to the owner (the same 8 characters the default set id uses)
+const s8 = (v) => String(v).toLowerCase().replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || null; // the short session id shown to the owner (the same 8 characters the default set id uses)
 const slim = (m) => ({ id: m.id, title: clip(m.title, 120), screen: clip(m.screen, 40), iteration: Number(m.iteration) || 1, supersedes: m.supersedes || null, kind: m.kind, status: m.status, ts: m.ts, note: clip(m.note, 300),
   themes: Array.isArray(m.themes) ? m.themes : ['light'], frames: Array.isArray(m.frames) ? m.frames : ['phone', 'tablet', 'desktop'], claimedBy: clip(m.claimedBy, 60), set: m.set ? clip(m.set, 40) : null, setLabel: m.set && m.setLabel ? clip(m.setLabel, 60) : null, session: m.session ? s8(m.session) : null, approvalId: m.approvalId || null, version: m.version || 1,
   review: m.review ? { verdict: m.review.verdict, comment: clip(m.review.comment, 300), at: m.review.at, via: m.review.via } : null });

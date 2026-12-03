@@ -136,7 +136,7 @@
           n ? [h('span', { class: 'ds-badge', 'aria-hidden': 'true' }, String(n)), h('span', { class: 'mc-sr' }, ' (' + TF('{0} waiting for your decision', n) + ')')] : null); })) : null;
     const phase = c ? (PHASES.find((p) => p[0] === c.designPhase) || [0, NA])[1] : null;
     headBox.replaceChildren(h('div', { class: 'mc-page-h' }, h('div', null, h('h1', null, T('Design Studio')),
-      h('p', { class: 'mc-sub' }, c ? c.name + ' · ' + T('Phase') + ': ' + phase : T('Design projects, findings and quality of the design')))), picker && list.length <= 8 ? picker : null, picker && list.length > 8 ? h('div', { class: 'mc-page-h' }, h('div'), picker) : null);
+      h('p', { class: 'mc-sub' }, c ? c.name + ' · ' + T('Phase') + ': ' + phase : T('Design projects, findings and quality of the design')))), ...[picker && list.length <= 8 ? picker : null, picker && list.length > 8 ? h('div', { class: 'mc-page-h' }, h('div'), picker) : null].filter(Boolean)); // replaceChildren would print null as text
     if (focusApp) { const n = headBox.querySelector('[data-app="' + CSS.escape(focusApp) + '"]'); if (n) n.focus({ preventScroll: true }); }
   }
   function renderTabs() {
@@ -162,7 +162,7 @@
     renderTabs(); renderContent();
   }
   const openPreview = (pid) => { if (window.AIH_PREVIEW && S.sel) window.AIH_PREVIEW.open(S.sel, pid); setView('nahlady', true); };
-  const setTitle = (x) => (x.set ? x.setLabel || (x.session8 ? T('Session') + ' ' + x.session8 : x.set) : T('Older designs'));
+  const setTitle = (x) => (x.set ? x.setLabel || (x.session8 && x.set === 's-' + x.session8 ? T('Session') + ' ' + x.session8 : x.set) : T('Older designs'));
 
   // ---------------------------------------------------------------- Overview
   // M10: a card carries at most ONE colour chip (the open findings); gates, approvals and the phase are plain icon + text rows, the gates as one summary

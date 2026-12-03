@@ -80,7 +80,7 @@
       h('button', { type: 'button', class: 'btn sm', onclick: () => fetchData(d.product) }, T('Refresh'))));
   }
 
-  const setName = (x) => (x.id === null ? T('Older designs') : x.label || (x.session8 ? T('Session') + ' ' + x.session8 : x.id));
+  const setName = (x) => (x.id === null ? T('Older designs') : x.label || (x.session8 && x.id === 's-' + x.session8 ? T('Session') + ' ' + x.session8 : x.id));
   function renderSets() {
     const d = S.data; if (!d || !d.sets || d.sets.length < 2) { setsBox.replaceChildren(); return; }
     const focus = document.activeElement && setsBox.contains(document.activeElement) ? document.activeElement.getAttribute('data-set') : null;
