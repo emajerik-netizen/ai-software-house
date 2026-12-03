@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.6.2 - 2026-12-03 - Design Studio preview fix, README screenshots
 - Design Studio: switching the app on the Previews tab no longer re-attaches the live preview frame, which reloaded an already used one-time ticket (console 404). The other app's frame is dropped at once.
 - Overview at phone width (≤ 720 px): the "Open approvals" button no longer falls into the 22 px icon column (text overflowed the button).
 - README screenshots regenerated in the Mission Control v2 look; the duplicate "Teams" shot is replaced by the Design Studio (`scripts/make-screenshots.mjs` accepts a hash route).
