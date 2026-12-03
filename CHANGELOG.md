@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 - 2026-12-03 - Design Studio sections per app and design set
 - **Design Studio: every app and every design set is its own section.** Fixes designs of different apps or sessions getting mixed in one window.
   - Apps are tabs in the Design Studio header (with the number of designs waiting for you; a select for more than 8 apps). The selected app is in the URL (`#tvorba/dizajn/<view>/<productId>`), so a reload or a link opens the same app; the last app is remembered per browser tab (`sessionStorage`), so two windows keep two apps. Old 2- and 3-part links still work. Auto-refresh never changes the app.
   - The Previews sub-view is pinned to the studio's app (its own product picker is hidden) and no longer jumps to the app with the newest preview. "Open the preview" from Approvals switches the studio to that app.
   - New "Design sets" row in Previews and set headings in "Concepts and designs". Older manifests without a set appear as "Older designs".
   - `preview add` records an optional design set: `--set <slug>`, `--set-label "<text>"`; default is `s-<8 characters of CLAUDE_CODE_SESSION_ID>`; `--supersedes` inherits the set. New manifest fields `set`, `setLabel`, `session`; `preview.added` records carry `set` when present. Duplicate check is per (set, screen). New error `INVALID_SET` (en + sk).
   - `GET /api/agents/previews` adds `sets[]` and `set` and accepts `?set=<id>|_none`; previews carry `set`, `setLabel`, `session` (8 characters).
+  - An explicit set name wins over the session id in labels; the short session id is lowercase everywhere (matches the default set id). No stray "null" text under the app tabs.
 
 ## 0.6.0 - 2026-12-03 - Mission Control v2, telemetry integrity
 - **Mission Control v2 ("Topology"):** Control Center redesign on graphite surfaces with one orange accent (recorded delegation, primary button, active menu only), hexagon nodes with a status ring, live delegation counts on edges, KPI strip, alarms panel and heat strip. Light and dark themes, minimum 12 px text, forced-colors and reduced-motion support.
