@@ -19,14 +19,15 @@ await new Promise((r) => setTimeout(r, 2500));
 
 const SHOTS = [
   // simple mode (default): overview, tasks, team, usage, settings; "Advanced" views are reached with ?sub= (which switches Advanced on)
-  ['01-overview', 'prehlad'], ['02-live-agents', 'live'], ['03-organization', 'org', null, 'tree'], ['13-teams', 'org', null, 'teams'], ['04-tokens-cost', 'tokeny'],
+  ['01-overview', 'prehlad'], ['02-live-agents', 'live'], ['03-organization', 'org', null, 'tree'], ['13-design-studio', '#tvorba/dizajn/nahlady'], ['04-tokens-cost', 'tokeny'],
   ['05-time-savings', 'uspora'], ['06-effectiveness', 'efektivita'], ['07-approvals', 'schvalenia'], ['08-settings', 'nastavenia'],
   ['10-tasks', 'ulohy'], ['11-usage', 'spotreba'], ['12-overview-advanced', 'prehlad', null, null, 1],
 ];
 function shot(name, theme, w, h, sub, sel, mode, expert) {
   // Chrome headless has a minimum window width (~500 px): for the mobile shot the page is forced to w px with ?w= and the image is cropped
   const win = Math.max(w, 500);
-  const url = `http://127.0.0.1:${PORT}/?sub=${sub}&theme=${theme}${sel ? '&sel=' + sel : ''}${mode ? '&mode=' + mode : ''}${expert ? '&expert=1' : ''}${w < 600 ? '&w=' + w : ''}`;
+  const url = sub.startsWith('#') ? `http://127.0.0.1:${PORT}/?theme=${theme}${w < 600 ? '&w=' + w : ''}${sub}` // a Mission Control route (hash)
+    : `http://127.0.0.1:${PORT}/?sub=${sub}&theme=${theme}${sel ? '&sel=' + sel : ''}${mode ? '&mode=' + mode : ''}${expert ? '&expert=1' : ''}${w < 600 ? '&w=' + w : ''}`;
   const file = join(OUT, `${name}-${theme}${w < 600 ? '-mobile' : ''}.png`);
   const r = spawnSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', `--window-size=${win},${h}`, '--virtual-time-budget=9000', `--screenshot=${file}`, url], { stdio: 'ignore', timeout: 60000 });
   if (w < win && r.status === 0) spawnSync('sips', ['--cropToHeightWidth', String(h), String(w), file], { stdio: 'ignore' });

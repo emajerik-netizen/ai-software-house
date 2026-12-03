@@ -55,7 +55,7 @@ The Control Center opens in **simple mode** with five tabs: Overview, Tasks, Tea
 | Simple mode | |
 |---|---|
 | ![Overview: what waits for you, who works now, the period at a glance](docs/screenshots/01-overview-dark.png) | ![Tasks: compact board with expandable cards, filters and a list view](docs/screenshots/10-tasks-dark.png) |
-| ![Team: organization chart with zoom (30-200 %, fit to window)](docs/screenshots/03-organization-dark.png) | ![Teams view: the same agents grouped by who reports to whom](docs/screenshots/13-teams-dark.png) |
+| ![Team: organization chart with zoom (30-200 %, fit to window)](docs/screenshots/03-organization-dark.png) | ![Design Studio: every app is its own tab, designs grouped by design set, mockup previews in a sandbox](docs/screenshots/13-design-studio-dark.png) |
 | ![Usage: tokens and API-equivalent cost, who used how much](docs/screenshots/11-usage-dark.png) | ![Settings: mode and agent management in plain language](docs/screenshots/08-settings-dark.png) |
 
 | Advanced | |

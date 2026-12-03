@@ -612,6 +612,7 @@ i.ag-m-opus { background: var(--mc-model-opus); } i.ag-m-sonnet { background: va
 @media (max-width: 720px) {
   .ag-root .mc-al.ln { grid-template-columns: 22px minmax(0, 1fr); }
   .ag-root .ag-al-acts { grid-column: 2 / -1; justify-content: flex-start; }
+  .ag-root .ag-al-apr > .btn { grid-column: 2 / -1; justify-self: start; } /* the approvals row has no action group: its button must not fall into the 22 px icon column */
   .ag-root .btn, .ag-root .mc-btn, .ag-root .ag-lnk, .ag-root .mc-kc, .ag-root .ag-ltabs button, .ag-root .ag-fi, .ag-root .ag-fi input, .ag-root .ag-fi select { min-height: 40px; }
   .ag-root .ag-info > button { width: 40px; height: 40px; border-color: transparent; }
   .ag-root .ag-info > button::before { content: ""; width: 20px; height: 20px; border: 1px solid var(--mc-border-strong); border-radius: 50%; position: absolute; }
