@@ -1294,5 +1294,6 @@
   "{0} design gates blocked": "1 dizajnová brána zablokovaná|{0} dizajnové brány zablokované|{0} dizajnových brán zablokovaných",
   "All design gates passed": "Všetky dizajnové brány prešli",
   "Some design gates are not confirmed": "Niektoré dizajnové brány nie sú potvrdené",
-  "{0} of {1} static · browser checks not run": "{0} z {1} statických · prehliadačové nespustené"
+  "{0} of {1} static · browser checks not run": "{0} z {1} statických · prehliadačové nespustené",
+  " - sections": " – sekcie"
 }

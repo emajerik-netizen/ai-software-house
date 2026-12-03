@@ -405,7 +405,17 @@ html[data-group="tvorba"] .mc-proj { display: none; }
 }
 @media (max-width: 720px) { .mc-kpis.c5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mc-working { grid-template-columns: minmax(0, 1fr); } .mc-gates { grid-template-columns: repeat(4, 1fr); row-gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { .mc-kpi, .mc-hc, .mc-gate .cc, .mc-drawer, .mc-bar > i { transition: none !important; animation: none !important; } }
+/* F6: tab strip of an entry (links between routes). Neutral underline - the accent stays reserved for the active menu entry / primary action. */
+.mc-subnav { display: flex; gap: 16px; margin: 0 0 16px; border-bottom: 1px solid var(--mc-border); overflow-x: auto; scrollbar-width: none; }
+.mc-subnav::-webkit-scrollbar { display: none; }
+.mc-subnav a { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 2px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--mc-text-2); font-size: .8125rem; text-decoration: none; white-space: nowrap; }
+.mc-subnav a:hover { color: var(--mc-text); }
+.mc-subnav a[aria-current="page"] { color: var(--mc-text); font-weight: 600; border-bottom-color: var(--mc-text); }
+.mc-subnav a:focus-visible { outline: 2px solid var(--mc-text); outline-offset: -2px; border-radius: 4px; }
+@media (max-width: 1100px) { .mc-subnav { -webkit-mask-image: linear-gradient(90deg, black calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, black calc(100% - 24px), transparent); padding-right: 24px; } }
+@media (max-width: 720px) { .mc-subnav a { min-height: 44px; } }
 @media (forced-colors: active) {
+  .mc-subnav a[aria-current="page"] { border-bottom-color: Highlight; }
   .mc-tag, .mc-card, .mc-wk, .mc-hc, .mc-gate .cc, .mc-drawer, .mc-legend, .mc-kc, .mc-mcmp > div, .mc-ring { border: 1px solid CanvasText; }
   .mc-kpi.hot, .mc-kpi.bad { border: 2px solid CanvasText; box-shadow: none; }
   .mc-gate::before { background: CanvasText; } .mc-gate.n .cc { border-style: dashed; } .mc-gate.r .cc { border-width: 3px; box-shadow: none; }

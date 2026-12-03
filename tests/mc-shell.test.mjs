@@ -198,3 +198,50 @@ test('Wave 3: icon rail at <= 1100 px with the toggle kept, neutral toggle / seg
   assert.match(css, /\.mc-adv\[aria-pressed="true"\] \.mc-sw \{ background: var\(--mc-text-2\)/); assert.match(css, /\.mc-dh \.mc-ib, \.mc-detail-h \.mc-ib \{ flex: none; min-width: 40px; \}/);
   assert.match(js, /T\(' other alerts'\)/); assert.match(js, /refs\.bell\.setAttribute\('title', lbl\)/); assert.match(js, /a\.prefetch\(\)/);
 });
+
+// ---- F6: menu entries + tab strips (pure helpers of nav-model.js) ----
+test('F6 nav: every tabOf points at an entry (no tabOf itself) of the same group; menu() = 12 entries with Prehlad items, 8 without; order and routes unchanged', () => {
+  const groups = NAV.build(T);
+  for (const g of groups) for (const it of g.items) if (it.tabOf) { const e = g.items.find((x) => x.id === it.tabOf); assert.ok(e && !e.tabOf, g.id + '/' + it.id); }
+  const all = () => true, cc = (it) => it.host !== 'prehlad';
+  const count = (m) => m.reduce((n, g) => n + g.entries.length, 0);
+  assert.equal(count(NAV.menu(groups, all)), 12);
+  assert.equal(count(NAV.menu(groups, cc)), 8);
+  const m = NAV.menu(groups, all);
+  assert.deepEqual([...m.map((g) => g.entries.length)], [4, 4, 2, 1, 1]);
+  const an = m.find((g) => g.id === 'analytika').entries[0];
+  assert.equal(an.label, 'Analytics'); assert.equal(an.icon, 'bars'); assert.equal(an.single, false);
+  assert.deepEqual([...an.members.map((x) => x.route)], ['analytika/spotreba', 'analytika/tokeny', 'analytika/uspora', 'analytika/efektivita', 'analytika/kvalita', 'analytika/graphify', 'analytika/pomocnici']);
+  assert.equal(NAV.table(T).byRoute['ai/ulohy'].sub, 'ulohy', 'route / sub of moved items are unchanged');
+});
+
+test('F6 nav: tabsFor() - Usage has 6 Control Center tabs (7 with helpers), Live agents = live + tasks + sessions, no strip below 2 visible tabs', () => {
+  const groups = NAV.build(T);
+  const t = NAV.tabsFor('analytika/tokeny', groups, (it) => it.host !== 'prehlad');
+  assert.equal(t.entryRoute, 'analytika/spotreba'); assert.equal(t.tabs.length, 6);
+  assert.deepEqual([...t.tabs.filter((x) => x.current).map((x) => x.route)], ['analytika/tokeny']);
+  assert.equal(NAV.tabsFor('analytika/tokeny', groups, () => true).tabs.length, 7);
+  assert.deepEqual([...NAV.tabsFor('ai/ulohy', groups, () => true).tabs.map((x) => x.route)], ['ai/live', 'ai/ulohy', 'ai/sessions']);
+  assert.equal(NAV.tabsFor('ai/org', groups, () => true), null);
+  assert.equal(NAV.tabsFor('nope/x', groups, () => true), null);
+  // simple mode: only the simple items are visible -> single member, no strip
+  const simple = (it) => it.host !== 'prehlad' && it.simple === true;
+  assert.equal(NAV.tabsFor('ai/ulohy', groups, simple), null);
+});
+
+test('F6 nav: simple mode looks as before - Live entry becomes Tasks (href ai/ulohy), Usage stays Usage; empty groups vanish; entryOf() maps every route', () => {
+  const groups = NAV.build(T), simple = (it) => it.host !== 'prehlad' && it.simple === true;
+  const m = NAV.menu(groups, simple), flat = m.flatMap((g) => g.entries);
+  const live = flat.find((e) => e.entryRoute === 'ai/live');
+  assert.equal(live.single, true); assert.equal(live.label, 'Tasks'); assert.equal(live.href, 'ai/ulohy'); assert.equal(live.icon, 'tasks');
+  assert.equal(flat.find((e) => e.entryRoute === 'analytika/spotreba').label, 'Usage');
+  assert.deepEqual([...NAV.menu(groups, (it) => it.id === 'prehlad' && it.host === 'both').map((g) => g.id)], ['ai']);
+  assert.equal(NAV.entryOf('ai/ulohy', groups), 'ai/live'); assert.equal(NAV.entryOf('ai/live', groups), 'ai/live');
+  assert.equal(NAV.entryOf('system/advisor', groups), 'system/nastavenia'); assert.equal(NAV.entryOf('praca/historia', groups), 'praca/appky');
+  assert.equal(NAV.entryOf('tvorba/dizajn/porovnanie', groups), 'tvorba/dizajn'); assert.equal(NAV.entryOf('x/y', groups), null);
+  for (const g of groups) for (const it of g.items) assert.ok(NAV.entryOf(g.id + '/' + it.id, groups), it.id);
+});
+
+test('F6: shell.js and nav-model.js are syntactically valid scripts', () => {
+  for (const f of ['dashboard/shell.js', 'dashboard/mc/nav-model.js']) assert.doesNotThrow(() => new vm.Script(read(f), { filename: f }), f);
+});
