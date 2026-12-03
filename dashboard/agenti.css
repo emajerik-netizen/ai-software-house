@@ -630,3 +630,6 @@ i.ag-m-opus { background: var(--mc-model-opus); } i.ag-m-sonnet { background: va
 .ag-root .ag-info > button::before { top: 50%; left: 50%; transform: translate(-50%, -50%); }
 .ag-feed-b .ag-feed-who { margin-right: 6px; }
 .ag-feed-b .ag-feed-st { gap: 5px; }
+/* design sets row of the Previews tab (reuses the screen tiles) */
+.pv-sets > p { margin: 0 0 8px; }
+.pv-setrow { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }

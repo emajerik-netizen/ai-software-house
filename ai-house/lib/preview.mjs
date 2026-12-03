@@ -33,6 +33,9 @@ export const KINDS = ['mockup-html', 'mockup-image', 'screenshot'];
 export const ARTIFACTS = ['concept', 'wireframe', 'mockup', 'tokens', 'brand'];
 export const CAPTURE_ONLY_ARTIFACTS = ['screenshot', 'diff'];
 const DIRECTION_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const SET_RE = /^[a-z0-9][a-z0-9-]{0,39}$/; // design set id (one design round / Claude session of an app)
+// default set of a session: 's-' + first 8 alphanumerics of the session id (null without a usable session id)
+export function defaultSetOf(session) { const a = String(session || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8); return a ? 's-' + a : null; }
 export const STATUSES = ['draft', 'in-review', 'approved', 'changes-requested', 'rejected'];
 export const THEMES = ['light', 'dark'];
 export const FRAMES = ['phone', 'tablet', 'desktop'];
@@ -348,7 +351,7 @@ function openDesignApproval(productId, m, requestedBy) {
   return M.approvalRequest({ kind: 'design', title: clean(`Preview ${m.id}: ${m.title}`, 150), reason: clean(`Owner review of the app preview "${m.title}" (screen ${m.screen}, iteration ${m.iteration}).`, 500), benefit: 'The design is confirmed before the app is built around it.', risks: 'This is a mockup, not the real app.', requestedBy: requestedBy || 'preview', subject: { productId, previewId: m.id, rev: m.sha256 } }).id;
 }
 
-// previewAdd({ productId, file | buf+filename, screen, title, note, supersedes, themes, frames, review, claimedBy, kind, recId, nonce })
+// previewAdd({ productId, file | buf+filename, set, setLabel, session, screen, title, note, supersedes, themes, frames, review, claimedBy, kind, recId, nonce })
 //   -> { manifest, warnings, recId, nonce, record?, chainError? }. Throws PreviewError { code: SANITIZER, errors } when the mockup is refused.
 // `kind: 'screenshot'` is refused here: screenshots come only from the visual capture of slice P2. A `supersedes` always opens a NEW design approval.
 export function previewAdd(o = {}) {
@@ -373,12 +376,17 @@ export function previewAdd(o = {}) {
   const sha = sha256(buf); const claimedBy = clean(o.claimedBy, 60) || null; const note = clean(o.note, 300) || null;
   const supersedes = o.supersedes ? String(o.supersedes) : null;
   if (supersedes && !PREVIEW_ID_RE.test(supersedes)) throw perr('INVALID_ID', 'invalid preview id', { id: clean(supersedes, 20) });
+  const setIn = o.set == null || o.set === '' ? null : String(o.set).trim().toLowerCase();
+  if (setIn && !SET_RE.test(setIn)) throw perr('INVALID_SET', 'invalid design set (lowercase letters, digits, hyphen, max 40)', { value: clean(setIn, 40) });
+  const session = clean(o.session, 64) || null; const setLabelIn = clean(o.setLabel, 60) || null;
   let made;
   S.withProductLock(productId, () => {
     const entries = dirEntries(productId);
     const existing = listPreviews(productId);
     if (entries.length - existing.filter((p) => CAPTURE_ONLY_ARTIFACTS.includes(p.artifact)).length >= MAX_PREVIEWS) throw perr('LIMIT_PREVIEWS', 'too many previews for this product', { max: MAX_PREVIEWS });
-    const dup = existing.find((p) => p.sha256 === sha && p.screen === screen); if (dup) throw perr('DUPLICATE', 'an identical preview already exists', { id: dup.id });
+    const prevOf = supersedes ? existing.find((p) => p.id === supersedes) : null;
+    const setId = setIn || (prevOf ? prevOf.set || null : null) || defaultSetOf(session); const setLabel = setLabelIn || (prevOf && !setIn && prevOf.set === setId ? prevOf.setLabel || null : null);
+    const dup = existing.find((p) => p.sha256 === sha && p.screen === screen && (p.set || null) === setId); if (dup) throw perr('DUPLICATE', 'an identical preview already exists', { id: dup.id });
     let iteration = 1; let prev = null;
     if (supersedes) {
       prev = existing.find((p) => p.id === supersedes); if (!prev) throw perr('NOT_FOUND', 'preview does not exist', { id: supersedes }, 404);
@@ -392,7 +400,7 @@ export function previewAdd(o = {}) {
       const fileName = 'preview.' + ft.ext;
       writeFileSync(join(dir, fileName), buf, { flag: 'wx', mode: 0o600 });
       const manifest = { id: 'p-' + nnn, product: productId, title, screen, iteration, supersedes, version: product.version ?? null, kind: ft.kind, file: fileName, sha256: sha, bytes: buf.length,
-        author: null, claimedBy, ts: new Date().toISOString(), status: 'draft', ...(artifact ? { artifact } : {}), ...(direction ? { direction } : {}), note, approvalId: null, themes, frames,
+        author: null, claimedBy, ts: new Date().toISOString(), status: 'draft', ...(artifact ? { artifact } : {}), ...(direction ? { direction } : {}), ...(setId ? { set: setId } : {}), ...(setId && setLabel ? { setLabel } : {}), ...(session ? { session } : {}), note, approvalId: null, themes, frames,
         provenance: { tool: 'house.mjs preview add', source: clean(basename(String(filename)), 80), sanitizer: 1, warnings: sx.warnings.length } };
       if (o.review || supersedes) { manifest.approvalId = openDesignApproval(productId, manifest, claimedBy); manifest.status = 'in-review'; }
       S.writeAtomic(join(dir, 'manifest.json'), manifest);
@@ -401,7 +409,7 @@ export function previewAdd(o = {}) {
     } catch (e) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } throw e; }
   });
   const res = { manifest: made, warnings: sx.warnings, recId: o.recId, nonce: o.nonce };
-  try { const r = S.appendRecord(productId, { type: 'preview.added', writer: 'cli', previewId: made.id, kind: made.kind, screen: made.screen, iteration: made.iteration, sha256: made.sha256, bytes: made.bytes, approvalId: made.approvalId, claimedBy, ...(made.artifact ? { artifact: made.artifact } : {}), ...(made.direction ? { direction: made.direction } : {}) }, { recId: o.recId, nonce: o.nonce }); Object.assign(res, { recId: r.recId, nonce: r.nonce, record: r.record }); }
+  try { const r = S.appendRecord(productId, { type: 'preview.added', writer: 'cli', previewId: made.id, kind: made.kind, screen: made.screen, iteration: made.iteration, sha256: made.sha256, bytes: made.bytes, approvalId: made.approvalId, claimedBy, ...(made.artifact ? { artifact: made.artifact } : {}), ...(made.direction ? { direction: made.direction } : {}), ...(made.set ? { set: made.set } : {}) }, { recId: o.recId, nonce: o.nonce }); Object.assign(res, { recId: r.recId, nonce: r.nonce, record: r.record }); }
   catch (e) { if (!(e instanceof S.StoreError)) throw e; res.chainError = e.code; }
   return res;
 }

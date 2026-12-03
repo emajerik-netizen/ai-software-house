@@ -213,33 +213,57 @@ function safeErr(e) {
   return e;
 }
 const clip = (v, n) => (v == null ? null : String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n));
+const s8 = (v) => String(v).replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || null; // the short session id shown to the owner (the same 8 characters the default set id uses)
 const slim = (m) => ({ id: m.id, title: clip(m.title, 120), screen: clip(m.screen, 40), iteration: Number(m.iteration) || 1, supersedes: m.supersedes || null, kind: m.kind, status: m.status, ts: m.ts, note: clip(m.note, 300),
-  themes: Array.isArray(m.themes) ? m.themes : ['light'], frames: Array.isArray(m.frames) ? m.frames : ['phone', 'tablet', 'desktop'], claimedBy: clip(m.claimedBy, 60), approvalId: m.approvalId || null, version: m.version || 1,
+  themes: Array.isArray(m.themes) ? m.themes : ['light'], frames: Array.isArray(m.frames) ? m.frames : ['phone', 'tablet', 'desktop'], claimedBy: clip(m.claimedBy, 60), set: m.set ? clip(m.set, 40) : null, setLabel: m.set && m.setLabel ? clip(m.setLabel, 60) : null, session: m.session ? s8(m.session) : null, approvalId: m.approvalId || null, version: m.version || 1,
   review: m.review ? { verdict: m.review.verdict, comment: clip(m.review.comment, 300), at: m.review.at, via: m.review.via } : null });
 function group(list) { // newest first, grouped by screen (the screen with the newest preview first)
   const rows = list.slice().sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : (Number(b.id.slice(2)) - Number(a.id.slice(2)))));
   const map = new Map(); for (const m of rows) { const k = m.screen || ''; if (!map.has(k)) map.set(k, []); map.get(k).push(slim(m)); }
   return [...map].map(([screen, items]) => ({ screen, items }));
 }
+// design sets of one product (one design round / Claude session each), newest first. set null = older designs made before sets existed.
+function setsOf(list) {
+  const map = new Map();
+  for (const m of list) {
+    const k = m.set || null; let s = map.get(k);
+    if (!s) { s = { id: k, label: null, count: 0, pending: 0, latest: '', session8: null }; map.set(k, s); }
+    s.count++; if (m.status === 'in-review') s.pending++;
+    if (m.ts > s.latest) s.latest = m.ts;
+    if (!s.label && m.setLabel) s.label = clip(m.setLabel, 60);
+    if (!s.session8 && m.session) s.session8 = s8(m.session);
+  }
+  return [...map.values()].sort((a, b) => (a.latest < b.latest ? 1 : a.latest > b.latest ? -1 : 0));
+}
+function pickSet(sets, want) {
+  if (want === '_none') return sets.find((s) => s.id === null) ? null : (sets[0] ? sets[0].id : null);
+  return sets.find((s) => s.id === want) ? want : (sets[0] ? sets[0].id : null);
+}
+function inSet(list, setId) { return list.filter((m) => (m.set || null) === setId); }
+function productBody(list, wantSet) {
+  const sets = setsOf(list); const set = pickSet(sets, wantSet);
+  return { sets, set, screens: group(inSet(list, set)) };
+}
 export async function previewsData(params) {
   const want = String((params && params.get && params.get('product')) || '');
+  const wantSet = String((params && params.get && params.get('set')) || '');
   if (DEMO) {
     const all = DEMO_DATA.previews; const prods = DEMO_DATA.products.map((p) => { const l = all.filter((x) => x.manifest.product === p.id); return { id: p.id, name: p.name, count: l.length, latest: l.map((x) => x.manifest.ts).sort().pop() }; }).sort((a, b) => (a.latest < b.latest ? 1 : -1));
     const product = prods.find((x) => x.id === want) ? want : prods[0].id;
-    return { available: true, demo: true, products: prods, product, screens: group(all.filter((x) => x.manifest.product === product).map((x) => x.manifest)) };
+    return { available: true, demo: true, products: prods, product, ...productBody(all.filter((x) => x.manifest.product === product).map((x) => x.manifest), wantSet) };
   }
   const P = await pv(), S = await fstore();
-  if (!P || !S) return { available: true, demo: false, products: [], product: null, screens: [] };
+  if (!P || !S) return { available: true, demo: false, products: [], product: null, sets: [], set: null, screens: [] };
   const products = [];
   try {
     for (const e of S.listProducts().slice(0, 100)) {
       try { const l = P.listPreviews(e.id); if (l.length) products.push({ id: e.id, name: clip(e.name, 80), count: l.length, latest: l.map((x) => x.ts).sort().pop() }); } catch { /* one broken product must not hide the others */ }
     }
-  } catch { return { available: true, demo: false, products: [], product: null, screens: [] }; }
+  } catch { return { available: true, demo: false, products: [], product: null, sets: [], set: null, screens: [] }; }
   products.sort((a, b) => (a.latest < b.latest ? 1 : -1));
   const product = products.find((x) => x.id === want) ? want : products[0] ? products[0].id : null;
-  let screens = []; if (product) { try { screens = group(P.listPreviews(product)); } catch { screens = []; } }
-  return { available: true, demo: false, products, product, screens };
+  let body = { sets: [], set: null, screens: [] }; if (product) { try { body = productBody(P.listPreviews(product), wantSet); } catch { body = { sets: [], set: null, screens: [] }; } }
+  return { available: true, demo: false, products, product, ...body };
 }
 
 // ---- tickets

@@ -1,6 +1,6 @@
 // Control Center "Design Studio" workspace (Extension 5 / E3, Mission Control style): design projects, the design team, gates, the Design Quality Score (measured vs AI),
 // findings, the Design Definition of Done and the existing app previews as one sub-view. Read-only: data from GET /api/agents/design and /design-product.
-// Sub-views (route #tvorba/dizajn/<view>, mc/nav-model.js): overview (id "prehlad") · nahlady (the existing preview-view, unchanged) · nalezy · kvalita · porovnanie (compare-view.js, phase V).
+// Sub-views (route #tvorba/dizajn/<view>[/<productId>], mc/nav-model.js; the app is a section of its own: app tabs + the id in the URL): overview (id "prehlad") · nahlady (the existing preview-view, unchanged) · nalezy · kvalita · porovnanie (compare-view.js, phase V).
 // Simple mode = Overview + Previews + Nalezy; Kvalita and Porovnanie only under "the Advanced toggle". Safety: every text from the data is placed with text nodes through h().
 // Honesty: "Measured" (deterministic checks) and "AI assessment - subjective" are never merged into one unlabeled number; missing data is a dash, never 0; the comparison
 // with the real app is compare-view.js (real captures only; demo pictures are labelled as demo data).
@@ -75,7 +75,10 @@
   const stChip = (status) => { const [t, c, i] = stOf(status); return chip(t, c, i); };
 
   // ---- state
-  const S = { list: null, err: '', sel: null, detail: null, detailErr: '', detailDays: 0, view: 'prehlad', busy: false, last: 0, timer: null, subscribed: false, wantPreviews: false, fStatus: 'all', fSev: 'all' };
+  const APP_KEY = 'aih.design.app'; // per browser TAB (sessionStorage, never the shared browser storage): two windows keep two different apps
+  const PID_OK = /^[a-z0-9][a-z0-9-]{0,40}$/;
+  const savedApp = () => { try { const v = sessionStorage.getItem(APP_KEY); return v && PID_OK.test(v) ? v : null; } catch { return null; } };
+  const S = { list: null, err: '', sel: savedApp(), detail: null, detailErr: '', detailDays: 0, view: 'prehlad', busy: false, last: 0, timer: null, subscribed: false, wantPreviews: false, fStatus: 'all', fSev: 'all' };
   const root = h('div', { class: 'ds-root' });
   const headBox = h('div'), tabsBox = h('div'), content = h('div', { class: 'ds-content' });
   const live = h('div', { class: 'mc-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
@@ -123,11 +126,18 @@
   // ---------------------------------------------------------------- header + tabs
   function renderHead() {
     const c = card(); const list = products();
-    const picker = list.length > 1 ? h('label', { class: 'mc-field ds-picker' }, h('span', { class: 'mc-sr' }, T('Design project')), ico('folder'),
-      h('select', { 'aria-label': T('Design project'), onchange: (e) => select(e.target.value) }, list.map((p) => { const o = h('option', { value: p.id }, p.name); if (p.id === S.sel) o.selected = true; return o; }))) : null;
+    const focusApp = document.activeElement && headBox.contains(document.activeElement) ? document.activeElement.getAttribute('data-app') : null;
+    const waiting = (p) => (Array.isArray(p.pending) ? p.pending.length : 0);
+    // every app is a visible section of its own (tabs); with very many apps a select keeps the header usable
+    const picker = list.length > 8 ? h('label', { class: 'mc-field ds-picker' }, h('span', { class: 'mc-sr' }, T('Design project')), ico('folder'),
+      h('select', { 'aria-label': T('Design project'), onchange: (e) => select(e.target.value) }, list.map((p) => { const o = h('option', { value: p.id }, p.name); if (p.id === S.sel) o.selected = true; return o; })))
+      : list.length ? h('div', { class: 'ds-apps', role: 'group', 'aria-label': T('Applications') }, list.map((p) => { const n = waiting(p);
+        return h('button', { type: 'button', class: 'ds-app', 'data-app': p.id, 'aria-pressed': String(p.id === S.sel), onclick: () => { if (p.id !== S.sel) select(p.id); } }, p.id === S.sel ? ico('check', 'sm') : ico('folder', 'sm'), h('span', { class: 'ds-app-n' }, p.name),
+          n ? [h('span', { class: 'ds-badge', 'aria-hidden': 'true' }, String(n)), h('span', { class: 'mc-sr' }, ' (' + TF('{0} waiting for your decision', n) + ')')] : null); })) : null;
     const phase = c ? (PHASES.find((p) => p[0] === c.designPhase) || [0, NA])[1] : null;
     headBox.replaceChildren(h('div', { class: 'mc-page-h' }, h('div', null, h('h1', null, T('Design Studio')),
-      h('p', { class: 'mc-sub' }, c ? c.name + ' · ' + T('Phase') + ': ' + phase : T('Design projects, findings and quality of the design'))), picker));
+      h('p', { class: 'mc-sub' }, c ? c.name + ' · ' + T('Phase') + ': ' + phase : T('Design projects, findings and quality of the design')))), picker && list.length <= 8 ? picker : null, picker && list.length > 8 ? h('div', { class: 'mc-page-h' }, h('div'), picker) : null);
+    if (focusApp) { const n = headBox.querySelector('[data-app="' + CSS.escape(focusApp) + '"]'); if (n) n.focus({ preventScroll: true }); }
   }
   function renderTabs() {
     const focus = document.activeElement && tabsBox.contains(document.activeElement) ? document.activeElement.getAttribute('data-v') : null;
@@ -137,13 +147,22 @@
         id === 'nalezy' && openN ? [h('span', { class: 'ds-badge', 'aria-hidden': 'true' }, String(openN)), h('span', { class: 'mc-sr' }, ' (' + TP('1 open', '{0} open', openN) + ')')] : null))));
     if (focus) { const n = tabsBox.querySelector('[data-v="' + focus + '"]'); if (n) n.focus({ preventScroll: true }); }
   }
+  // The URL carries view AND app (#tvorba/dizajn/<view>/<productId>): a reload or a link opens the same app, another window keeps its own.
+  function syncUrl() {
+    if (!S.sel || !/^#tvorba\/dizajn(\/|$)/.test(location.hash || '')) return;
+    try { sessionStorage.setItem(APP_KEY, S.sel); } catch { /* private mode: the URL still carries the app */ }
+    const to = '#tvorba/dizajn/' + S.view + '/' + S.sel;
+    if (location.hash !== to) { try { history.replaceState(null, '', location.pathname + location.search + to); } catch { /* ignore */ } }
+  }
+  const pinPreview = () => { if (S.sel && window.AIH_PREVIEW && typeof window.AIH_PREVIEW.setProduct === 'function') window.AIH_PREVIEW.setProduct(S.sel, (card() || {}).name); };
   function setView(v, user) {
     if (!visibleViews().some((x) => x[0] === v)) v = 'prehlad';
-    S.view = v;
-    if (user) { try { history.replaceState(null, '', location.pathname + location.search + '#tvorba/dizajn/' + v); } catch { /* ignore */ } live.textContent = T('Showing') + ': ' + (views().find((x) => x[0] === v) || [0, v])[1]; }
+    S.view = v; pinPreview();
+    if (user) { syncUrl(); live.textContent = T('Showing') + ': ' + (views().find((x) => x[0] === v) || [0, v])[1]; }
     renderTabs(); renderContent();
   }
   const openPreview = (pid) => { if (window.AIH_PREVIEW && S.sel) window.AIH_PREVIEW.open(S.sel, pid); setView('nahlady', true); };
+  const setTitle = (x) => (x.set ? x.setLabel || (x.session8 ? T('Session') + ' ' + x.session8 : x.set) : T('Older designs'));
 
   // ---------------------------------------------------------------- Overview
   // M10: a card carries at most ONE colour chip (the open findings); gates, approvals and the phase are plain icon + text rows, the gates as one summary
@@ -226,10 +245,14 @@
   const provChip = () => h('span', { class: 'mc-tag nv' }, ico('file'), T('DESIGN (mockup)')); // NAVRH: purple dashed, never confusable with a real screenshot
   function artifactsBlock(d) {
     const pv = d.previews || { concepts: [], mockups: [] }; const rows = [...pv.concepts.map((x) => ['concept', x]), ...pv.mockups.map((x) => ['mockup', x])];
-    return sec('ds-ar-h', T('Concepts and designs'), h('span', { class: 'mc-why' }, TP('1 item', '{0} items', pv.total || 0)),
-      rows.length ? h('ul', { class: 'ds-list' }, rows.map(([k, x]) => h('li', null, provChip(), h('span', { class: 'ds-txt' }, h('b', null, x.title || NA), ' ', h('span', { class: 'mc-why' }, [k === 'concept' ? T('Concept') : T('Mockup'), x.direction, x.screen].filter(Boolean).join(' · '))),
+    const sk = (x) => x.set || '';
+    const groups = []; for (const r of rows.slice().sort((a, b) => ((b[1].ts || '') < (a[1].ts || '') ? -1 : (b[1].ts || '') > (a[1].ts || '') ? 1 : 0))) { let g = groups.find((y) => y.key === sk(r[1])); if (!g) { g = { key: sk(r[1]), title: setTitle(r[1]), rows: [] }; groups.push(g); } g.rows.push(r); }
+    const li = ([k, x]) => h('li', null, provChip(), h('span', { class: 'ds-txt' }, h('b', null, x.title || NA), ' ', h('span', { class: 'mc-why' }, [k === 'concept' ? T('Concept') : T('Mockup'), x.direction, x.screen].filter(Boolean).join(' · '))),
         x.status ? chip(({ draft: T('Draft'), 'in-review': T('Waiting for your decision'), approved: T('Approved'), 'changes-requested': T('Changes requested'), rejected: T('Rejected') })[x.status] || x.status, x.status === 'approved' ? 'ok' : 'ln') : null,
-        x.id && k === 'mockup' ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(x.id) }, ico('img'), T('Open the preview')) : null))) : empty(T('No concept or design has been added yet.')),
+        x.id && k === 'mockup' ? h('button', { type: 'button', class: 'mc-btn sm', onclick: () => openPreview(x.id) }, ico('img'), T('Open the preview')) : null);
+    const list = groups.length > 1 ? groups.map((g) => h('div', { class: 'ds-setg' }, h('h3', { class: 'ds-h3 ds-seth' }, g.title, ' ', h('span', { class: 'mc-why' }, TP('1 preview', '{0} previews', g.rows.length))), h('ul', { class: 'ds-list' }, g.rows.map(li)))) : h('ul', { class: 'ds-list' }, rows.map(li));
+    return sec('ds-ar-h', T('Concepts and designs'), h('span', { class: 'mc-why' }, TP('1 item', '{0} items', pv.total || 0)),
+      rows.length ? list : empty(T('No concept or design has been added yet.')),
       h('p', { class: 'mc-why ds-pad' }, T('Every image here is a design (mockup), not a screenshot of the real app.')));
   }
   const evQuality = (ev) => { const qs = [...new Set(Object.values(ev.quality || {}).map((x) => QUALITY[x] || NA))]; return qs.length === 1 ? qs[0] : qs.join(' / '); };
@@ -342,7 +365,8 @@
     if (window.AIH_HOST && window.AIH_HOST.afterPaint) window.AIH_HOST.afterPaint();
   }
   function renderAll() { renderHead(); renderTabs(); renderContent(); }
-  function pickDefault() { const l = products(); if (!l.length) { S.sel = null; return; } if (!l.some((x) => x.id === S.sel)) S.sel = l[0].id; }
+  // the selected app changes ONLY when it no longer exists; an auto-refresh never moves it
+  function pickDefault() { const l = products(); if (!l.length) { S.sel = null; return; } if (!l.some((x) => x.id === S.sel)) { const sv = savedApp(); S.sel = l.some((x) => x.id === sv) ? sv : l[0].id; syncUrl(); pinPreview(); } }
   async function loadDetail(quiet) {
     const id = S.sel; if (!id) return; const dd = days();
     try {
@@ -352,9 +376,9 @@
     } catch (e) { if (S.sel === id) { S.detailErr = errText(e); if (!quiet || !S.detail) renderContent(); } }
   }
   function select(id) {
-    S.sel = id; S.detail = S.detail && S.detail.id === id ? S.detail : null; S.detailErr = '';
+    S.sel = id; S.detail = S.detail && S.detail.id === id ? S.detail : null; S.detailErr = ''; syncUrl(); pinPreview();
     const focus = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('data-pid');
-    renderHead(); renderTabs(); renderContent(); loadDetail(false);
+    renderHead(); renderTabs(); renderContent(); loadDetail(false); live.textContent = T('Showing') + ': ' + ((card() || {}).name || id);
     if (focus) { const n = content.querySelector('[data-pid="' + CSS.escape(id) + '"]'); if (n) n.focus({ preventScroll: true }); }
   }
   async function refresh(manual) {
@@ -368,17 +392,21 @@
   }
   function tick() { if (document.hidden || !root.isConnected) return; refresh(false); }
   function viewFromHash() { const m = /^#tvorba\/dizajn\/([a-z-]+)/.exec(location.hash || ''); return m && views().some((x) => x[0] === m[1]) ? m[1] : null; }
+  function appFromHash() { const m = /^#tvorba\/dizajn\/[a-z-]+\/([a-z0-9][a-z0-9-]{0,40})/.exec(location.hash || ''); return m ? m[1] : null; }
   function show() {
     if (!S.subscribed && window.AIH_AGENTI) { S.subscribed = true; window.AIH_AGENTI.subscribe(() => { if (!root.isConnected) return; if (!visibleViews().some((x) => x[0] === S.view)) { setView('prehlad', true); } else { renderTabs(); if (S.view !== 'nahlady') renderContent(); } if (S.detailDays && S.detailDays !== days()) loadDetail(false); }); }
     const hv = viewFromHash(); let v = hv || (S.wantPreviews ? 'nahlady' : S.view); S.wantPreviews = false;
     const target = views().find((x) => x[0] === v);
     if (target && !target[2] && !expert()) { if (hv && window.AIH_AGENTI) window.AIH_AGENTI.setExpert(true, true); else v = 'prehlad'; } // a deep link to an advanced sub-view reveals the advanced mode, as the shell does for views
-    S.view = v; renderAll();
+    S.view = v;
+    const ha = appFromHash(); if (ha && ha !== S.sel) { S.sel = ha; S.detail = null; S.detailErr = ''; } // the URL is the truth of this window
+    if (S.list) pickDefault(); // an unknown app in the link falls back to a real one
+    pinPreview(); syncUrl(); renderAll();
     if (Date.now() - S.last > 4000 || !S.list) refresh(false); else if (S.sel && (!S.detail || S.detail.id !== S.sel || S.detailDays !== days())) loadDetail(false);
     return [root];
   }
   // "Open the preview" from the Approvals tab (preview-view.js `open`) lands on the Previews sub-view, as the old tab did
-  if (window.AIH_PREVIEW && typeof window.AIH_PREVIEW.open === 'function') { const o = window.AIH_PREVIEW.open; window.AIH_PREVIEW.open = (...a) => { S.wantPreviews = true; return o.apply(window.AIH_PREVIEW, a); }; }
+  if (window.AIH_PREVIEW && typeof window.AIH_PREVIEW.open === 'function') { const o = window.AIH_PREVIEW.open; window.AIH_PREVIEW.open = (...a) => { S.wantPreviews = true; if (a[0] && PID_OK.test(String(a[0]))) { S.sel = String(a[0]); S.detail = null; S.detailErr = ''; try { sessionStorage.setItem(APP_KEY, S.sel); } catch { /* ignore */ } } return o.apply(window.AIH_PREVIEW, a); }; }
   if (window.AIH_VIEWS) window.AIH_VIEWS.nahlad = { show };
   S.timer = setInterval(tick, 20000);
   window.AIH_DESIGN = { root, refresh: () => refresh(true) };

@@ -245,3 +245,11 @@ test('F6 nav: simple mode looks as before - Live entry becomes Tasks (href ai/ul
 test('F6: shell.js and nav-model.js are syntactically valid scripts', () => {
   for (const f of ['dashboard/shell.js', 'dashboard/mc/nav-model.js']) assert.doesNotThrow(() => new vm.Script(read(f), { filename: f }), f);
 });
+
+test('resolve(): the Design Studio route may carry the app as a 4th part (#tvorba/dizajn/<view>/<productId>) and stays canonical', () => {
+  const tbl = NAV.table(T);
+  assert.deepEqual({ ...NAV.resolve({ hash: '#tvorba/dizajn/nahlady/prd-0123abcd', search: '' }, tbl) }, { route: 'tvorba/dizajn', view: 'nahlady', redirected: false });
+  assert.equal(NAV.redirect({ hash: '#tvorba/dizajn/nahlady/prd-0123abcd', search: '' }), null);
+  assert.equal(NAV.resolve({ hash: '#tvorba/dizajn/nahlady', search: '' }, tbl).redirected, false, 'the old 3-part link keeps working');
+  assert.equal(NAV.resolve({ hash: '#tvorba/dizajn/nahlady/UPPER', search: '' }, tbl).route, NAV.DEFAULT_ROUTE, 'a malformed 4th part is not canonical');
+});

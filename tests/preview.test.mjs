@@ -327,3 +327,47 @@ test('i18n: preview.en.json and preview.sk.json have the same keys and {placehol
   assert.equal(t('preview.list.none', {}, 'sk'), 'Zatiaľ žiadne náhľady.');
   const pt = readFileSync(join(REPO, 'ai-house', 'lib', 'preview.mjs'), 'utf8'); assert.ok(!/\b(opus|sonnet|haiku|fable)\b/i.test(pt), 'no model names in the module');
 });
+
+// ---------------------------------------------------------------- design sets (Design Studio sections): set / setLabel / session on the manifest
+const V = (k) => GOOD.replace('Row</td>', 'Row ' + k + '</td>');
+test('design sets: --set / session default / label, per-(set, screen) duplicate check, supersedes inherits, old manifests stay valid', () => {
+  const p = init();
+  // no set, no session -> no set field at all (old format)
+  const a = add(p.id, GOOD, { screen: 'home' }).manifest; assert.equal('set' in a, false); assert.equal('session' in a, false);
+  assert.equal(P.defaultSetOf(undefined), null); assert.equal(P.defaultSetOf('A1b2-C3d4-ffff'), 's-a1b2c3d4'); assert.equal(P.defaultSetOf('--'), null);
+  // session only -> default set "s-" + 8 alphanumerics, lowercased
+  const b = add(p.id, V('1'), { screen: 'home', session: 'ABCD-1234-zzzz' }).manifest; assert.equal(b.set, 's-abcd1234'); assert.equal(b.session, 'ABCD-1234-zzzz'); assert.equal('setLabel' in b, false);
+  // explicit set + label (label is cleaned and capped)
+  const c = add(p.id, V('2'), { screen: 'home', set: 'round-2', setLabel: ' Round\n2 ' + 'x'.repeat(100), session: 'ABCD-1234' }).manifest;
+  assert.equal(c.set, 'round-2'); assert.ok(c.setLabel.length <= 60 && !c.setLabel.includes('\n')); assert.equal(c.session, 'ABCD-1234');
+  // the same file on the same screen is a duplicate only inside ONE set
+  assert.throws(() => add(p.id, V('2'), { screen: 'home', set: 'round-2' }), (e) => e.code === 'DUPLICATE');
+  const d = add(p.id, V('2'), { screen: 'home', set: 'round-3' }).manifest; assert.equal(d.set, 'round-3');
+  // validation
+  for (const bad of ['Round 2', '-x', 'a'.repeat(41), 'ä']) assert.throws(() => add(p.id, V('v'), { screen: 'home', set: bad }), (e) => e.code === 'INVALID_SET', bad);
+  // supersedes without --set inherits set + label of the superseded preview; an explicit --set wins
+  const e = add(p.id, V('3'), { screen: 'home', supersedes: c.id }).manifest; assert.equal(e.set, 'round-2'); assert.equal(e.setLabel, c.setLabel); assert.equal(e.iteration, 2);
+  const f = add(p.id, V('4'), { screen: 'home', supersedes: c.id, set: 'round-9' }).manifest; assert.equal(f.set, 'round-9');
+  // supersedes beats the session default
+  const g = add(p.id, V('5'), { screen: 'home', supersedes: c.id, session: 'OTHER-SESSION' }).manifest; assert.equal(g.set, 'round-2');
+  // the chain record carries `set` only when present; the old record format is unchanged
+  const rb = add(p.id, V('6'), { screen: 'about', session: 'ABCD-1234' }); assert.equal(rb.record.set, 's-abcd1234');
+  const ra = add(p.id, V('7'), { screen: 'about2' }); assert.equal('set' in ra.record, false);
+  // the old manifest (no set) is still listed and treated as "no set"
+  assert.equal(P.listPreviews(p.id).find((x) => x.id === a.id).set ?? null, null);
+});
+
+test('design sets: CLI flags --set / --set-label, session id from the environment, INVALID_SET text in en + sk, usage mentions the flags', () => {
+  const p = init(); const f = join(HOME, 'cli-set.html'); writeFileSync(f, GOOD);
+  const env = { AI_HOUSE_ROOT: AIH, CLAUDE_CODE_SESSION_ID: 'Sess-9876-xyz' };
+  rmSync(join(AIH, 'config.json'), { force: true });
+  let r = run(HOUSE, ['preview', 'add', f, '--product', p.id, '--screen', 's1', '--title', 't'], { home: HOME, env }); assert.equal(r.code, 0, r.err);
+  assert.equal(P.listPreviews(p.id)[0].set, 's-sess9876');
+  writeFileSync(f, V('x'));
+  r = run(HOUSE, ['preview', 'add', f, '--product', p.id, '--screen', 's1', '--title', 't', '--set', 'kolo-2', '--set-label', 'Kolo 2'], { home: HOME, env }); assert.equal(r.code, 0, r.err);
+  const m = P.listPreviews(p.id).find((x) => x.set === 'kolo-2'); assert.equal(m.setLabel, 'Kolo 2'); assert.equal(m.session, 'Sess-9876-xyz');
+  writeFileSync(f, V('y'));
+  r = run(HOUSE, ['preview', 'add', f, '--product', p.id, '--screen', 's1', '--title', 't', '--set', 'Bad Set'], { home: HOME, env }); assert.equal(r.code, 1); assert.match(r.err, /design set id/);
+  for (const l of ['en', 'sk']) { assert.notEqual(t('preview.err.INVALID_SET', {}, l), 'preview.err.INVALID_SET'); assert.match(t('preview.usage', {}, l), /--set <slug>/); assert.match(t('preview.usage', {}, l), /--set-label/); }
+  assert.match(t('preview.err.INVALID_SET', {}, 'sk'), /sady/);
+});

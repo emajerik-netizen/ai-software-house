@@ -2,7 +2,7 @@
 // Pure data + pure functions, no DOM. Labels are English keys (translated by the host with its T()); routes are `#<group>/<view>`.
 //   host: 'both' = rendered by the Control Center AND the companion overview app; 'prehlad' = the overview app only (the Control Center does not render it - flagged for the later port).
 //   simple: true = visible in simple mode; 'pending' = simple mode shows it only while approvals are pending; falsy = "Pre pokrocilych" only.
-//   views: sub-views of one item (the Design Studio tabs): the third part of the route `#tvorba/dizajn/<view>`; simple: true = also in simple mode, else "Pre pokrocilych".
+//   views: sub-views of one item (the Design Studio tabs): the third part of the route `#tvorba/dizajn/<view>[/<productId>]`; simple: true = also in simple mode, else "Pre pokrocilych".
 //   tabOf: '<id of an entry item in the same group>' = this item is a tab of that entry (one level only): it has no menu item of its own, the entry's page shows a tab strip. menuLabel / menuIcon (on an entry) = menu text/icon when it differs from the entry's own.
 //   needs: 'factory' = hidden until the host registers a view for it (Tovaren appears with the factory view, E4 / D1').
 (function () {
@@ -63,7 +63,7 @@
   // legacy locations -> canonical route. `loc` = { hash, search } as in location.hash / location.search.
   const OLD_HASH = { agenti: 'ai/prehlad', ai: 'ai/prehlad', kalendar: 'praca/kalendar', kroky: 'praca/kroky', appky: 'praca/appky', historia: 'praca/historia', odkazy: 'praca/odkazy', prehlad: 'praca/prehlad', pomocnici: 'analytika/pomocnici' };
   const OLD_SUB = { prehlad: 'ai/prehlad', live: 'ai/live', org: 'ai/org', ulohy: 'ai/ulohy', sessions: 'ai/sessions', schvalenia: 'ai/schvalenia', nahlad: 'tvorba/dizajn', preview: 'tvorba/dizajn', tokeny: 'analytika/tokeny', spotreba: 'analytika/spotreba', uspora: 'analytika/uspora', efektivita: 'analytika/efektivita', graphify: 'analytika/graphify', kvalita: 'analytika/kvalita', nastavenia: 'system/nastavenia', fable: 'system/advisor' };
-  const ROUTE_RE = /^[a-z]+\/[a-z-]+(\/[a-z-]+)?$/;
+  const ROUTE_RE = /^[a-z]+\/[a-z-]+(\/[a-z-]+(\/[a-z0-9][a-z0-9-]{0,40})?)?$/; // 4th part (optional): the app of the Design Studio, #tvorba/dizajn/<view>/<productId>
   // Returns { route, from } for a legacy URL, or null when `loc` is already canonical / empty / a companion-app deep link (#app=<folder>&tab=...).
   function redirect(loc) {
     const hash = String((loc && loc.hash) || '').replace(/^#/, '');

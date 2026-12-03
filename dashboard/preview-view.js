@@ -5,6 +5,7 @@
   'use strict';
   const T = (s) => { const d = window.AIH_I18N; return (d && Object.hasOwn(d, s) && d[s]) || s; };
   const TF = (key, ...a) => T(key).replace(/\{(\d)\}/g, (_, i) => a[Number(i)]);
+  const TP = (one, many, n) => { const d = window.AIH_I18N; const fill = (s) => s.replace(/\{0\}/g, n); if (window.AIH_LANG === 'sk' && d && typeof d[many] === 'string' && d[many].includes('|')) { const [f1, f2, f5] = d[many].split('|'); return fill(n === 1 ? f1 : n >= 2 && n <= 4 ? f2 : f5); } return fill(n === 1 ? one : many); };
   const token = () => (document.querySelector('meta[name="aih-token"]') || {}).content || '';
   const DIM = { phone: [390, 844], tablet: [820, 1180], desktop: [1280, 800] };
   const FRAME_LABEL = { phone: T('Phone'), tablet: T('Tablet'), desktop: T('Desktop') };
@@ -27,10 +28,10 @@
   };
   const ico = (n) => (window.AIH_ICON ? window.AIH_ICON(n, 'sm') : null);
   const dashDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
-  const S = { loaded: false, loading: false, err: '', data: null, sel: null, theme: dashDark() ? 'dark' : 'light', frame: null, stopped: false, stageKey: '', seq: 0, ro: null, pending: null, comment: '', formErr: '', busy: false, result: '', lastFetch: 0, want: null };
+  const S = { loaded: false, loading: false, err: '', data: null, sel: null, theme: dashDark() ? 'dark' : 'light', frame: null, stopped: false, stageKey: '', seq: 0, ro: null, pending: null, comment: '', formErr: '', busy: false, result: '', lastFetch: 0, want: null, pin: null, pinName: '', dataFor: undefined, setWant: null, fseq: 0 };
   const root = h('div', { class: 'pv-root' });
-  const pickerBox = h('div'), listBox = h('div'), stageBox = h('div'), infoBox = h('div');
-  root.append(h('h2', { class: 'pv-h2' }, T('Previews')), pickerBox, listBox, stageBox, infoBox);
+  const pickerBox = h('div'), setsBox = h('div'), listBox = h('div'), stageBox = h('div'), infoBox = h('div');
+  root.append(h('h2', { class: 'pv-h2' }, T('Previews')), pickerBox, setsBox, listBox, stageBox, infoBox);
 
   async function api(path, body) {
     const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AIH-Token': token() }, body: JSON.stringify(body) } : { headers: { 'X-AIH-Token': token() }, cache: 'no-store' };
@@ -42,32 +43,56 @@
   const cur = () => items().find((x) => x.id === S.sel) || null;
   const frames = (it) => (it && it.frames && it.frames.length ? it.frames.filter((f) => DIM[f]) : Object.keys(DIM));
 
+  // Data of ONE product (the studio's selected app, S.pin) and ONE design set (S.setWant: null = newest, '_none' = older designs without a set).
   async function fetchData(product, quiet) {
-    S.loading = true; S.lastFetch = Date.now();
+    if (S.pin) product = S.pin; // a pinned view never asks for another app
+    S.loading = true; S.lastFetch = Date.now(); S.dataFor = product || null; const my = ++S.fseq;
     try {
-      const j = await api('previews' + (product ? '?product=' + encodeURIComponent(product) : ''));
+      const j = await api('previews' + (product ? '?product=' + encodeURIComponent(product) + (S.setWant ? '&set=' + encodeURIComponent(S.setWant) : '') : ''));
+      if (my !== S.fseq) return; // a newer request (another app / set) is on its way: never paint an old answer
+      if (S.pin && j.product !== S.pin) { j.products = j.products || []; j.product = null; j.sets = []; j.screens = []; } // the app has no previews: never show another app instead
+      // pin the shown set: a new session adding designs does not move the view
+      else S.setWant = j.set === null ? (j.sets && j.sets.length ? '_none' : null) : j.set;
       const changed = JSON.stringify(j) !== JSON.stringify(S.data);
       S.data = j; S.err = ''; S.loaded = true;
       const all = items();
       if (S.want && S.want.product === j.product && all.some((x) => x.id === S.want.preview)) { S.sel = S.want.preview; S.want = null; }
       else if (!all.some((x) => x.id === S.sel)) S.sel = all.length ? j.screens[0].items[0].id : null;
+      if (S.want && S.want.product === j.product && !all.some((x) => x.id === S.want.preview)) { // the preview may live in another design set of the app
+        const tried = S.want.tried || (S.want.tried = [j.set === null ? '_none' : j.set]);
+        const next = (j.sets || []).map((x) => (x.id === null ? '_none' : x.id)).find((x) => !tried.includes(x));
+        if (next) { tried.push(next); S.setWant = next; S.loading = false; return fetchData(product, true); }
+      }
       if (S.want && (product || null) === S.want.product) S.want = null; // asked once; never loop when it is gone
       if (!changed && quiet) { S.loading = false; return; }
-    } catch (e) { if (!quiet || !S.loaded) S.err = e && e.status ? T('The Control Center answered with an error') + ' (HTTP ' + e.status + ')' : T('Could not reach the Control Center'); }
+    } catch (e) { if (my !== S.fseq) return; if (!quiet || !S.loaded) S.err = e && e.status ? T('The Control Center answered with an error') + ' (HTTP ' + e.status + ')' : T('Could not reach the Control Center'); }
     S.loading = false; renderAll(false);
   }
 
   function renderPicker() {
-    const d = S.data; if (!d || !d.products.length) { pickerBox.replaceChildren(); return; }
+    const d = S.data; if (!d || (!d.products.length && !S.pin)) { pickerBox.replaceChildren(); return; }
     const it = cur(); const fr = frames(it); if (!fr.includes(S.frame)) S.frame = fr.includes('phone') ? 'phone' : fr[0];
     const seg = (label, opts, val, pick) => { const why = opts.some((o) => o[2]); return h('div', { class: 'pv-ctl' }, h('small', null, label), h('div', { class: 'seg', role: 'group', 'aria-label': label }, opts.map(([v, l, dis]) => h('button', { type: 'button', 'aria-pressed': String(val === v), 'aria-disabled': dis ? 'true' : null, 'aria-describedby': dis ? 'pv-why-' + opts[0][0] : null, class: dis ? 'pv-dis' : null, onclick: () => { if (!dis) pick(v); } }, val === v ? ico('check') : null, l))), why ? h('small', { class: 'mc-why', id: 'pv-why-' + opts[0][0] }, T('This version of the mockup does not exist.')) : null); };
     pickerBox.replaceChildren(h('div', { class: 'glass ag-card pv-bar' },
-      d.products.length > 1 ? h('label', { class: 'ag-f pv-prod' }, h('span', null, T('Product')), h('select', { onchange: (e) => { S.sel = null; S.pending = null; S.result = ''; S.stageKey = ''; fetchData(e.target.value); } }, d.products.map((p) => h('option', { value: p.id, selected: p.id === d.product }, p.name || p.id)))) : h('div', { class: 'pv-ctl' }, h('small', null, T('Product')), h('b', null, (d.products[0].name) || d.products[0].id)),
+      S.pin ? h('div', { class: 'pv-ctl pv-prod' }, h('small', null, T('Product')), h('b', null, ((d.products.find((p) => p.id === S.pin) || {}).name) || S.pinName || S.pin)) : d.products.length > 1 ? h('label', { class: 'ag-f pv-prod' }, h('span', null, T('Product')), h('select', { onchange: (e) => { S.sel = null; S.setWant = null; S.pending = null; S.result = ''; S.stageKey = ''; fetchData(e.target.value); } }, d.products.map((p) => h('option', { value: p.id, selected: p.id === d.product }, p.name || p.id)))) : h('div', { class: 'pv-ctl' }, h('small', null, T('Product')), h('b', null, (d.products[0].name) || d.products[0].id)),
       it ? seg(T('Look of the preview'), [['light', T('Light'), it.themes.length && !it.themes.includes('light') && it.kind === 'mockup-html'], ['dark', T('Dark'), !it.themes.includes('dark') && it.kind === 'mockup-html']], S.theme, (v) => { S.theme = v; renderPicker(); renderStage(); }) : null,
       it && fr.length > 1 ? seg(T('Device size'), fr.map((f) => [f, FRAME_LABEL[f]]), S.frame, (v) => { S.frame = v; renderPicker(); renderStage(); }) : null,
       h('button', { type: 'button', class: 'btn sm', onclick: () => fetchData(d.product) }, T('Refresh'))));
   }
 
+  const setName = (x) => (x.id === null ? T('Older designs') : x.label || (x.session8 ? T('Session') + ' ' + x.session8 : x.id));
+  function renderSets() {
+    const d = S.data; if (!d || !d.sets || d.sets.length < 2) { setsBox.replaceChildren(); return; }
+    const focus = document.activeElement && setsBox.contains(document.activeElement) ? document.activeElement.getAttribute('data-set') : null;
+    setsBox.replaceChildren(h('section', { class: 'glass ag-card pv-sets' }, h('h3', null, T('Design sets')), h('p', { class: 'ag-faint' }, T('Each set is one design round or Claude session. Sets never mix.')),
+      h('div', { class: 'pv-screens pv-setrow', role: 'group', 'aria-label': T('Design sets') }, d.sets.map((x) => {
+        const key = x.id === null ? '_none' : x.id; const on = (d.set === null ? '_none' : d.set) === key;
+        return h('button', { type: 'button', class: 'pv-screen pv-set', 'data-set': key, 'aria-pressed': String(on), onclick: () => { if (on) return; S.setWant = key; S.sel = null; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; fetchData(d.product); } },
+          h('b', null, on ? ico('check') : null, setName(x)), h('span', { class: 'ag-faint' }, (x.latest ? C.relT(x.latest) + ' · ' : '') + TP('1 preview', '{0} previews', x.count)),
+          x.pending ? C.badge(TF('{0} waiting', x.pending), 'amber') : null);
+      }))));
+    if (focus) { const n = setsBox.querySelector('[data-set="' + focus + '"]'); if (n) n.focus({ preventScroll: true }); }
+  }
   function renderList() {
     const d = S.data; if (!d || !d.screens.length) { listBox.replaceChildren(); return; }
     const cur1 = cur();
@@ -145,14 +170,14 @@
   }
 
   function renderAll(stage) {
-    if (!S.loaded && !S.err) { pickerBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); infoBox.replaceChildren(h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('Loading…')))); return; }
-    if (S.err && !S.data) { pickerBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); renderInfo(); return; }
-    if (!S.data.products.length) {
-      pickerBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren();
+    if (!S.loaded && !S.err) { pickerBox.replaceChildren(); setsBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); infoBox.replaceChildren(h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('Loading…')))); return; }
+    if (S.err && !S.data) { pickerBox.replaceChildren(); setsBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); renderInfo(); return; }
+    if (!S.data.products.length || (S.pin && S.data.product !== S.pin)) {
+      pickerBox.replaceChildren(); setsBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren();
       infoBox.replaceChildren(h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('No previews here yet. When the designer prepares a screen design, it will appear here.')), h('button', { type: 'button', class: 'btn sm', onclick: () => fetchData(null) }, T('Refresh'))));
       return;
     }
-    renderPicker(); renderList(); renderInfo();
+    renderPicker(); renderSets(); renderList(); renderInfo();
     const key = [S.data.product, S.sel, S.theme, S.frame, S.stopped].join('|');
     if (stage || key !== S.stageKey || !stageBox.firstChild) renderStage();
   }
@@ -162,14 +187,22 @@
     // called by agenti.js on every paint of the tab. When the tab is already on screen only the light parts are refreshed (the live iframe is never reloaded).
     view(ctx) {
       C = ctx; const wasShown = root.isConnected;
-      if (S.want && S.loaded && S.data && S.data.product !== S.want.product) fetchData(S.want.product);
+      if (S.pin && S.loaded && S.dataFor !== S.pin && !S.loading) { S.setWant = null; S.sel = null; fetchData(S.pin); }
+      else if (S.want && S.loaded && S.data && S.data.product !== S.want.product) fetchData(S.want.product);
       else if (S.want && S.loaded) { const w = S.want; if (items().some((x) => x.id === w.preview)) { S.sel = w.preview; S.want = null; } }
-      if (!S.loaded && !S.loading) fetchData(S.want ? S.want.product : null);
-      else if (wasShown && Date.now() - S.lastFetch > 10000 && !S.loading) fetchData(S.data && S.data.product, true);
-      if (wasShown) { renderPicker(); renderList(); if (!S.pending) renderInfo(); } else renderAll(true);
+      if (!S.loaded && !S.loading) fetchData(S.pin || (S.want ? S.want.product : null));
+      else if (wasShown && Date.now() - S.lastFetch > 10000 && !S.loading) fetchData(S.pin || (S.data && S.data.product), true);
+      if (wasShown) { renderPicker(); renderSets(); renderList(); if (!S.pending) renderInfo(); } else renderAll(true);
       return [root];
     },
     // open a given preview (from the Approvals tab)
-    open(product, preview) { S.want = { product, preview }; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; },
+    // pin the app: the Design Studio's selected app is the ONLY app this view may show (own picker hidden); a changed app resets the set
+    setProduct(id, name) {
+      const v = id ? String(id) : null; if (v === S.pin) { if (name) S.pinName = String(name); return; }
+      S.pin = v; S.pinName = name ? String(name) : ''; S.setWant = null; S.sel = null; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; S.stageKey = '';
+      if (v && S.loaded) { S.data = null; S.loaded = false; } // never keep another app's data on screen
+      if (v && C) fetchData(v); else S.dataFor = undefined;
+    },
+    open(product, preview) { if (product !== S.pin) { S.pin = product; S.setWant = null; S.sel = null; S.dataFor = undefined; } S.want = { product, preview }; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; },
   };
 })();

@@ -1,5 +1,5 @@
 {
-  "preview.usage": "Preview commands:\n  house.mjs preview add <file.html|.svg|.png> --product <id> --screen <screen> --title \"<title>\" [--note \"..\"] [--supersedes p-NNN] [--theme light,dark] [--frames phone,tablet,desktop] [--review] [--artifact concept|wireframe|mockup|tokens|brand] [--direction <slug>]\n  house.mjs preview list --product <id> [--status draft|in-review|approved|changes-requested|rejected] [--json]\n  house.mjs preview show <p-NNN> --product <id> [--json]",
+  "preview.usage": "Preview commands:\n  house.mjs preview add <file.html|.svg|.png> --product <id> --screen <screen> --title \"<title>\" [--note \"..\"] [--supersedes p-NNN] [--theme light,dark] [--frames phone,tablet,desktop] [--review] [--artifact concept|wireframe|mockup|tokens|brand] [--direction <slug>] [--set <slug>] [--set-label \"<text>\"]\n  house.mjs preview list --product <id> [--status draft|in-review|approved|changes-requested|rejected] [--json]\n  house.mjs preview show <p-NNN> --product <id> [--json]",
   "preview.usage.bad": "Usage error: {why}",
   "preview.usage.unknown": "unknown preview command \"{what}\"",
   "preview.usage.option": "unknown or incomplete option {opt}",
@@ -31,6 +31,7 @@
   "preview.err.SCREENSHOT_NOT_ALLOWED": "kind screenshot is created only by the visual capture, not by preview add.",
   "preview.err.INVALID_KIND": "invalid kind.",
   "preview.err.INVALID_TITLE": "a title is required.",
+  "preview.err.INVALID_SET": "the design set id must be lowercase letters, digits and hyphen (max 40 characters, e.g. round-2).",
   "preview.err.INVALID_SCREEN": "the screen name must be letters, digits, space . _ - (max 40 characters).",
   "preview.err.INVALID_THEMES": "invalid theme \"{value}\" (allowed: {allowed}).",
   "preview.err.INVALID_FRAMES": "invalid frame \"{value}\" (allowed: {allowed}).",
