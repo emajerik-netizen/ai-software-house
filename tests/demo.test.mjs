@@ -104,3 +104,22 @@ test('demo: telemetry corrections are visible - repeated agent snapshots counted
   assert.ok(t.processed < 343830000, 'the 344 M history flush is not in today');
   assert.ok(j.live.delegations.some((d) => d.to === 'code-reviewer' && d.count >= 1));
 });
+
+// WP-E review L5: the concept set puts every "today" event in today and never in the future, at any time of day (00:00:30, 00:45, 03:00), keeping the order and spacing.
+test('concept demo set: events of today never lie in the future or before midnight, also right after midnight', async () => {
+  const { spawnSync } = await import('node:child_process'); const { readdirSync, readFileSync: rf, mkdtempSync, rmSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join: j } = await import('node:path');
+  for (const [hh, mm, ss] of [[0, 0, 30], [0, 45, 0], [3, 0, 0]]) {
+    const dir = mkdtempSync(j(tmpdir(), 'aih-demo-time-'));
+    const code = `const d=new Date();d.setHours(${hh},${mm},${ss},0);const fixed=d.getTime();Date.now=()=>fixed;const OD=Date;globalThis.Date=class extends OD{constructor(...a){a.length?super(...a):super(fixed)}static now(){return fixed}};
+      const {buildDemo}=await import(${JSON.stringify(new URL('../dashboard/demo-data.mjs', import.meta.url).href)});buildDemo(${JSON.stringify(dir)});console.log(fixed);`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, AIH_DEMO_SET: 'concept', TZ: 'Europe/Bratislava' }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr); const fixed = Number(r.stdout.trim()); const d0 = new Date(fixed); const dayStart = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime();
+    const evs = readdirSync(j(dir, 'events')).flatMap((f) => rf(j(dir, 'events', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
+    const today = evs.filter((e) => Date.parse(e.ts) >= dayStart - 1);
+    assert.ok(today.length > 20, 'there are events of today at ' + hh + ':' + mm);
+    assert.ok(today.every((e) => Date.parse(e.ts) <= fixed), 'no event in the future at ' + hh + ':' + mm + ':' + ss);
+    const times = [...new Set(today.map((e) => Math.floor(Date.parse(e.ts) / 60e3)))];
+    if (fixed - dayStart > 20 * 60e3) assert.ok(times.length > 5, 'events keep their spacing and do not collapse onto one minute at ' + hh + ':' + mm);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

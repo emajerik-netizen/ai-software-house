@@ -26,8 +26,15 @@ export const days = (v) => { const n = Number(v); return DAYS.includes(n) ? n : 
 const gateRow = (g, tt) => ({ gate: g.gate, state: g.state, status: g.status, reason: clip(g.reason, 60), text: whyText(tt, g.reason, g.detail), hint: hintText(tt, g.hint), via: clip(g.via, 30) });
 const dqsOf = (d) => ({ profile: clip(d.profile, 20), threshold: Number.isFinite(d.threshold) ? d.threshold : null,
   measured: { value: d.measured.value, coverage: d.measured.coverage }, assessed: { value: d.assessed.value, coverage: d.assessed.coverage },
-  blended: { value: d.blended.value, rawValue: d.blended.rawValue, coverage: d.blended.coverage, complete: !!d.blended.complete, minCoverage: d.blended.minCoverage }, meetsThreshold: d.meetsThreshold,
+  blended: { value: d.blended.value, rawValue: d.blended.rawValue, coverage: d.blended.coverage, complete: !!d.blended.complete, minCoverage: d.blended.minCoverage }, meetsThreshold: d.meetsThreshold, split: dqsSplit(d.categories),
   categories: Object.entries(d.categories).map(([id, c]) => ({ id, weight: c.weight, measured: { value: c.measured.value, passed: c.measured.passed, failed: c.measured.failed }, assessed: { value: c.assessed.value, rating: c.assessed.rating, reason: clip(c.assessed.reason, 30) }, score: c.score })) });
+// DQS split (Mission Control v2): which categories are MEASURED, which have an AI estimate (rating 1-5) and which have not run. Counts only - the two kinds are never merged into one number.
+// A category with both parts counts in both groups; notRun = neither. `cats` = an array or the object of computeDqs categories.
+export const dqsSplit = (cats) => {
+  const list = Array.isArray(cats) ? cats : Object.values(cats || {});
+  const m = (c) => c && c.measured && c.measured.value != null; const a = (c) => c && c.assessed && Number.isFinite(c.assessed.rating);
+  return { total: list.length, measured: list.filter(m).length, ai: list.filter(a).length, notRun: list.filter((c) => !m(c) && !a(c)).length };
+};
 const dodOf = (list) => list.map((l) => ({ id: l.id, n: l.n, status: l.status, reason: clip(l.reason, 60), detail: safeText(l.detail, 160) }));
 const findingsCount = (f) => ({ open: f.open, openCritical: f.openCritical, openMajor: f.openMajor, openMinor: f.openMinor, openUnverified: f.openUnverified, resolved: f.resolved, total: f.total });
 
@@ -73,7 +80,7 @@ function teamOf(product, st) {
 }
 function summary(product, st, pending, previewCount, team) {
   return { id: product.id, name: clip(product.name, 80), targets: (product.targets || []).slice(0, 6).map((t) => clip(t, 30)), version: clip(product.version, 40), level: st.level || null, designPhase: st.phase,
-    profile: st.profile, threshold: st.threshold, dqs: { measured: { value: st.dqs.measured.value, coverage: st.dqs.measured.coverage }, assessed: { value: st.dqs.assessed.value, coverage: st.dqs.assessed.coverage }, blended: { value: st.dqs.blended.value, complete: !!st.dqs.blended.complete, coverage: st.dqs.blended.coverage }, meetsThreshold: st.dqs.meetsThreshold },
+    profile: st.profile, threshold: st.threshold, dqs: { measured: { value: st.dqs.measured.value, coverage: st.dqs.measured.coverage }, assessed: { value: st.dqs.assessed.value, coverage: st.dqs.assessed.coverage }, blended: { value: st.dqs.blended.value, complete: !!st.dqs.blended.complete, coverage: st.dqs.blended.coverage }, meetsThreshold: st.dqs.meetsThreshold, split: dqsSplit(st.dqs.categories) },
     gates: st.gates.map((g) => ({ gate: g.gate, state: g.state, status: g.status })), findings: findingsCount(st.findings), dodSummary: st.dodSummary, pending, previewCount, team, updatedAt: product.updatedAt || null };
 }
 async function realCtx(ctx) {
@@ -84,7 +91,7 @@ async function realCtx(ctx) {
 const hasDesign = (S, id) => { try { const p = S.requireProduct(id); return p && p.design ? p : null; } catch { return null; } };
 
 export async function designList(ctx) {
-  if (ctx.demo) return { available: true, demo: true, products: ctx.demo.products.map((p) => p.card) };
+  if (ctx.demo) return { available: true, demo: true, products: ctx.demo.products.map((p) => ({ ...p.card, dqs: p.card.dqs ? { ...p.card.dqs, split: dqsSplit(p.detail && p.detail.dqsFull && p.detail.dqsFull.categories) } : p.card.dqs })) };
   const R = await realCtx(ctx); if (!R) return { available: true, demo: false, products: [] };
   let list = []; try { list = R.S.listProducts().slice(0, 100); } catch { return { available: true, demo: false, products: [] }; }
   const approvals = R.X.manual().approvals; const products = [];

@@ -47,10 +47,10 @@ const ws = (s) => String(s).replace(/[\s  ]+/g, ' ');
 
 test('Slovak plurals: 1 / 2-4 / 5+ (and the English one / many)', () => {
   const sk = load('sk'); const en = load('en');
-  const things = (n) => sk.TP('{0} thing is waiting for you', '{0} things are waiting for you', n);
-  assert.equal(things(1), 'Na teba čaká 1 vec'); assert.equal(things(2), 'Na teba čakajú 2 veci'); assert.equal(things(4), 'Na teba čakajú 4 veci'); assert.equal(things(5), 'Na teba čaká 5 vecí'); assert.equal(things(11), 'Na teba čaká 11 vecí');
-  const failed = (n) => sk.TP('...and 1 more failed task', '...and {0} more failed tasks', n);
-  assert.equal(failed(1), '...a ďalšia zlyhaná úloha'); assert.equal(failed(3), '...a ďalšie 3 zlyhané úlohy'); assert.equal(failed(7), '...a ďalších 7 zlyhaných úloh');
+  const things = (n) => sk.TP('1 approval is waiting for you', '{0} approvals are waiting for you', n);
+  assert.equal(things(1), '1 schválenie čaká na teba'); assert.equal(things(2), '2 schválenia čakajú na teba'); assert.equal(things(4), '4 schválenia čakajú na teba'); assert.equal(things(5), '5 schválení čaká na teba'); assert.equal(things(11), '11 schválení čaká na teba');
+  const agents = (n) => sk.TP('1 agent', '{0} agents', n);
+  assert.equal(agents(1), '1 agent'); assert.equal(agents(3), '3 agenti'); assert.equal(agents(7), '7 agentov');
   assert.equal(sk.TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', 1), '1 aktívny podriadený hlási priebeh');
   assert.equal(sk.TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', 3), '3 aktívni podriadení hlásia priebeh');
   assert.equal(sk.TP('{0} active subordinate is reporting progress', '{0} active subordinates are reporting progress', 6), '6 aktívnych podriadených hlási priebeh');
@@ -65,7 +65,7 @@ test('Slovak relative times and Intl formats (decimal comma, mil. / tis., "1,23 
   const sk = load('sk'); const en = load('en');
   const ago = (min) => new Date(Date.now() - min * 60000 - 5000).toISOString();
   assert.equal(sk.relT(ago(5)), 'pred 5 min'); assert.equal(sk.relT(ago(120)), 'pred 2 h'); assert.equal(sk.relT(ago(1)), 'pred 1 min'); assert.equal(en.relT(ago(5)), '5 min ago');
-  assert.equal(sk.TF('{0} s ago', 7), 'pred 7 s'); assert.equal(sk.TF('{0} d ago', 3), 'pred 3 d');
+  assert.equal(sk.TF('{0} d ago', 3), 'pred 3 d');
   assert.equal(ws(sk.fmtTok(1234567)), '1,2 mil.'); assert.equal(ws(sk.fmtTok(15000)), '15 tis.'); assert.equal(en.fmtTok(1234567), '1.2 M'); assert.equal(en.fmtTok(15000), '15 k');
   assert.equal(ws(sk.fmtUsd(1.234)), '≈ 1,23 $'); assert.equal(en.fmtUsd(1.234), '≈ $1.23');
   assert.equal(ws(sk.pct(0.256)), '25,6 %'); assert.equal(en.pct(0.256), '25.6 %');

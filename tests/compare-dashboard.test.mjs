@@ -200,3 +200,13 @@ test('FIX-ui: the view files carry the fixes (in-flight per product, handle clam
   assert.ok(/say2\('ok'\)/.test(cv) && /say2\('bad'\)/.test(cv)); assert.ok(/st\.blSha\[r\.id\] !== 'ok' \? \{ disabled: true/.test(ag), 'Approve is disabled until the browser sha check says ok');
   assert.ok(!/phase V/.test(dv.replace(/^\s*\/\/.*$/gm, '')) , 'no "available in phase V" text: the real commands are shown'); assert.match(dv, /design check a11y \| responsive \| interaction/);
 });
+
+// ---------------------------------------------------------------- Mission Control v2 / WP-D2: provenance tags + numbered differences
+test('compare-view.js: NAVRH (purple dashed) and REAL SCREENSHOT (teal) tags; pins and the numbered list come from the SAME findings; no real frame without a capture; no orange', () => {
+  const cv = readFileSync(join(REPO, 'dashboard', 'compare-view.js'), 'utf8'); const css = readFileSync(join(REPO, 'dashboard', 'design.css'), 'utf8');
+  assert.match(cv, /mc-tag nv'[\s\S]{0,40}T\('DESIGN \(mockup\)'\)/); assert.equal((cv.match(/mc-tag sk'[\s\S]{0,40}T\('REAL SCREENSHOT'\)/g) || []).length, 2, 'every real-screenshot label (frames + approval box) is the teal tag');
+  assert.match(cv, /pinLayer\(s\.findings/); assert.match(cv, /const list = s\.findings;/); assert.match(cv, /h\('span', \{ class: 'cm-num'[\s\S]{0,60}String\(i \+ 1\)/); assert.match(cv, /const n = i \+ 1;/, 'the pin number and the row number use the same index');
+  assert.match(cv, /There is no screenshot of the real app yet, so nothing can be compared\./, 'honest empty state instead of an empty "real" card');
+  assert.ok(!/mc-btn pri/.test(cv), 'the comparison has no primary button');
+  assert.ok(!/cm-(divd|hnd|fr)[^{]*\{[^}]*--mc-accent/.test(css), 'slider and finding focus are neutral, not orange');
+});

@@ -118,3 +118,33 @@ test('comparison hook: design-view hands the Comparison sub-view to compare-view
   assert.ok(cmp.includes('AIH_COMPARE') && !/<img|createElement\('img'\)|'img'/.test(cmp));
   const missing = [...src.matchAll(/\bT\(\s*'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1].replace(/\\'/g, "'")).filter((k) => !(k in SK)); assert.deepEqual(missing, []);
 });
+
+// ---------------------------------------------------------------- Mission Control v2 / WP-D2: DQS split + concept 07 rules
+test('DQS split: measured / AI estimate / not run counts (never merged into one number); in the list, the detail and the demo', async () => {
+  const { dqsSplit } = await import('../dashboard/design-api.mjs');
+  assert.deepEqual(dqsSplit([{ measured: { value: 100 }, assessed: { rating: null } }, { measured: { value: null }, assessed: { rating: 4 } }, { measured: { value: 50 }, assessed: { rating: 3 } }, { measured: { value: null }, assessed: { rating: null } }]), { total: 4, measured: 2, ai: 2, notRun: 1 });
+  assert.deepEqual(dqsSplit(null), { total: 0, measured: 0, ai: 0, notRun: 0 });
+  const l = await json(live, tokL, 'design'); const sp = l.products[0].dqs.split; assert.equal(sp.total, 7); assert.equal(sp.measured + sp.ai + sp.notRun >= 7, true, 'counted per category'); assert.ok(sp.notRun >= 0 && Number.isInteger(sp.ai));
+  const dd = await json(live, tokL, 'design-product?id=' + pa.id); assert.deepEqual(dd.dqsFull.split, dqsSplit(dd.dqsFull.categories));
+  const dl = await json(demo, tokD, 'design'); const portal = dl.products.find((p) => p.name.startsWith('Customer')); assert.deepEqual(portal.dqs.split, { total: 7, measured: 2, ai: 6, notRun: 1 }, 'the portal demo: 6 AI estimates, 2 measured, 1 not run');
+});
+test('design-view.js (concept 07): three DQS groups, AI on a 1-5 scale with ODHAD, no overall number on the Overview, NAVRH tag, ONE primary button, no orange chips', () => {
+  const dv = readFileSync(join(REPO, 'dashboard', 'design-view.js'), 'utf8'); const css = readFileSync(join(REPO, 'dashboard', 'design.css'), 'utf8');
+  assert.match(dv, /function dqsCard\(d\)/); assert.match(dv, /T\('ESTIMATE'\)/); assert.match(dv, /T\('NOT RUN'\)/); assert.match(dv, /' \/ 5'/);
+  const overview = dv.slice(dv.indexOf('function dqsCard'), dv.indexOf('function findingsBlock') > dv.indexOf('function dqsCard') ? dv.indexOf('function findingsBlock') : undefined);
+  assert.ok(!/blended\.value|score\(b\.value\)|of 100/.test(overview), 'the Overview card shows no overall score');
+  const body = dv.slice(dv.indexOf('function renderOverview'), dv.indexOf('// ---------------------------------------------------------------- Findings')); assert.match(body, /dqsCard\(d\)/); assert.ok(!/dqsBlock\(d\)/.test(body), 'the combined DERIVED block is only in the advanced Quality tab');
+  assert.equal((dv.match(/mc-btn pri/g) || []).length, 1, 'one primary action: the owner decision'); assert.match(dv, /mc-tag nv/);
+  assert.ok(!/chip\([^)]*'ac'/.test(dv), 'no accent (orange) chips');
+  assert.ok(!/--mc-accent/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'design.css never uses the accent colour');
+  assert.match(css, /\.ds-badge \{[^}]*var\(--mc-error-ink\)/);
+  assert.ok(!/\bcard\(\) \? .*real/i.test(dv), 'no "real" cards are created on the Overview (real screenshots live in the Comparison)');
+});
+
+test('Wave 3 (design 07): project cards carry one colour chip at most, a red gate turns its measured bar neutral and shows the reason, steps have 16 px padding, dimmed results use colour not opacity', () => {
+  const dv = readFileSync(join(REPO, 'dashboard', 'design-view.js'), 'utf8'); const css = readFileSync(join(REPO, 'dashboard', 'design.css'), 'utf8');
+  const card = dv.slice(dv.indexOf('function projectCard'), dv.indexOf('function steps(d)')); assert.equal((card.match(/\bchip\(/g) || []).length, 2, 'two chip() call sites, mutually exclusive (error / open findings)');
+  assert.ok(!/chip\([^)]*'da'/.test(card), 'no phase chip'); assert.match(card, /TP\('1 gate failed', '\{0\} gates failed'/);
+  assert.match(dv, /CAT_GATE = \{ a11y: 'accessibility' \}/); assert.match(dv, /hard \? 'n' : 'g'/); assert.match(css, /\.ds-dqg \.mc-bar > i\.n \{ background: var\(--mc-text-3\)/);
+  assert.match(css, /\.ds-root \.ds-steps \{[^}]*padding: 16px;/); assert.ok(!/\.ds-res td, \.ds-res th \{ opacity/.test(css));
+});

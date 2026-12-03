@@ -156,7 +156,10 @@
     const a = A(), list = a ? a.notices() : [];
     const key = JSON.stringify(list); if (key === notifKey) return; notifKey = key;
     const dot = refs.bell.querySelector('.mc-dot'); dot.textContent = String(list.length); dot.hidden = !list.length;
-    refs.bell.setAttribute('aria-label', T('Notifications') + (list.length ? ' (' + list.length + ')' : ''));
+    // m7: the bell counts every attention item (approvals + failed tasks + log health); the Approvals badge only the approvals, so say what the number is made of
+    const appr = list.filter((n) => n.sub === 'schvalenia').length;
+    const lbl = T('Notifications') + (list.length ? ' (' + list.length + (appr && appr < list.length ? ': ' + appr + T(' waiting for approval') + ' + ' + (list.length - appr) + T(' other alerts') : '') + ')' : '');
+    refs.bell.setAttribute('aria-label', lbl); refs.bell.setAttribute('title', lbl);
     refs.pop.replaceChildren(h('h2', null, T('Notifications')), list.length
       ? h('ul', null, list.map((n) => h('li', null, h('a', { href: '#' + (tbl.bySub[n.sub] || { route: NAV.DEFAULT_ROUTE }).route, onclick: () => closePop(false) }, ic(n.icon, 'sm'), h('span', null, n.text)))))
       : h('p', { class: 'mc-empty' }, T('Nothing needs your attention.')));
@@ -215,7 +218,10 @@
   });
 
   function mount() {
-    if (lsGet(SIDE) === 'rail') root.setAttribute('data-side', 'rail');
+    // concept C (M12): at <= 1100 px the sidebar is the icon rail (labels = aria-label + tooltip) unless the owner expanded it; above 1100 px the stored choice applies. The toggle works in both ranges.
+    const mq = window.matchMedia ? window.matchMedia('(max-width: 1100px)') : null;
+    const syncSide = () => { const want = lsGet(SIDE) === 'rail' || (mq && mq.matches && lsGet(SIDE) !== 'full'); if (want) root.setAttribute('data-side', 'rail'); else root.removeAttribute('data-side'); if (refs.collapse) { refs.collapse.setAttribute('aria-pressed', String(want)); refs.collapse.setAttribute('aria-label', want ? T('Expand the sidebar') : T('Collapse the sidebar')); } };
+    syncSide(); if (mq && mq.addEventListener) mq.addEventListener('change', syncSide);
     buildTop();
     const a = A();
     if (a) a.subscribe(() => {
@@ -226,6 +232,7 @@
     });
     // a deep link (#tvorba/dizajn/porovnanie) must open at the top, not under the sticky header: no browser scroll restoration, an explicit scroll after the first paint and once more after layout
     try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch { /* old browser */ }
+    if (a && typeof a.prefetch === 'function') a.prefetch(); // m7: badges + bell are global, so they must not wait for an AI-team view to be opened first
     show(); window.scrollTo(0, 0); requestAnimationFrame(() => window.scrollTo(0, 0));
   }
   window.AIH_HOST.afterPaint = () => applyFilter();

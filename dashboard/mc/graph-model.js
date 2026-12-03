@@ -5,7 +5,7 @@
 //   AIH_GRAPH_MODEL.liveModel(data, { filters, selected, prevMaxDelegationTs, now, t })     -> GraphSpec  (Live agents screen)
 //   AIH_GRAPH_MODEL.fallbackLayout(spec)  -> Layout      deterministic column layout (no ELK) - also used when ELK is missing / fails
 //   AIH_GRAPH_MODEL.layoutInput(spec)     -> { nodes, edges }   what is fed to ELK (no advisor, no in-card rows, no overlays)
-//   AIH_GRAPH_MODEL.finishLayout(spec, raw) -> Layout    raw = { id: {y} } from ELK or fallback; snaps columns, places advisor + in-card rows
+//   AIH_GRAPH_MODEL.finishLayout(spec, raw, {view:{w,h}}?) -> Layout  raw = { id: {y} } from ELK or fallback; snaps columns, places advisor + in-card rows; view = wrap tall columns / fill width
 //   AIH_GRAPH_MODEL.ELK_OPTIONS.org | .live              layout options (plan section 3)
 //   AIH_GRAPH_MODEL.topologyKey(spec)     -> string      same key = same layout (poll that only changes state / numbers never re-layouts)
 //   AIH_GRAPH_MODEL.matches(node, q)      -> boolean     search highlight (text in node.search)
@@ -34,7 +34,7 @@
       'elk.layered.spacing.nodeNodeBetweenLayers': '120', 'elk.spacing.nodeNode': '28', 'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
       'elk.padding': '[top=24,left=24,bottom=24,right=24]' },
   };
-  const GAP = { org: 96, live: 120 };
+  const GAP = { org: 76, live: 120 };
 
   const identity = (s) => s;
   const fmt = (s, ...a) => String(s).replace(/\{(\d)\}/g, (_, i) => (a[Number(i)] === undefined ? '' : a[Number(i)]));
@@ -82,7 +82,7 @@
   const shape = {
     owner: { w: 110, h: 96, cy: 30, r: 22 }, advisor: { w: 110, h: 96, cy: 30, r: 22 }, ceo: { w: 120, h: 134, cy: 48, r: 36 },
     agent: { w: 120, h: 100, cy: 30, r: 24 }, run: { w: 160, h: 100, cy: 30, r: 24 }, more: { w: 120, h: 100, cy: 30, r: 24 },
-    dept: { w: 120, h: 100, cy: 30, r: 24 }, division: { w: 120, h: 100, cy: 30, r: 24 }, team: { w: 200, h: 92, cy: 28, r: 21 },
+    dept: { w: 120, h: 100, cy: 30, r: 24 }, division: { w: 120, h: 100, cy: 30, r: 24 }, team: { w: 220, h: 92, cy: 28, r: 21 },
   };
   function mk(kind, id, label, sub, extra) {
     const s = shape[kind] || shape.agent;
@@ -209,11 +209,11 @@
       parent = parent && nodeIds.has(parent[0]) && COLRANK[nodes.find((n) => n.id === parent[0]).columnId] < COLRANK[bn.columnId] ? parent[0] : 'ceo';
       edges.push({ id: 'e:' + parent + '>' + b.id, from: parent, to: b.id, kind: 'structure', count: 0, today: 0, lastTs: 0, isNew: false });
     }
-    for (const n of nodes) if (n.kind === 'team') { // primary link (stable, always drawn so the column is laid out); the rest are selection overlays
+    for (const n of nodes) if (n.kind === 'team') { // primary link (stable); the other dept / division links of the team are selection overlays
       const cnt = new Map(); for (const ag of teamAgents.get(n.project) || []) { const b = bucketOfAgent.get(ag.a.id); if (b) cnt.set(b, (cnt.get(b) || 0) + 1 + (((ag.a.stats || {}).projects || {})[n.project] || 0) / 1000); }
       const best = [...cnt.entries()].sort((x, y) => y[1] - x[1] || String(x[0]).localeCompare(String(y[0])))[0];
       const prim = best ? best[0] : (nodes.find((x) => x.kind === 'division') || {}).id;
-      if (prim) edges.push({ id: 'e:' + prim + '>' + n.id, from: prim, to: n.id, kind: 'structure', count: 0, today: 0, lastTs: 0, isNew: false, layoutOnly: true }); // orders the team column in ELK; drawn only as a selection overlay
+      if (prim) edges.push({ id: 'e:' + prim + '>' + n.id, from: prim, to: n.id, kind: 'structure', count: 0, today: 0, lastTs: 0, isNew: false }); // primary link of the team: orders the team column in ELK and is drawn (dashed structure edge); the other links appear as selection overlays
     }
     const sel = o.selected ? nodes.find((n) => n.id === o.selected) : null;
     if (sel && sel.kind !== 'team') {
@@ -230,7 +230,7 @@
   // live.delegations (WP-C) = [{ from, to, count, today, lastTs, fromRun?, toRun? }]; until it exists the same numbers are aggregated from tasks[]
   function delegations(data, now) {
     const L = (data && data.live) || {}; const out = new Map();
-    if (Array.isArray(L.delegations)) { for (const d of L.delegations) out.set(d.from + '>' + d.to, { from: d.from, to: d.to, count: d.count || 0, today: d.today || 0, lastTs: Number(d.lastTs) || Date.parse(d.lastTs) || 0 }); return out; }
+    if (Array.isArray(L.delegations)) { for (const d of L.delegations) out.set(d.from + '>' + d.to, { from: d.from, to: d.to, count: d.count || 0, today: d.today || 0, lastTs: Number(d.lastTs) || Date.parse(d.lastTs) || 0, toRun: d.toRun || null }); return out; }
     const day0 = new Date(now || Date.now()); day0.setHours(0, 0, 0, 0);
     for (const t of (data && data.tasks) || []) {
       const from = t.parent_agent || 'ceo', to = t.agent; if (!to) continue; const k = from + '>' + to, ts = Date.parse(t.created || t.started) || 0;
@@ -296,8 +296,10 @@
       const from = n.parentRun, fromType = from === 'ceo' ? 'ceo' : (nodes.find((x) => x.id === from) || {}).agentType, key = fromType + '>' + n.agentType, d = dels.get(key);
       const first = !firstOfPair.has(key) && d; if (d) firstOfPair.add(key);
       edges.push({ id: 'e:' + from + '>' + n.id, from, to: n.id, kind: 'recorded', count: first ? d.count : 0, today: first ? d.today : 0, lastTs: d && first ? d.lastTs : 0, isNew: false, pair: key });
-      if (d && d.lastTs > lastForPair.ts && first) { lastForPair.ts = d.lastTs; lastForPair.key = 'e:' + from + '>' + n.id; }
+      if (d && d.lastTs > lastForPair.ts && first) { lastForPair.ts = d.lastTs; lastForPair.pair = key; lastForPair.fallback = 'e:' + from + '>' + n.id; lastForPair.toRun = d.toRun; }
     }
+    // isNew sits on the edge of the run that was actually delegated to (delegation.toRun = run id or agent_id), else on the first run of the target type
+    if (lastForPair.pair) { const hitRun = lastForPair.toRun ? nodes.find((n) => n.kind === 'run' && (n.runId === lastForPair.toRun || n.id === lastForPair.toRun) && edges.some((e) => e.pair === lastForPair.pair && e.to === n.id)) : null; lastForPair.key = hitRun ? edges.find((e) => e.pair === lastForPair.pair && e.to === hitRun.id).id : lastForPair.fallback; }
     const maxTs = maxDelegationTs(data);
     if (typeof o.prevMaxDelegationTs === 'number' && lastForPair.key && lastForPair.ts > o.prevMaxDelegationTs) { const e = edges.find((x) => x.id === lastForPair.key); if (e) e.isNew = true; }
     // projects (teams) of the shown runs
@@ -326,32 +328,67 @@
     return spec.kind + '|' + spec.columns.map((c) => c.id).join(',') + '|' + spec.nodes.map((n) => [n.id, n.w, n.h, n.column].join(':')).join(',') + '|' + spec.edges.map((e) => e.from + '>' + e.to).join(',');
   }
   // raw = { id: { y } } (any x is ignored: x comes from the column, so a column stays a straight line and the headers always line up)
-  function finishLayout(spec, raw) {
-    raw = raw || {}; const gap = GAP[spec.kind] || 96, pad = 24;
-    const free = spec.nodes.filter((n) => !isFree(n)); const cols = spec.columns.map(() => ({ w: 0, x: 0 }));
-    for (const n of free) cols[n.column].w = Math.max(cols[n.column].w, n.w);
-    let x = pad; cols.forEach((c) => { c.x = x; x += c.w + gap; });
-    const pos = {}; let minY = Infinity;
-    if (spec.kind === 'org') { // every column stacked compactly in ELK order and centred on ONE middle line; the CEO sits on that line
-      const ORG_GAP = 24, stacks = cols.map(() => []);
-      for (const n of free) stacks[n.column].push(n);
-      const hOf = (st) => st.reduce((a, n) => a + n.h, 0) + ORG_GAP * Math.max(0, st.length - 1);
-      const mid = 72 + Math.max(...stacks.map(hOf), 0) / 2;
-      stacks.forEach((st) => { st.sort((a, b) => ((raw[a.id] || {}).y || 0) - ((raw[b.id] || {}).y || 0) || a.order - b.order); let y = mid - hOf(st) / 2; for (const n of st) { const c = cols[n.column]; pos[n.id] = { x: c.x + (c.w - n.w) / 2, y, w: n.w, h: n.h }; y += n.h + ORG_GAP; } });
-      minY = 0;
+  // o.view = { w, h } (screen px available to the graph) lets a tall column wrap into 2-3 sub-columns (rows per column is picked for the best fit scale) and spreads
+  // the columns over spare width; without o.view every column is one stack (deterministic: tests / host without a size yet). Layout gets rows, extra, sig, raw, vcols.
+  const ROW_GAP = { org: 16, live: 20 }, SUB_GAP = 36, KCAP = 1.25;
+  function finishLayout(spec, raw, o) {
+    raw = raw || {}; o = o || {}; const gap = GAP[spec.kind] || 96, pad = 24, isOrg = spec.kind === 'org';
+    const free = spec.nodes.filter((n) => !isFree(n)), ncol = spec.columns.length;
+    const yOf = (n) => (raw[n.id] && Number.isFinite(raw[n.id].y) ? raw[n.id].y : 0);
+    const stacks = spec.columns.map(() => []); for (const n of free) stacks[n.column].push(n);
+    stacks.forEach((st) => st.sort((a, b) => yOf(a) - yOf(b) || a.order - b.order));
+    let rg = ROW_GAP[spec.kind] || 16, gEst = 1; const rg0 = rg; // rg / gEst grow with the text scale (1/k) so a name never touches the next hex
+    const hOf = (st) => st.reduce((a, n) => a + n.h, 0) + rg * Math.max(0, st.length - 1);
+    const maxRows = Math.max(1, ...stacks.map((s) => s.length));
+    const build = (R, extra, compact) => {
+      const pos = {}, vcols = [], headers = [];
+      const chunksOf = stacks.map((st) => { if (!isOrg && st.length > R && st.length > 1) return [st.filter((_, i) => i % 2 === 0), st.filter((_, i) => i % 2 === 1)]; // live zig-zag: alternate rows in 2 sub-columns, so the y order (and with it the CEO fan) stays monotone
+        const ns = Math.max(1, Math.ceil(st.length / R)), per = Math.max(1, Math.ceil(st.length / ns)), out = []; for (let i = 0; i < st.length; i += per) out.push(st.slice(i, i + per)); return out; });
+      let x = pad; const mid = 72 + Math.max(0, ...chunksOf.flat().map(hOf)) / 2;
+      chunksOf.forEach((chunks, ci) => {
+        const x0 = x;
+        chunks.forEach((ch, si) => {
+          const w = Math.max(0, ...ch.map((n) => n.w)), vc = vcols.length; vcols.push({ x, w, col: ci });
+          let yy = null;
+          if (isOrg) yy = mid - hOf(chunks.length > 1 ? chunks[0] : ch) / 2; // wrapped chunks start on one line (clean rows), a single stack is centred
+          else if (chunks.length > 1 || compact) { const all = stacks[ci]; yy = (yOf(all[0]) + yOf(all[all.length - 1]) + all[all.length - 1].h) / 2 + 72 - hOf(ch) / 2; } // wrapped / compact: restacked around the ELK centre of the column (ELK may spread a column over far more height than its nodes need)
+          const all = stacks[ci], zig = !isOrg && chunks.length === 2 && all.length > R, zStep = (all[0].h + rg) / 2, zTop = (yOf(all[0]) + yOf(all[all.length - 1]) + all[all.length - 1].h) / 2 + 72 - all.length * zStep / 2;
+          for (const n of ch) { pos[n.id] = { x: x + (w - n.w) / 2, y: zig ? zTop + all.indexOf(n) * zStep : yy === null ? 72 + yOf(n) : yy, w: n.w, h: n.h, vc }; if (yy !== null) yy += n.h + rg; }
+          x += w + (si < chunks.length - 1 ? SUB_GAP : 0);
+        });
+        headers.push({ id: spec.columns[ci].id, label: spec.columns[ci].label, x: x0, w: Math.max(0, x - x0) });
+        x += gap + extra;
+      });
+      return { pos, vcols, headers };
+    };
+    const finish = (b0) => {
+      const pos = b0.pos; let minY = Infinity;
+      if (!isOrg) { for (const n of free) if (pos[n.id].y < minY) minY = pos[n.id].y; if (Number.isFinite(minY)) for (const n of free) pos[n.id].y += 72 - minY; }
+      for (const n of spec.nodes) if (n.parent && pos[n.parent]) { const p = pos[n.parent], sibs = spec.nodes.filter((s) => s.parent === n.parent), i = sibs.indexOf(n); pos[n.id] = { x: p.x + 13, y: p.y + 62 + i * 50, w: n.w, h: n.h, vc: p.vc }; } // in-card rows
+      const ceo = pos.ceo; for (const n of spec.nodes) if (ceo && (n.kind === 'advisor' || n.kind === 'owner')) pos[n.id] = { x: ceo.x + (ceo.w - n.w) / 2, y: n.kind === 'owner' ? ceo.y - n.h - 22 - (gEst - 1) * 20 : ceo.y + ceo.h + 58 + (gEst - 1) * 44, w: n.w, h: n.h, vc: ceo.vc }; // owner above, advisor under the CEO
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const id in pos) { const p = pos[id]; x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + p.w); y1 = Math.max(y1, p.y + p.h); }
+      if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 200; y1 = 120; }
+      return { pos, vcols: b0.vcols, columns: b0.headers, bounds: { x: x0 - pad, y: Math.min(y0, 72) - 44, w: x1 - x0 + 2 * pad, h: y1 - Math.min(y0, 72) + 44 + pad } };
+    };
+    const sized = !!(o.view && o.view.w > 50 && o.view.h > 50);
+    let rows = maxRows, extra = 0, compact = false;
+    if (sized && (maxRows > 2 || (!isOrg && maxRows > 1))) { // org: one clean column per level when it reads at k >= 0.6, else the fewest sub-columns that reach k >= 1 / the best scale
+      let best = null;
+      // fewest sub-columns that still reach the natural size (k >= 1); otherwise the best scale. Live keeps at most 2 sub-columns (curves cross the first one).
+      const minR = isOrg ? 2 : Math.ceil(maxRows / 2); // live: one column while it reads (k >= 0.55), else a zig-zag of 2 sub-columns
+      const cands = isOrg ? [] : [[maxRows, false]]; for (let R = maxRows; R >= minR; R--) if (isOrg || R === maxRows || R === minR) cands.push([R, true]);
+      for (const [R, cp] of cands) { rg = rg0; gEst = 1; let L = finish(build(R, 0, cp)), k = Math.min(KCAP, o.view.w / L.bounds.w, o.view.h / L.bounds.h);
+        gEst = Math.min(2, Math.max(1, 1 / k)); rg = rg0 + (gEst - 1) * 26; L = finish(build(R, 0, cp)); k = Math.min(KCAP, o.view.w / L.bounds.w, o.view.h / L.bounds.h); if (k >= (R === maxRows ? (isOrg ? 0.6 : 0.55) : 1)) { best = { R, cp, k, rg, gEst }; break; } if (!best || k > best.k * 1.04) best = { R, cp, k, rg, gEst }; }
+      rows = best.R; compact = best.cp; rg = best.rg; gEst = best.gEst;
     }
-    for (const n of free) { const y = raw[n.id] && Number.isFinite(raw[n.id].y) ? raw[n.id].y : 0; if (y < minY) minY = y; }
-    if (!Number.isFinite(minY)) minY = 0;
-    if (spec.kind !== 'org') for (const n of free) { const c = cols[n.column]; pos[n.id] = { x: c.x + (c.w - n.w) / 2, y: 72 + (raw[n.id] && Number.isFinite(raw[n.id].y) ? raw[n.id].y : 0) - minY, w: n.w, h: n.h }; }
-    // in-card rows
-    for (const n of spec.nodes) if (n.parent && pos[n.parent]) { const p = pos[n.parent], sibs = spec.nodes.filter((s) => s.parent === n.parent), i = sibs.indexOf(n); pos[n.id] = { x: p.x + 13, y: p.y + 62 + i * 50, w: n.w, h: n.h }; }
-    // the owner above and the advisor under the CEO (nothing else sits in the CEO column)
-    const ceo = pos.ceo; for (const n of spec.nodes) if (ceo && (n.kind === 'advisor' || n.kind === 'owner')) pos[n.id] = { x: ceo.x + (ceo.w - n.w) / 2, y: n.kind === 'owner' ? ceo.y - n.h - 22 : ceo.y + ceo.h + 26, w: n.w, h: n.h };
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const id in pos) { const p = pos[id]; x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + p.w); y1 = Math.max(y1, p.y + p.h); }
-    if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 200; y1 = 120; }
-    const headers = spec.columns.map((c, i) => ({ id: c.id, label: c.label, x: cols[i].x, w: cols[i].w }));
-    return { pos, bounds: { x: x0 - pad, y: Math.min(y0, 72) - 44, w: x1 - x0 + 2 * pad, h: y1 - Math.min(y0, 72) + 44 + pad }, columns: headers };
+    let lay = finish(build(rows, 0, compact));
+    if (sized && ncol > 1) { // spare width (height-limited fit): widen the gaps between columns, at most +90 each
+      const k = Math.min(KCAP, o.view.h / lay.bounds.h), spare = o.view.w / Math.max(k, 0.2) - lay.bounds.w;
+      if (spare > 40) { extra = Math.min(spec.kind === 'org' ? 90 : 260, Math.floor(spare / (ncol - 1))); lay = finish(build(rows, extra, compact)); }
+    }
+    lay.rows = rows; lay.extra = extra; lay.sig = rows + (compact ? 'c' : '') + ':' + Math.round(extra / 15); lay.raw = raw;
+    return lay;
   }
   // deterministic: nodes of a column stacked in spec order, columns vertically centred on the tallest one
   function fallbackLayout(spec) {

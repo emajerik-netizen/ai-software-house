@@ -60,18 +60,20 @@ function gather(S, F, P, X, id, pre) {
 }
 const pendingFor = (approvals, id) => approvals.filter((a) => a && a.subject && a.subject.productId === id && a.status === 'PENDING').map((a) => ({ id: clip(a.id, 60), kind: clip(a.kind, 30), title: clip(a.title, 160), created: a.created || null }));
 
+// every gate the product is measured by (status only) - the lifecycle strip of the Factory list folds them into 8 stages; plain strings, no free text
+const allGatesOf = (gates) => (gates || []).map((x) => ({ gate: x.gate, state: x.state, status: x.status, reason: x.reason || null }));
 const isHard = (b) => b.status === 'FAIL' || b.status === 'BLOCKED'; // stopping problems first, "not yet done" after
 function card(product, g, tt, tok) {
   const sh = shapeReadiness(g.ready, tt);
   const lite = ['build', 'unit-tests', 'security', 'design-review', 'visual-qa'].map((k) => sh.gates.find((x) => x.gate === k)).filter((x) => x && x.state !== 'na').map((x) => ({ gate: x.gate, status: x.status }));
   return { id: product.id, name: clip(product.name, 80), targets: (product.targets || []).slice(0, 6).map((t) => clip(t, 30)), version: clip(product.version, 40), phase: clip(product.phase, 30), status: clip(product.status, 20), level: sh.level, ui: !!(product.planLocked ? product.planLocked.ui : product.ui),
-    state: sh.state, codeVerified: sh.codeVerified, deliveryReady: sh.deliveryReady, score: sh.score, blockers: sh.blockers.slice().sort((a, b) => (isHard(a) === isHard(b) ? 0 : isHard(a) ? -1 : 1)).slice(0, 3), blockerCount: sh.blockers.length, notes: sh.notes, integrity: sh.integrity, gates: lite,
+    state: sh.state, codeVerified: sh.codeVerified, deliveryReady: sh.deliveryReady, score: sh.score, blockers: sh.blockers.slice().sort((a, b) => (isHard(a) === isHard(b) ? 0 : isHard(a) ? -1 : 1)).slice(0, 3), blockerCount: sh.blockers.length, notes: sh.notes, integrity: sh.integrity, gates: lite, allGates: allGatesOf(sh.gates),
     pending: pendingFor(g.approvals, product.id), previewCount: g.previews.length, tokens: tok, checkedAt: g.checkedAt, planLocked: !!product.planLocked, updatedAt: product.updatedAt || null, _sh: sh };
 }
 const strip = (c) => { const { _sh, ...rest } = c; return rest; };
 
 export async function factoryList(ctx) {
-  if (ctx.demo) return { available: true, demo: true, products: ctx.demo.products.map((p) => strip(p.card)) };
+  if (ctx.demo) return { available: true, demo: true, products: ctx.demo.products.map((p) => ({ ...strip(p.card), allGates: allGatesOf(p.detail && p.detail.gates) })) };
   const S = await ctx.lib('factory-store.mjs'), F = await ctx.lib('factory.mjs');
   if (!S || !F) return { available: true, demo: false, products: [] };
   const P = await ctx.lib('preview.mjs'); const X = await ctx.mg();

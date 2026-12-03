@@ -143,7 +143,7 @@ test('CSS accessibility rules are present: global focus ring, forced-colors, red
   assert.match(css, /:focus-visible\s*\{[^}]*outline: 2px solid var\(--mc-text\)/); assert.match(css, /scroll-padding-top/);
   assert.match(css, /@media \(forced-colors: active\)/); assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(css, /@media \(max-width: 1023px\)/); assert.match(css, /@media \(max-width: 720px\)/); assert.match(css, /min-height: 44px/);
-  assert.match(css, /\.mc-seg button\[aria-pressed="true"\][^}]*box-shadow: inset 0 -2px 0 var\(--mc-accent\)/);
+  assert.match(css, /\.mc-seg button\[aria-pressed="true"\][^}]*box-shadow: inset 0 -2px 0 var\(--mc-text\)/); assert.ok(!/\.mc-adv\[aria-pressed="true"\][^}]*--mc-accent/.test(css), 'M13: the advanced toggle is neutral');
   assert.match(ag, /\.ag-table th \{ position: sticky/); assert.match(ag, /forced-colors: active/); assert.match(ag, /prefers-reduced-motion: no-preference\) \{ \.ag-edge\.open/);
   for (const f of ['dashboard/mc/mc.css', 'dashboard/base.css']) assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(read(f).replace(/\/\*[\s\S]*?\*\//g, '')), f + ' uses tokens only (no hex)');
 });
@@ -159,9 +159,9 @@ test('live graph a11y contract (static): tree + list alternative, aria-level, ro
   const css = read('dashboard/agenti.css'); assert.match(css, /\.ag-gn \{[^}]*min-height: 130px/); assert.match(css, /overflow-wrap: anywhere/);
 });
 
-test('prototype tier colours: top premium, senior accent, standard teal, light grey', () => {
+test('prototype tier colours: top premium, senior data blue (orange is reserved for delegation), standard teal, light grey', () => {
   const css = read('dashboard/agenti.css');
-  assert.match(css, /\.ag-tier-top \{ border-left-color: var\(--mc-premium-fill\)/); assert.match(css, /\.ag-tier-senior \{ border-left-color: var\(--mc-accent\)/);
+  assert.match(css, /\.ag-tier-top \{ border-left-color: var\(--mc-premium-fill\)/); assert.match(css, /\.ag-tier-senior \{ border-left-color: var\(--mc-data\)/);
   assert.match(css, /\.ag-tier-standard \{ border-left-color: var\(--mc-teal\)/); assert.match(css, /\.ag-tier-light, \.ag-tier-none \{ border-left-color: var\(--mc-text-2\)/);
 });
 
@@ -189,4 +189,12 @@ test('B4-B8: scrollable graph region, drawer close button 44 px, 44 px targets, 
   assert.match(js, /st\.announcer = h\('div', \{ class: 'mc-sr', role: 'status', 'aria-live': 'polite'/);
   assert.match(js, /'data-fk': 'feedpause', 'aria-pressed': String\(st\.feedPaused\)/);
   assert.ok(!/JSON\.stringify\(c\.argv/.test(js)); assert.match(js, /ag-argv/);
+});
+
+test('Wave 3: icon rail at <= 1100 px with the toggle kept, neutral toggle / segmented underline, 40 px header buttons, bell says what it counts, badges prefetched globally', () => {
+  const css = read('dashboard/mc/mc.css'), js = read('dashboard/shell.js');
+  assert.match(js, /matchMedia\('\(max-width: 1100px\)'\)/); assert.match(js, /lsGet\(SIDE\) !== 'full'/);
+  const m1023 = css.slice(css.indexOf('@media (max-width: 1023px)'), css.indexOf('@media (max-width: 720px)')); assert.ok(!/\.mc-collapse\s*\{\s*display:\s*none/.test(m1023), 'the collapse toggle stays at 1024');
+  assert.match(css, /\.mc-adv\[aria-pressed="true"\] \.mc-sw \{ background: var\(--mc-text-2\)/); assert.match(css, /\.mc-dh \.mc-ib, \.mc-detail-h \.mc-ib \{ flex: none; min-width: 40px; \}/);
+  assert.match(js, /T\(' other alerts'\)/); assert.match(js, /refs\.bell\.setAttribute\('title', lbl\)/); assert.match(js, /a\.prefetch\(\)/);
 });
