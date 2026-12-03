@@ -142,7 +142,9 @@
     const groups = groupsNow(), g = groups.find((x) => cur.startsWith(x.id + '/')), strip = NAV.tabsFor(cur, groups, visFn(true));
     const crumb = (txt, current) => h('li', null, ic('right', 'sm'), h('span', { 'aria-current': current ? 'page' : null }, txt));
     // group > entry > tab (the tab only when the entry shows a tab strip and the open view is not the entry itself)
-    const kids = strip ? [crumb(strip.label, cur === strip.entryRoute), cur !== strip.entryRoute ? crumb(labelOf(it), true) : null] : [crumb(labelOf(it), true)];
+    // the entry crumb is skipped when it only repeats the group name (Analytics > Analytics > Tokens)
+    const dupe = strip && g && strip.label === g.label;
+    const kids = strip ? [dupe ? null : crumb(strip.label, cur === strip.entryRoute), cur !== strip.entryRoute || dupe ? crumb(labelOf(it), true) : null] : [crumb(labelOf(it), true)];
     refs.crumbs.replaceChildren(h('ol', null, h('li', null, g ? g.label : ''), kids));
     paintSubnav();
   }
