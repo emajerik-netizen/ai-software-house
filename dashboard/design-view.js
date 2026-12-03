@@ -360,7 +360,11 @@
     else if (S.view === 'kvalita') out = renderQuality();
     else if (S.view === 'porovnanie') out = renderCompare();
     else out = renderOverview();
-    content.replaceChildren(...out);
+    // the live preview (an iframe with a one-time ticket) must never be detached and re-attached: that reloads it with a used ticket (404). Keep its root in place.
+    const pvRoot = S.view === 'nahlady' && window.AIH_PREVIEW ? window.AIH_PREVIEW.root : null;
+    const flat = out.flat(Infinity).filter((x) => x != null && x !== false);
+    if (pvRoot && pvRoot.parentNode === content && flat.includes(pvRoot)) { [...content.childNodes].forEach((n) => { if (n !== pvRoot) n.remove(); }); flat.slice(0, flat.indexOf(pvRoot)).forEach((n) => content.insertBefore(n, pvRoot)); flat.slice(flat.indexOf(pvRoot) + 1).forEach((n) => content.append(n)); }
+    else content.replaceChildren(...flat);
     root.classList.toggle('ds-prev', S.view === 'nahlady');
     if (window.AIH_HOST && window.AIH_HOST.afterPaint) window.AIH_HOST.afterPaint();
   }

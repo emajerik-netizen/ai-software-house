@@ -153,6 +153,7 @@ test('Design Studio sections: app tabs + app in the URL + per-tab storage, Previ
   const dv = readFileSync(join(REPO, 'dashboard', 'design-view.js'), 'utf8'); const pv = readFileSync(join(REPO, 'dashboard', 'preview-view.js'), 'utf8'); const SK = JSON.parse(readFileSync(join(REPO, 'dashboard', 'i18n', 'sk.json'), 'utf8'));
   assert.match(dv, /'#tvorba\/dizajn\/' \+ S\.view \+ '\/' \+ S\.sel/, 'the URL carries view and app');
   assert.match(dv, /appFromHash/); assert.match(dv, /sessionStorage\.(get|set)Item\(APP_KEY/); assert.ok(!/localStorage/.test(dv), 'per tab, not shared between windows');
+  assert.match(dv, /pvRoot\.parentNode === content/, 'the live preview root is never re-attached (a re-attached iframe reloads a used one-time ticket: 404)');
   assert.match(dv, /'aria-pressed': String\(p\.id === S\.sel\)/, 'app tabs are toggle buttons'); assert.match(dv, /list\.length > 8/, 'many apps fall back to a select');
   assert.match(dv, /AIH_PREVIEW\.setProduct/); assert.match(dv, /AIH_PREVIEW\.open = /);
   assert.match(pv, /setProduct\(id, name\)/); assert.match(pv, /if \(S\.pin\) product = S\.pin/, 'a pinned preview view never asks for another app');

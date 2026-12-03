@@ -200,6 +200,7 @@
     setProduct(id, name) {
       const v = id ? String(id) : null; if (v === S.pin) { if (name) S.pinName = String(name); return; }
       S.pin = v; S.pinName = name ? String(name) : ''; S.setWant = null; S.sel = null; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; S.stageKey = '';
+      if (S.ro) { S.ro.disconnect(); S.ro = null; } S.seq++; stageBox.replaceChildren(); // drop the other app's live frame at once: its ticket is used and a pending ticket answer is ignored
       if (v && S.loaded) { S.data = null; S.loaded = false; } // never keep another app's data on screen
       if (v && C) fetchData(v); else S.dataFor = undefined;
     },

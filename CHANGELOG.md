@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Design Studio: switching the app on the Previews tab no longer re-attaches the live preview frame, which reloaded an already used one-time ticket (console 404). The other app's frame is dropped at once.
+
 ## 0.6.1 - 2026-12-03 - Design Studio sections per app and design set
 - **Design Studio: every app and every design set is its own section.** Fixes designs of different apps or sessions getting mixed in one window.
   - Apps are tabs in the Design Studio header (with the number of designs waiting for you; a select for more than 8 apps). The selected app is in the URL (`#tvorba/dizajn/<view>/<productId>`), so a reload or a link opens the same app; the last app is remembered per browser tab (`sessionStorage`), so two windows keep two apps. Old 2- and 3-part links still work. Auto-refresh never changes the app.
