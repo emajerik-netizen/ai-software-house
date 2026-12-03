@@ -62,6 +62,11 @@ const STATIC = {
   '/mc/mc.css': ['mc/mc.css', 'text/css; charset=utf-8'],
   '/mc/icons.js': ['mc/icons.js', 'text/javascript; charset=utf-8'],
   '/mc/nav-model.js': ['mc/nav-model.js', 'text/javascript; charset=utf-8'],
+  // Mission Control v2 graph (WP-B): renderer, model, styles and the vendored ELK layout engine (unmodified, sha256-pinned, see mc/vendor/elk/VENDOR.md)
+  '/mc/graph.css': ['mc/graph.css', 'text/css; charset=utf-8'],
+  '/mc/graph-model.js': ['mc/graph-model.js', 'text/javascript; charset=utf-8'],
+  '/mc/graph.js': ['mc/graph.js', 'text/javascript; charset=utf-8'],
+  '/mc/vendor/elk/elk.bundled.js': ['mc/vendor/elk/elk.bundled.js', 'text/javascript; charset=utf-8'],
 };
 const readStatic = (f) => readFileSync(join(here, f));
 const dict = (lang) => { try { return JSON.parse(readFileSync(join(here, 'i18n', lang + '.json'), 'utf8')); } catch { return {}; } };

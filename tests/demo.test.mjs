@@ -92,3 +92,15 @@ test('demo: a plain GET / (no navigation headers) carries the marker and no toke
   const r = await get('/'); assert.equal(r.status, 200); assert.ok(r.text.includes('<meta name="aih-app" content="control-center">')); assert.ok(!r.text.includes('aih-token'));
   assert.ok(html.includes('aih-token'), 'the navigation request got the token (needed to prove the demo still refuses every write)');
 });
+
+test('demo: telemetry corrections are visible - repeated agent snapshots counted once, history flush is BACKFILL, model from real usage', async () => {
+  const j = JSON.parse((await get('/api/agents')).text);
+  const run = [...j.live.recent, ...j.live.agents].find((r) => r.agent_id === 'demo-run-corr');
+  assert.ok(run, 'the corrected demo agent is listed'); assert.equal(run.usage.total, 4100000);
+  assert.deepEqual([run.model, run.modelRecorded, run.modelSource], ['claude-sonnet-5-5', 'claude-opus-4-8', 'usage']);
+  assert.ok(j.telemetryCorrections.superseded >= 2 && j.telemetryCorrections.backfillTokens >= 343830000 && j.telemetryCorrections.modelFixed >= 1);
+  assert.ok(j.usage.backfill.total >= 343830000 && j.usage.backfill.sessions.some((s) => s.key === 'demo-sess-old'));
+  const t = j.overview.tokensToday; assert.equal(t.value, t.fresh); assert.equal(t.corrected, true); assert.equal(t.processed, t.fresh + t.cacheRead);
+  assert.ok(t.processed < 343830000, 'the 344 M history flush is not in today');
+  assert.ok(j.live.delegations.some((d) => d.to === 'code-reviewer' && d.count >= 1));
+});

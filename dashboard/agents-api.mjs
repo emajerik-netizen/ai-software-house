@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { existsSync, readdirSync } from 'node:fs';
+import { correctModel, tokenTotals, freshOf } from './usage-correct.mjs';
 
 // installed layout: <ai-house>/dashboard/ next to <ai-house>/lib/ ; repository layout: dashboard/ next to ai-house/lib/
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,14 +42,20 @@ async function agentsDataInner({ days = 30, fresh = false, lang: reqLang = null 
   if (!fresh && cache.data && cache.key === ckey && Date.now() - cache.at < TTL) return cache.data;
   if (!existsSync(LIB)) return { available: false, reason: tt.t('dash.notInstalled') };
   A ||= await import(pathToFileURL(LIB).href);
-  const m = A.build({ days });
+  // read-time telemetry corrections (F1b/F2b/F4/F5b); no-op when the library already corrected. The second read is cut at build's newest event so both reads see the same log.
+  const m0 = A.build({ days }); const upTo = m0.lastEvent;
+  const m = correctModel(m0, A.loadEvents({ days }).filter((e) => !upTo || e.ts <= upTo), A);
   const today = A.localDay();
   const weekAgo = A.localDay(Date.now() - 6 * 864e5);
   const pre = A.agentStats(m); const { configs, stats } = pre;
   const fable = A.fableStats(m);
   const graph = A.graphStats(m);
-  const sum = (rows) => rows.reduce((a, r) => a + r.usage.total, 0);
-  const slim = (r) => ({ key: r.key, usage: r.usage, usd: r.usd, usdKnown: r.usdKnown });
+  // "today" / "7 days" / byDay never contain BACKFILL (history written late); tokens are shown as FRESH (input+output+cache_creation), cache reads and processed beside it
+  const live = (r) => r.quality !== 'BACKFILL';
+  const localDayOf = (ts) => A.localDay(ts);
+  const totalsOf = (rows) => { const t = tokenTotals(rows.filter(live)); const bf = rows.filter((r) => !live(r)); return { ...t, backfill: { value: bf.reduce((a, r) => a + (r.fresh != null ? r.fresh : freshOf(r.usage)), 0), processed: bf.reduce((a, r) => a + r.usage.total, 0), events: bf.length }, quality: 'MEASURED', corrected: !!m.corrections }; };
+  const slim = (r) => ({ key: r.key, usage: r.usage, usd: r.usd, usdKnown: r.usdKnown, fresh: freshOf(r.usage), cacheRead: r.usage.cache_read || 0 });
+  const delegations = delegationsOf(m, today);
 
   const data = {
     available: true,
@@ -60,8 +67,8 @@ async function agentsDataInner({ days = 30, fresh = false, lang: reqLang = null 
     overview: {
       activeSessions: m.sessions.filter((s) => s.status === 'RUNNING' || s.status === 'WAITING').length,
       runningAgents: m.runs.filter((r) => r.status === 'RUNNING').length,
-      tokensToday: { value: sum(m.usage.filter((r) => r.day === today)), quality: 'MEASURED' },
-      tokens7d: days >= 7 ? { value: sum(m.usage.filter((r) => r.day >= weekAgo)), quality: 'MEASURED' } : { value: null, quality: 'UNAVAILABLE', reason: tt.t('dash.tokens7d') },
+      tokensToday: totalsOf(m.usage.filter((r) => (r.quality !== 'BACKFILL' ? r.day === today : localDayOf(r.ts) === today))),
+      tokens7d: days >= 7 ? totalsOf(m.usage.filter((r) => (r.quality !== 'BACKFILL' ? r.day >= weekAgo : localDayOf(r.ts) >= weekAgo))) : { value: null, quality: 'UNAVAILABLE', reason: tt.t('dash.tokens7d') },
       tasksDone: m.tasks.filter((t) => t.status === 'DONE').length,
       tasksOpen: m.tasks.filter((t) => t.status === 'IN_PROGRESS').length,
       approvals: m.approvals.length,
@@ -75,6 +82,7 @@ async function agentsDataInner({ days = 30, fresh = false, lang: reqLang = null 
         return { ...r, eta: n >= 3 && st.median_ms ? { typical_ms: st.median_ms, n, quality: 'ESTIMATED', basis: tt.t('dash.etaBasis') } : { typical_ms: null, n, quality: 'UNAVAILABLE', reason: n ? tt.t('dash.etaOnly', { n }) : tt.t('dash.etaNone') } };
       }),
       groups: A.groupRunning(m.runs),
+      delegations,
       recent: m.runs.filter((r) => r.status === 'COMPLETED').sort((a, b) => (a.finished < b.finished ? 1 : -1)).slice(0, 15),
     },
     org: { departments: configs.departments, people: configs.people, agents: configs.agents.map((a) => ({ ...a, stats: stats[a.id] })), builtIn: Object.values(stats).filter((s) => s.builtIn) },
@@ -87,10 +95,12 @@ async function agentsDataInner({ days = 30, fresh = false, lang: reqLang = null 
       byAgent: A.usageBy(m, 'agent').map(slim),
       byProject: A.usageBy(m, 'project').map(slim),
       byMode: A.usageBy(m, 'mode').map(slim),
-      byDay: A.usageBy(m, 'day').map(slim).sort((a, b) => (a.key < b.key ? -1 : 1)),
+      byDay: A.usageBy(m, 'day', live).map(slim).sort((a, b) => (a.key < b.key ? -1 : 1)),
       bySession: A.usageBy(m, 'session_id').slice(0, 30).map(slim),
+      backfill: m.backfill || { total: 0, fresh: 0, sessions: [] },
     },
     fable,
+    telemetryCorrections: m.corrections || null,
     graph,
     quality: {
       tests: m.tests.slice(-100).reverse(),
@@ -109,6 +119,23 @@ async function agentsDataInner({ days = 30, fresh = false, lang: reqLang = null 
   };
   cache = { at: Date.now(), key: ckey, data };
   return data;
+}
+
+// delegations (parent agent -> subagent type) from the tasks; fromRun/toRun pair the latest task's runs when they can be matched in the same session
+function delegationsOf(m, today) {
+  const out = new Map();
+  for (const t of m.tasks || []) {
+    const to = t.agent || 'general-purpose'; const from = t.parent_agent || 'ceo'; const k = from + '>' + to;
+    const o = out.get(k) || { from, to, count: 0, today: 0, lastTs: null, fromRun: null, toRun: null };
+    o.count++; if (String(t.created || '').length && A.localDay(t.created) === today) o.today++;
+    if (!o.lastTs || t.created > o.lastTs) {
+      o.lastTs = t.created; o.toRun = t.agent_id || null;
+      const par = from === 'ceo' ? null : (m.runs || []).filter((r) => r.session_id === t.session_id && r.agent_type === from && r.started && r.started <= t.created && (!r.finished || r.finished >= t.created)).sort((a, b) => (a.started < b.started ? 1 : -1))[0];
+      o.fromRun = par ? par.agent_id : null;
+    }
+    out.set(k, o);
+  }
+  return [...out.values()].sort((a, b) => b.count - a.count);
 }
 
 const ACTIONS = {

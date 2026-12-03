@@ -1,9 +1,9 @@
 /* Legacy component skin for the markup produced by agenti.js / preview-view.js (classes .glass .btn .seg .tabs table input ...),
    restyled with Mission Control tokens (tokens.css) - shell and new components live in mc/mc.css. No colours of their own: tokens only. */
-.glass { background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: 8px; }
+.glass { background: var(--mc-surface); border: 1px solid var(--mc-border); border-radius: var(--mc-r4); }
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--mc-border); }
 .tabs button { height: 36px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--mc-text-2); font: 500 .8125rem var(--mc-font); }
-.tabs button[aria-selected="true"] { color: var(--mc-text); font-weight: 600; border-bottom-color: var(--mc-accent); }
+.tabs button[aria-selected="true"] { color: var(--mc-text); font-weight: 600; border-bottom-color: var(--mc-text); } /* concept C: neutral tab underline (accent is reserved) */
 .page-head h1 { margin: 0 0 4px; font: 600 1.5rem/1.2 var(--mc-font); }
 .page-sub { margin: 0 0 12px; color: var(--mc-text-2); }
 .tablewrap { overflow-x: auto; }
