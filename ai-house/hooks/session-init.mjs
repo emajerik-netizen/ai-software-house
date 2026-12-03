@@ -39,9 +39,17 @@ for (const f of [join(proj.root, 'TASKS.md'), join(proj.root, 'docs', 'TASKS.md'
 // Activity log retention (monthly files) + old state files
 if (logOn && p.source === 'startup') {
   try {
-    const keepFrom = new Date(Date.now() - cfg.retentionDays * 864e5).toISOString().slice(0, 7);
-    for (const f of readdirSync(EVENTS_DIR)) if (/^\d{4}-\d{2}\.jsonl$/.test(f) && f.slice(0, 7) < keepFrom) unlinkSync(join(EVENTS_DIR, f));
-    for (const f of readdirSync(STATE_DIR)) { const fp = join(STATE_DIR, f); if (!f.endsWith('.heartbeat') && Date.now() - statSync(fp).mtimeMs > 3 * 864e5) unlinkSync(fp); }
+    const rd = Number(cfg.retentionDays); const keepDays = Number.isFinite(rd) && rd > 0 ? rd : 30; // a non-number must not skip the cleanup
+    const keepFrom = new Date(Date.now() - keepDays * 864e5).toISOString().slice(0, 7);
+    // event files are only pruned with a valid configured retentionDays (never with the fallback)
+    if (Number.isFinite(rd) && rd > 0) try { for (const f of readdirSync(EVENTS_DIR)) if (/^\d{4}-\d{2}\.jsonl$/.test(f) && f.slice(0, 7) < keepFrom) unlinkSync(join(EVENTS_DIR, f)); } catch { /* no events dir yet: the state cleanup below must still run */ }
+    // F3: usage-offset state (sess-*, aus-*) must outlive long idle periods, otherwise a resumed session re-counts its whole history; it follows retentionDays
+    const keepUsageDays = keepDays;
+    for (const f of readdirSync(STATE_DIR)) {
+      const fp = join(STATE_DIR, f);
+      const days = /^(sess|aus)-/.test(f) ? keepUsageDays : 3;
+      if (!f.endsWith('.heartbeat') && Date.now() - statSync(fp).mtimeMs > days * 864e5) unlinkSync(fp);
+    }
   } catch { /* silent */ }
 }
 

@@ -1,9 +1,10 @@
 // AI Software House - analytics over the normalized activity log (~/.claude/ai-house/events/*.jsonl).
 // Used by the CLI (bin/house.mjs) and the standalone Control Center dashboard. No network, no LLM.
 // Every metric carries a quality label: MEASURED | DERIVED | ESTIMATED | MANUAL | UNAVAILABLE.
-import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, existsSync, unlinkSync } from 'node:fs';
 import { join, basename, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { normalizeConfig, DEFAULT_CONFIG, expandRoots } from './config-core.mjs';
 import { t } from './i18n.mjs';
 import { classifyAgent, leadOf, isBuiltinType, isInternalType, AGENT_ID_RE } from './classify.mjs';
@@ -22,6 +23,9 @@ const pricing = () => { const f = join(ROOT, 'pricing.json'); let mt = 0; try { 
 const RUN_STALE_MS = 60 * 60e3;      // agent without session activity > 60 min -> STALE
 const SESSION_ACTIVE_MS = 15 * 60e3; // session active < 15 min -> RUNNING/WAITING
 const TELEMETRY_STALE_MS = 24 * 3600e3;
+// Live patch 007: per-agent liveness. A run without ANY event of its own (tool use, progress, usage, approval ...) for staleAgentMinutes
+// (config.json, default 30) is STALE ("lost / no response") instead of RUNNING; its duration stops at its last event.
+export const staleAgentMs = (cfg) => { const n = Number(cfg && cfg.staleAgentMinutes); return (n > 0 && Number.isFinite(n) ? n : 30) * 60e3; };
 
 export const family = (model = '') => /fable/i.test(model) ? 'Fable' : /opus/i.test(model) ? 'Opus' : /sonnet/i.test(model) ? 'Sonnet' : /haiku/i.test(model) ? 'Haiku' : model ? 'Other' : 'N/A';
 export const localDay = (d = new Date()) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
@@ -253,6 +257,13 @@ export function build({ days = 30, now = Date.now() } = {}) {
         break;
       }
       case 'agent.completed': {
+        if (e.status === 'interrupted') { // reconcile record (house.mjs agents --prune-stale): only closes a run that is still open
+          const ir = runs.get(e.agent_id);
+          if (!ir || ir.status !== 'RUNNING') break;
+          Object.assign(ir, { status: 'INTERRUPTED', interrupted: true, finished: e.last_activity || e.ts, duration_ms: e.duration_ms });
+          const it = e.task_id && tasks.get(e.task_id); if (it && it.status === 'IN_PROGRESS') { it.status = 'UNKNOWN'; it.agent_id = e.agent_id; }
+          break;
+        }
         const r = runs.get(e.agent_id) || { agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, project: e.project, started: null, usage: zeroU(), usd: 0, usdKnown: true };
         if (!r.started && !r.agent_type) r.agent_type = 'internal (Claude Code)';
         Object.assign(r, { status: 'COMPLETED', finished: e.ts, duration_ms: e.duration_ms, model: e.model, task_id: e.task_id || r.task_id, description: e.meta?.description || r.description, descriptionQ: e.meta?.description ? 'MEASURED' : r.descriptionQ, background: e.meta?.background ?? r.background, reads: e.meta?.reads });
@@ -286,10 +297,13 @@ export function build({ days = 30, now = Date.now() } = {}) {
         const cand = [...runs.values()].filter((r) => r.agent_type === e.agent_type && r.status === 'RUNNING');
         const r = e.session_id ? cand.filter((x) => x.session_id === e.session_id).pop() : cand.sort((a, b) => (a.started < b.started ? -1 : 1)).pop();
         const text = String(e.meta?.text || '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
-        if (r) { r.progress = { done: e.meta?.done ?? null, total: e.meta?.total ?? null, text, at: e.ts, quality: 'ESTIMATED', source: 'agent self-report' }; (r.reports ||= []).push({ at: e.ts, done: e.meta?.done ?? null, total: e.meta?.total ?? null, text }); if (r.reports.length > 20) r.reports.shift(); }
+        // 007: a self-report has no agent_id, so it is a sign of life of EVERY running run of that type (same session; all sessions when none is given) - conservative
+        if (r) { for (const x of (e.session_id ? cand.filter((y) => y.session_id === e.session_id) : cand)) x.lastEvent = e.ts; r.progress = { done: e.meta?.done ?? null, total: e.meta?.total ?? null, text, at: e.ts, quality: 'ESTIMATED', source: 'agent self-report' }; (r.reports ||= []).push({ at: e.ts, done: e.meta?.done ?? null, total: e.meta?.total ?? null, text }); if (r.reports.length > 20) r.reports.shift(); }
         break;
       }
     }
+    // 007: any event that carries the agent's own id is a sign of life of that run
+    if (e.agent_id && e.type !== 'agent.completed') { const rr = runs.get(e.agent_id); if (rr && rr.status === 'RUNNING' && (!rr.lastEvent || e.ts > rr.lastEvent)) rr.lastEvent = e.ts; }
   }
 
   // ---- states (no fictitious progress) ----
@@ -304,8 +318,18 @@ export function build({ days = 30, now = Date.now() } = {}) {
     if (r.status !== 'RUNNING') continue;
     const s = sessions.get(r.session_id);
     if (s?.status === 'COMPLETED') { r.status = 'UNKNOWN'; r.duration_ms = null; }  // session ended without SubagentStop - duration unknown
-    else if (now - Date.parse(s?.lastActivity || r.started) > RUN_STALE_MS) { r.status = 'STALE'; r.duration_ms = null; }
-    else r.duration_ms = null; // running: the client computes duration from `started` (stable data for change comparison)
+    else {
+      const last = Date.parse(r.lastEvent || r.started); r.lastEventAt = r.lastEvent || r.started;
+      const ownIdle = now - last > staleAgentMs(cfg);
+      const sessIdle = now - Date.parse(s?.lastActivity || r.started) > RUN_STALE_MS;
+      if (ownIdle || sessIdle) {
+        r.status = 'STALE'; r.stale = true; r.staleReason = ownIdle ? 'no-agent-activity' : 'session-idle';
+        const idleMin = Math.round((now - last) / 6e4); const lost = now - last >= 2 * staleAgentMs(cfg);
+        r.staleLevel = lost ? 'lost' : 'quiet'; r.staleIdleMin = idleMin; // 'lost' (idle >= 2x staleAgentMinutes) is the only level `agents --prune-stale` acts on
+        r.staleLabel = cfg.language === 'sk' ? (lost ? 'Stratený / bez odozvy' : `Bez signálu ${idleMin} min`) : (lost ? 'Lost / no response' : `No signal ${idleMin} min`);
+        r.lastActivity = r.lastEvent || r.started; const d = last - Date.parse(r.started); r.duration_ms = d >= 0 ? d : null; // stops at the last sign of life
+      } else r.duration_ms = null; // running: the client computes duration from `started` (stable data for change comparison)
+    }
   }
   for (const t of tasks.values()) {
     if (t.status === 'IN_PROGRESS') {
@@ -588,4 +612,25 @@ export function groupRunning(runs, cap = MAX_INSTANCES) {
     l.sort((a, b) => key(a) - key(b) || String(a.agent_id).localeCompare(String(b.agent_id)));
     return { agent_type, total: l.length, ids: l.slice(0, cap).map((r) => r.agent_id), more: Math.max(0, l.length - cap), sessions: new Set(l.map((r) => r.session_id)).size, projects: new Set(l.map((r) => r.project).filter(Boolean)).size };
   }).sort((a, b) => b.total - a.total || a.agent_type.localeCompare(b.agent_type));
+}
+
+// Live patch 007: `house.mjs agents --prune-stale`. For every STALE run with staleLevel 'lost' (idle >= 2 x staleAgentMinutes, 60 min by default) appends ONE agent.completed (status 'interrupted', source 'reconcile', DERIVED) and
+// removes that run's state/agent-<id>.json (also leftovers of runs that are already INTERRUPTED). Events are never deleted or rewritten. Idempotent:
+// an interrupted run is no longer STALE, and the event id is deterministic (a concurrent second run is deduplicated on read).
+export function pruneStaleAgents({ now = Date.now(), days = 30, emit, m } = {}) {
+  const model = m || build({ days, now });
+  const stDir = join(ROOT, 'state'); const marked = []; let stateRemoved = 0;
+  const rmState = (id) => { if (!/^[A-Za-z0-9_.-]{1,80}$/.test(String(id || ''))) return; try { unlinkSync(join(stDir, 'agent-' + id + '.json')); stateRemoved++; } catch { /* none */ } };
+  for (const r of model.runs) {
+    if (!r.agent_id) continue;
+    if (r.status === 'INTERRUPTED') { rmState(r.agent_id); continue; }
+    if (r.status !== 'STALE' || r.staleLevel !== 'lost') continue; // quiet (< 2x staleAgentMinutes) runs are only displayed, never interrupted
+    if (typeof emit === 'function') {
+      emit({ type: 'agent.completed', status: 'interrupted', source: 'reconcile', quality: 'DERIVED', session_id: r.session_id, project: r.project, agent_id: r.agent_id, agent_type: r.agent_type,
+        task_id: r.task_id, duration_ms: r.duration_ms ?? undefined, last_activity: r.lastActivity, meta: { reason: r.staleReason },
+        id: createHash('sha1').update(['reconcile', r.agent_id, r.started].join('|')).digest('hex').slice(0, 16) });
+    }
+    rmState(r.agent_id); marked.push({ agent_id: r.agent_id, agent_type: r.agent_type, project: r.project, started: r.started, lastActivity: r.lastActivity });
+  }
+  return { marked: marked.length, stateRemoved, runs: marked };
 }
