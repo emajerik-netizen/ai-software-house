@@ -207,9 +207,9 @@ test('lifecycle: 8 stages, sequential and consistent (no later failure before an
   }
   const failed = prods.reduce((n, c) => n + win.AIH_FACTORY.failedOf(c).length, 0);
   const w2 = await loadView({ factory: () => ({ available: true, products: prods }) }); const page = w2.AIH_VIEWS.tovaren.show();
-  let redCells = 0, redTags = 0, kpiVal = null;
-  page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'mc-gate') && hasClass(x, 'f') && x.kids.length && x.kids[0].attrs && x.kids[0].attrs.role === 'img') redCells++; if (hasClass(x, 'mc-tag') && hasClass(x, 'r')) redTags++; if (hasClass(x, 'mc-kpi') && /^Failed gates/.test(textOf(x))) kpiVal = Number(textOf(x).split(' ').filter(Boolean)[ 'Failed gates'.split(' ').length ]); }));
-  assert.equal(kpiVal, failed, 'KPI = number of FAIL/BLOCKED gates'); assert.equal(redTags, expTagged, 'a red row tag for every product with such a gate and no other'); assert.equal(redCells, expF - 0, 'the red stage cells of the strip');
+  let redCells = 0, redTags = 0, blkTags = 0, kpiVal = null;
+  page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'mc-gate') && hasClass(x, 'f') && x.kids.length && x.kids[0].attrs && x.kids[0].attrs.role === 'img') redCells++; if (hasClass(x, 'mc-tag') && hasClass(x, 'r')) redTags++; if (hasClass(x, 'mc-tag') && hasClass(x, 'a') && /Gate blocked|Without a tool/.test(textOf(x))) blkTags++; if (hasClass(x, 'mc-kpi') && /^Failed gates/.test(textOf(x))) kpiVal = Number(textOf(x).split(' ').filter(Boolean)[ 'Failed gates'.split(' ').length ]); }));
+  assert.equal(kpiVal, failed, 'KPI = number of FAIL/BLOCKED gates'); assert.equal(redTags + blkTags, expTagged, 'a red (failed) or amber (blocked) row tag for every product with such a gate and no other'); assert.equal(redCells, expF - 0, 'the red stage cells of the strip');
 });
 
 test('divisions: Android / Windows / iOS and macOS / Web / Microsoft 365 first, other targets after; the page renders divisions, one row per product, the rail and ONE primary button', async () => {
@@ -220,7 +220,7 @@ test('divisions: Android / Windows / iOS and macOS / Web / Microsoft 365 first, 
   const w2 = await loadView({ factory: () => FA.factoryList(ctx), 'factory-product': (q) => FA.factoryProduct(ctx, q.get('id')) });
   const page = w2.AIH_VIEWS.tovaren.show(); let rows = 0, pri = 0, cells = 0, aside = 0, labels = [];
   page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'fa-pr')) rows++; if (/\bpri\b/.test(x.className)) pri++; if (hasClass(x, 'mc-gate') && hasClass(x, 'd') || hasClass(x, 'mc-gate')) cells++; if (x.tag === 'aside') aside++; if (hasClass(x, 'fa-dv')) labels.push(textOf(x)); }));
-  assert.equal(rows, 2, 'both demo products'); assert.equal(cells, 16 + 6, '8 stage cells per product + 6 legend cells'); assert.equal(aside, 1); assert.equal(pri, 1, 'one primary button (Open approvals)');
+  assert.equal(rows, 2, 'both demo products'); assert.equal(cells, 16 + 7, '8 stage cells per product + 7 legend cells'); assert.equal(aside, 1); assert.equal(pri, 1, 'one primary button (Open approvals)');
   assert.ok(labels.some((l) => /Android/.test(l)) && labels.some((l) => /Web/.test(l)));
   const txt = page.map(textOf).join(' '); assert.match(txt, /Approvals waiting/); assert.match(txt, /Failed gates/); assert.match(txt, /Without a tool/); assert.match(txt, /Legend/);
 });
@@ -242,4 +242,10 @@ test('Wave 3: gate labels are not doubled, the gate strip wrapper is a div, one 
   assert.match(src, /toolless = \(g\) => g\.status === 'BLOCKED' && g\.reason === 'tool-not-yet-available'/); assert.match(src, /\|\| stOf\(g\.status\)\[0\]/); assert.ok(!/stOf\('FAIL'\)\[0\]/.test(src));
   const demoList = JSON.parse(JSON.stringify(await FA.factoryList(ctx))); const withTool = demoList.products.flatMap((p) => p.allGates).filter((g) => g.reason === 'tool-not-yet-available');
   assert.ok(withTool.length >= 4, 'the demo has BLOCKED gates whose tool does not exist yet, they are counted apart');
+});
+
+test('polish: blocked has its own legend entry and icon, the no-tool count is amber and last, the KPI strip has section spacing', () => {
+  const src = readFileSync(join(REPO, 'dashboard', 'factory-view.js'), 'utf8'); const css = readFileSync(join(REPO, 'dashboard', 'factory.css'), 'utf8');
+  assert.match(src, /\['f bk', T\('Blocked'\), ico\('pause'\)\]/); assert.match(src, /s\.blocked \? ico\('pause'\) : ico\('x'\)/); assert.match(src, /noTool \? 'a' : null\]\]/);
+  assert.match(css, /\.mc-gate\.bk \.cc \{ color: var\(--mc-warning-ink\)/); assert.match(css, /\.fa-root \.mc-kpis \{ margin-bottom: 28px; \}/); assert.ok(!/fa-rh em\.r/.test(css));
 });

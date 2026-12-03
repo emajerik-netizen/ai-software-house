@@ -130,7 +130,8 @@
 .fa-rail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .fa-rc { display: flex; flex-direction: column; gap: 6px; }
 .fa-rh { display: flex; align-items: center; gap: 10px; } .fa-rh b { font-size: .875rem; font-weight: 600; }
-.fa-rh em { margin-left: auto; font-style: normal; font-size: .75rem; font-weight: 600; color: var(--mc-text-2); } .fa-rh em.r { color: var(--mc-error-ink); }
+.fa-rh em { margin-left: auto; font-style: normal; font-size: .75rem; font-weight: 600; color: var(--mc-text-2); } .fa-rh em .r { color: var(--mc-error-ink); } .fa-rh em .a { color: var(--mc-warning-ink); }
+.fa-root .mc-gate.bk .cc { color: var(--mc-warning-ink); border-color: var(--mc-warning-ink); } /* blocked: its own icon and colour, still a hard stop */
 .fa-ap, .fa-fl, .fa-lg { list-style: none; margin: 0; padding: 0; }
 .fa-ap li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--mc-border); font-size: .8125rem; min-width: 0; }
 .fa-ap li > span { min-width: 0; overflow-wrap: anywhere; } .fa-ap small { display: block; color: var(--mc-text-2); font-size: .75rem; }
@@ -142,7 +143,7 @@
 .fa-lg .mc-gate { width: 26px; height: 26px; flex: none; } .fa-lg .mc-gate::before { display: none; }
 .fa-wide { width: 100%; margin-top: 6px; }
 .fa-sm, .fa-nm small { min-width: 0; }
-.fa-root .mc-kpis { margin-bottom: 4px; }
+.fa-root .mc-kpis { margin-bottom: 28px; }
 .fa-root .mc-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1200px) { .fa-root .mc-kpis .mc-kr { display: none; } .fa-root .mc-kpis .mc-kpi-t { border: 0; margin: 0; } }
 @media (max-width: 1100px) { .fa-g06 { grid-template-columns: minmax(0, 1fr); } .fa-rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; } }

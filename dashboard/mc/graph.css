@@ -107,21 +107,21 @@
 .mc-fchip .lb{text-transform:capitalize}
 .mc-fchip b{font:600 12px var(--gc-mono)}
 .mc-fshown{color:var(--gc-mu);margin-left:6px;white-space:nowrap}
-.mc-glegend{position:absolute;left:62px;bottom:14px;width:268px;background:var(--gc-ovl);border:1px solid var(--gc-bd);border-radius:10px;padding:10px 14px;z-index:2}
+.mc-glegend{position:absolute;left:62px;bottom:14px;width:max-content;max-width:calc(100% - 80px);background:var(--gc-ovl);border:1px solid var(--gc-bd);border-radius:10px;padding:10px 14px;z-index:2}
 .mc-lg-t{font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--gc-mu);margin-bottom:8px}
 .mc-lg-t small{font-size:12px;text-transform:none;letter-spacing:0;color:var(--gc-fa);font-weight:400;margin-left:6px}
 .mc-lg-st{display:flex;gap:14px;margin-bottom:8px;font-size:12px;color:var(--gc-tx)}
 .mc-lg-st span{display:flex;align-items:center;gap:6px}
 .mc-lring{width:11px;height:11px;border-radius:50%;border:2.5px solid var(--gc-es);display:inline-block}
 .mc-lring.g{border-color:var(--gc-g)}.mc-lring.a{border-color:var(--gc-a)}.mc-lring.r{border-color:var(--gc-r)}
-.mc-lg-l{display:flex;align-items:center;gap:10px;color:var(--gc-mu);min-height:20px;padding:2px 0;line-height:1.25;font-size:12px}.mc-lg-l svg{flex:none}
+.mc-lg-l{white-space:nowrap;display:flex;align-items:center;gap:10px;color:var(--gc-mu);min-height:20px;padding:2px 0;line-height:1.25;font-size:12px}.mc-lg-l svg{flex:none}
 .mc-lline{stroke-width:2;stroke-linecap:round}
 .mc-lline.rec{stroke:var(--gc-er)}.mc-lline.str{stroke:var(--gc-es);stroke-width:1.4;stroke-dasharray:4 5}.mc-lline.new{stroke:var(--gc-new);stroke-width:2.6;stroke-dasharray:5 9}
 /* fullscreen: native Fullscreen API when present, otherwise the CSS fallback (WKWebView) */
 .mc-gcanvas:fullscreen{width:100vw;height:100vh;border-radius:0;background-color:var(--gc-canvas)}
 .mc-gfull{position:fixed!important;inset:0;z-index:9999;width:auto!important;height:auto!important;border-radius:0!important}
 /* 1024: the legend moves up the left side of the zoom control; nothing overlaps the bar */
-@media (max-width:1100px){.mc-fbar{max-width:calc(100% - 200px)}.mc-minimap{width:120px;height:84px}.mc-glegend{width:240px}}
+@media (max-width:1100px){.mc-fbar{max-width:calc(100% - 200px)}.mc-minimap{width:120px;height:84px}.mc-glegend{max-width:calc(100% - 76px)}}
 @media (prefers-reduced-motion:reduce){.mc-edge.is-new .mc-epath{animation:none;stroke-dasharray:none}.mc-gcanvas *{transition:none!important}}
 @media (forced-colors:active){
   .mc-nb,.mc-vnode,.mc-vadv,.mc-vown,.mc-ncard,.mc-epath,.mc-colline{stroke:CanvasText}.mc-nf,.mc-gcanvas{background:Canvas}

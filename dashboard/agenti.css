@@ -616,3 +616,17 @@ i.ag-m-opus { background: var(--mc-model-opus); } i.ag-m-sonnet { background: va
   .ag-root .ag-info > button { width: 40px; height: 40px; border-color: transparent; }
   .ag-root .ag-info > button::before { content: ""; width: 20px; height: 20px; border: 1px solid var(--mc-border-strong); border-radius: 50%; position: absolute; }
 }
+
+/* WP-D1 polish */
+.ag-kcs .mc-kc .ag-kc-s { color: var(--mc-text-2); font-size: .75rem; }
+.ag-root .mc-kpis.c5 .mc-kpi-t.ag-long { flex-wrap: wrap; }
+.ag-root .mc-kpis.c5 .mc-kpi-t.ag-long > span { flex: 1 1 100%; }
+.ag-root .mc-kpis.c5 .mc-kpi-t.ag-long > b { margin-left: auto; }
+.ag-org-row { --mc-drawer-w: 400px; }
+.ag-drawer .mc-tabs { gap: 8px; padding: 0 12px; }
+.ag-drawer .mc-tabs button { padding: 9px 0; font-size: .8125rem; flex: none; }
+@media (max-width: 1100px) { .ag-drawer .mc-tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } }
+.ag-info > button { display: inline-grid; place-items: center; line-height: 1; }
+.ag-root .ag-info > button::before { top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.ag-feed-b .ag-feed-who { margin-right: 6px; }
+.ag-feed-b .ag-feed-st { gap: 5px; }

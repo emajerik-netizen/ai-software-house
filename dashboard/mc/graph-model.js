@@ -279,7 +279,8 @@
       const ag = agentsById.get(r.type) || {}, used = family(r.model), cfg = family(ag.model), mismatch = !!(cfg && used && cfg !== used);
       const depth = depthOf(r, 0); if (depth > maxD.v) maxD.v = depth;
       const label = r.type + (r.of > 1 ? ' #' + r.idx : ''), mins = minutes(r.started, now);
-      let sub = mins === null ? SN[r.state] : r.state === 'RUNNING' ? fmt(T('{0} min'), mins) : r.state === 'FAILED' ? fmt(T('failed {0} min ago'), mins) : r.state === 'BLOCKED' ? fmt(T('blocked {0} min'), mins) : r.state === 'STALE' ? fmt(T('stale {0} min'), mins) : fmt(T('waiting {0} min'), mins);
+      const dur = mins === null ? '' : mins < 60 ? fmt(T('{0} min'), mins) : Math.floor(mins / 60) + ' h' + (mins % 60 ? ' ' + (mins % 60) + ' min' : ''); // < 60: minutes, else 'X h Y min' (host format)
+      let sub = mins === null ? SN[r.state] : r.state === 'RUNNING' ? dur : r.state === 'STALE' ? fmt(T('stale · {0}'), dur) : (r.state === 'FAILED' ? T('failed') : r.state === 'BLOCKED' ? T('blocked') : T('waiting')) + ' · ' + dur;
       if (mismatch) sub += ' · ' + fmt(T('{0} models'), 2);
       const parentNode = r.parentType !== 'ceo' && typeFirst.has(r.parentType) && typeFirst.get(r.parentType) !== r ? typeFirst.get(r.parentType) : null;
       const n = mk('run', r.id, label, sub, { columnId: 'd' + depth, state: r.state, tier: ag.tier || null, project: r.project, projects: [r.project], agentType: r.type, runId: r.runId, startedAt: r.started, subTone: mismatch && r.state === 'RUNNING' ? 'a' : tone(r.state),

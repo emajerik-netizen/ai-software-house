@@ -198,4 +198,4 @@
 
 /* M8: measured bar whose covering gate fails: neutral, not green */
 .ds-dqg .mc-bar > i.n { background: var(--mc-text-3); }
-.ds-dqr .ds-dqn small { color: var(--mc-error-ink, var(--mc-text-2)); }
+.ds-dqg .ds-dqr .ds-dqnote { grid-column: 1 / -1; order: 4; color: var(--mc-text-2); font-size: var(--mc-fs-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } /* normal text under the bar, at most 2 lines, not red */

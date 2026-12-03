@@ -114,11 +114,11 @@
     out.forEach((s, i) => { const prev = out[i - 1]; s.conn = i && s.st === 'd' && prev && (prev.st === 'd' || prev.st === 'skip') ? 'cg' : i && s.st === 'r' && prev && (prev.st === 'd' || prev.st === 'skip' || prev.st === 'r') ? 'co' : ''; });
     return out;
   }
-  const stageIcon = (s) => (s.st === 'd' ? ico('check') : s.st === 'f' ? ico('x') : s.st === 'r' ? ico('play') : s.st === 'w' ? (s.icon === 'warn' ? ico('warn') : lockIcon()) : null);
+  const stageIcon = (s) => (s.st === 'd' ? ico('check') : s.st === 'f' ? (s.blocked ? ico('pause') : ico('x')) : s.st === 'r' ? ico('play') : s.st === 'w' ? (s.icon === 'warn' ? ico('warn') : lockIcon()) : null);
   const stageWord = (s) => (s.st === 'w' ? (s.icon === 'warn' ? T('Needs a new check') : T('Waiting for approval')) : s.st === 'f' && s.blocked ? T('Blocked') : SW[s.st]);
   const gateCell = (s) => {
     const word = stageWord(s); const own = s.label + ': ' + word; const why = s.why.filter((x) => x !== own); const tip = own + (why.length ? ' (' + why.join('; ') + ')' : '') + (s.ooo ? ' - ' + T('stopped although earlier stages have not run yet') : '');
-    return h('div', { class: 'mc-gate ' + s.st + (s.conn ? ' ' + s.conn : '') }, h('span', { class: 'cc', role: 'img', 'aria-label': tip, title: tip }, stageIcon(s)));
+    return h('div', { class: 'mc-gate ' + s.st + (s.blocked ? ' bk' : '') + (s.conn ? ' ' + s.conn : '') }, h('span', { class: 'cc', role: 'img', 'aria-label': tip, title: tip }, stageIcon(s)));
   };
   // divisions: the first target decides (a product has one row); order = the concept, other targets after
   const DIVS = [['android', T('Android'), ['android']], ['windows', T('Windows'), ['windows']], ['apple', T('iOS and macOS'), ['ios', 'macos']], ['web', T('Web'), ['web']], ['m365', T('Microsoft 365'), ['m365']]];
@@ -136,7 +136,11 @@
   }
   function rowTag(c) {
     if (c.error) return h('span', { class: 'mc-tag r' }, ico('warn'), T('Could not be read'));
-    if (failedOf(c).length) return h('span', { class: 'mc-tag r' }, ico('x'), failedOf(c).some((g) => g.status === 'FAIL') ? T('Gate failed') : T('Gate blocked'));
+    const hard = failedOf(c);
+    if (hard.length) { // FAIL = red; BLOCKED = amber with the pause icon of the legend; blocked only because the tool does not exist yet = the same amber "without a tool" style as the KPI
+      if (hard.some((g) => g.status === 'FAIL')) return h('span', { class: 'mc-tag r' }, ico('x'), T('Gate failed'));
+      return h('span', { class: 'mc-tag a' }, ico('pause'), hard.every(toolless) ? T('Without a tool') : T('Gate blocked'));
+    }
     if (c.pending && c.pending.length) return h('span', { class: 'mc-tag a' }, lockIcon(), TP('1 approval waiting', '{0} approvals waiting', c.pending.length));
     if (c.deliveryReady) return h('span', { class: 'mc-tag g' }, ico('check'), T('ready for handover'));
     if (c.codeVerified) return h('span', { class: 'mc-tag g' }, ico('check'), T('code verified'));
@@ -168,12 +172,12 @@
     return h('section', { class: 'mc-kpis', 'aria-label': T('Factory summary') },
       kpi(T('Products in work'), work.length, [[T('All products'), String(ok.length)], [T('Ready for handover'), String(ready.length)]]),
       kpi(T('Approvals waiting'), pend.length, [[T('Oldest'), oldest], [T('Products'), String(new Set(pend.map((a) => a.pid)).size)]]),
-      kpi(T('Failed gates'), fails.length, [[T('Without a tool'), String(noTool)], [T('Products'), String(failedProducts)], [fails[0] ? fails[0].c.name : T('Latest'), fails[0] ? gateName(fails[0].g.gate) : NA, fails[0] ? 'r' : null]], fails.length ? 'bad' : ''),
+      kpi(T('Failed gates'), fails.length, [[T('Products'), String(failedProducts)], [fails[0] ? fails[0].c.name : T('Latest'), fails[0] ? gateName(fails[0].g.gate) : NA, fails[0] ? 'r' : null], [T('Without a tool'), String(noTool), noTool ? 'a' : null]], fails.length ? 'bad' : ''),
       kpi(T('Code verified'), verified.length, [[T('Not verified'), String(ok.length - verified.length)], [T('Ready for handover'), String(ready.length)]]));
   }
   // m9: the legend sits under the lifecycle (left column) so it is visible at 1440 x 900 without scrolling the rail
   function legend() {
-    return h('div', { class: 'mc-card fa-rc' }, h('div', { class: 'fa-rh' }, h('b', null, T('Legend'))), h('ul', { class: 'fa-lg' }, [['d', SW.d, ico('check')], ['r', SW.r, ico('play')], ['w', T('Waiting for approval'), lockIcon()], ['w', T('Needs a new check'), ico('warn')], ['f', SW.f, ico('x')], ['n', SW.n, null]].map(([c, t, i]) => h('li', null, h('span', { class: 'mc-gate ' + c }, h('span', { class: 'cc' }, i)), t))),
+    return h('div', { class: 'mc-card fa-rc' }, h('div', { class: 'fa-rh' }, h('b', null, T('Legend'))), h('ul', { class: 'fa-lg' }, [['d', SW.d, ico('check')], ['r', SW.r, ico('play')], ['w', T('Waiting for approval'), lockIcon()], ['w', T('Needs a new check'), ico('warn')], ['f', SW.f, ico('x')], ['f bk', T('Blocked'), ico('pause')], ['n', SW.n, null]].map(([c, t, i]) => h('li', null, h('span', { class: 'mc-gate ' + c }, h('span', { class: 'cc' }, i)), t))),
       h('p', { class: 'mc-why' }, T('A failed or blocked gate is always shown. Not run is never a pass.')));
   }
   function rail(list) {
@@ -182,7 +186,7 @@
       pend.length ? h('ul', { class: 'fa-ap' }, pend.slice(0, 6).map((a) => h('li', null, h('span', null, a.title || a.id, h('small', null, a.product)), h('time', { class: 'mono' }, a.created ? AGE(Date.now() - Date.parse(a.created)) : NA)))) : h('p', { class: 'mc-why' }, T('No approval is waiting.')),
       pend.length > 6 ? h('p', { class: 'mc-why' }, TF('+{0} more', pend.length - 6)) : null,
       pend.length && window.AIH_NAVIGATE ? h('button', { type: 'button', class: 'mc-btn pri fa-wide', onclick: () => window.AIH_NAVIGATE('schvalenia') }, T('Open approvals')) : null);
-    const failed = h('div', { class: 'mc-card fa-rc' }, h('div', { class: 'fa-rh' }, h('b', null, T('Failed gates')), h('em', { class: nReal ? 'r' : null }, TF('{0} failed · {1} without a tool', nReal, fails.length - nReal))),
+    const failed = h('div', { class: 'mc-card fa-rc' }, h('div', { class: 'fa-rh' }, h('b', null, T('Failed gates')), h('em', null, h('span', { class: nReal ? 'r' : null }, TF('{0} failed', nReal)), ' · ', h('span', { class: fails.length - nReal ? 'a' : null }, TF('{0} without a tool', fails.length - nReal)))),
       fails.length ? h('ul', { class: 'fa-fl' }, fails.slice(0, 5).map(({ c, g }) => h('li', null, h('span', { class: 'fa-fi' }, ico('xc')), h('span', null, h('b', null, c.name + ' · ' + gateName(g.gate)), h('small', null, ((c.blockers || []).find((b) => b.gate === g.gate) || {}).text || stOf(g.status)[0]))))) : h('p', { class: 'mc-why' }, T('No gate has failed or is blocked.')));
     return h('aside', { class: 'fa-rail', 'aria-label': T('Gates and approvals') }, waiting, failed);
   }

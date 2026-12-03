@@ -445,7 +445,9 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   }
   const freshOf = (u) => (u ? (num(u.fresh) != null ? u.fresh : (u.input || 0) + (u.output || 0) + (u.cache_creation || 0)) : null);
   function runLabel(r, d) { const g = instGroup(r.agent_type, d), i = g.runs.findIndex((x) => x.agent_id === r.agent_id); return (r.agent_type || 'agent') + (g.total > 1 && i >= 0 ? ' #' + (i + 1) : ''); }
-  const staleSub = (r) => [r.staleLabel || T('Possibly stale run'), projName(r.project), r.lastEventAt ? T('last event ') + fmtT(r.lastEventAt) : null].filter(Boolean).join(' · ');
+  // the duration is formatted here from lastEventAt (one format everywhere); the server's staleLabel is only the fallback
+  const staleText = (r) => (r.lastEventAt && !isNaN(Date.parse(r.lastEventAt)) ? TF('stale · {0}', shortDur(r.lastEventAt)) : r.staleLabel || T('Possibly stale run'));
+  const staleSub = (r) => [staleText(r), projName(r.project), r.lastEventAt ? T('last event ') + fmtT(r.lastEventAt) : null].filter(Boolean).join(' · ');
   // what needs the owner: failed tasks, blocked / stale runs, model mismatches (AI things only - approvals are one line, decided elsewhere)
   function attentionOf(d) {
     const out = [], A = d.attention || {};
@@ -490,7 +492,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   const unitLabel = (rows) => (Math.max(0, ...rows.map((r) => r.v)) >= 1e6 ? T('Million tokens / day') : T('Thousand tokens / day'));
   const tag = (text, cls) => h('span', { class: 'mc-tag' + (cls ? ' ' + cls : '') }, text);
   const estTag = () => tag(qLabel('ESTIMATED'), 'o');
-  const kpiCard = (cls, label, big, unit, rows) => h('div', { class: 'mc-kpi' + (cls ? ' ' + cls : '') }, h('div', { class: 'mc-kpi-t' }, h('span', null, label), h('b', { class: 'num' }, big, unit ? h('small', null, unit) : null)), rows.filter(Boolean).map(([k, v, tn]) => h('div', { class: 'mc-kr' }, h('span', null, k), h('b', { class: tn || null }, v))));
+  const kpiCard = (cls, label, big, unit, rows) => h('div', { class: 'mc-kpi' + (cls ? ' ' + cls : '') }, h('div', { class: 'mc-kpi-t' + (String(label).length > 14 ? ' ag-long' : '') }, h('span', null, label), h('b', { class: 'num' }, big, unit ? h('small', null, unit) : null)), rows.filter(Boolean).map(([k, v, tn]) => h('div', { class: 'mc-kr' }, h('span', null, k), h('b', { class: tn || null }, v))));
   const secHead = (title, ...kids) => h('div', { class: 'mc-sec' }, h('span', null, title), h('i', { 'aria-hidden': 'true' }), ...kids);
   const alRow = (a, acts) => h('div', { class: 'mc-al ln ' + a.tone, 'data-q': '1' }, h('span', { class: 'mc-al-i' }, ico(a.icon)), h('div', null, h('b', null, a.title), a.sub ? h('small', null, a.sub) : null), h('div', { class: 'ag-al-acts' }, acts));
   const openNode = (id, sub) => { st.pendSel = id; goSub(sub || 'live'); };
@@ -725,7 +727,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       return h('li', { role: 'treeitem', class: 'ag-ti ag-lv' + Math.min(8, x.level - 1) + ' ag-tier-' + (n.tier || 'none') + (st.orgSel === nodeKey(n) ? ' on' : ''), 'data-node': n.id, 'data-q': '1', 'data-lv': String(Math.min(8, x.level - 1)), tabindex: n.id === first ? '0' : '-1', hidden: st.gFilter === 'all' ? !gVis(n) : !gVis(n) && !x.ch,
         'aria-level': String(x.level), 'aria-posinset': String(x.pos), 'aria-setsize': String(x.size), 'aria-selected': String(st.orgSel === nodeKey(n)), 'aria-expanded': x.ch ? String(open) : null, 'aria-label': gLabel(n, m.byId),
         onclick: () => pickNode(nodeKey(n)) },
-        x.ch ? ico(open ? 'down' : 'right') : h('span', { class: 'ag-ti-sp' }), h('b', null, n.name), n.tier ? h('span', { class: 'mc-chip ' + TIER_CLS[n.tier] }, tierName(n.tier)) : null, gState(n), gDur(n), n.project ? h('span', { class: 'ag-ti-p mono' }, n.project) : null, n.task ? h('span', { class: 'ag-ti-t' }, n.task) : null);
+        x.ch ? ico(open ? 'down' : 'right') : h('span', { class: 'ag-ti-sp' }), h('b', null, n.name.replace(/ (\d+)\/\d+$/, ' #$1')), n.tier ? h('span', { class: 'mc-chip ' + TIER_CLS[n.tier] }, tierName(n.tier)) : null, gState(n), gDur(n), n.project ? h('span', { class: 'ag-ti-p mono' }, n.project) : null, n.task ? h('span', { class: 'ag-ti-t' }, n.task) : null);
     };
     const tree = h('ul', { class: 'ag-tree', role: 'tree', 'aria-label': T('Organization chart') }, vis.map(li));
     tree.addEventListener('keydown', (e) => {
@@ -857,7 +859,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     if (r) {
       ev.push({ at: r.started, tone: 'o', text: T('Took over the task') + (parentOfRun(r, d) !== 'ceo' ? ' · ' + parentOfRun(r, d) : '') });
       for (const x of r.reports || []) ev.push({ at: x.at, tone: '', text: repLine(x), est: true });
-      if (r.status === 'STALE' || r.stale) ev.push({ at: r.lastEventAt || r.started, tone: 'a', text: r.staleLabel || T('Possibly stale run') });
+      if (r.status === 'STALE' || r.stale) ev.push({ at: r.lastEventAt || r.started, tone: 'a', text: staleText(r) });
       if (r.finished) ev.push({ at: r.finished, tone: r.status === 'FAILED' ? 'a' : '', text: STATUS_SK[r.status] || r.status });
     } else {
       for (const x of (((d.live || {}).recent) || []).filter((y) => y.agent_type === id).slice(0, 6)) ev.push({ at: x.finished || x.started, tone: x.status === 'FAILED' ? 'a' : '', text: (STATUS_SK[x.status] || x.status) + (x.description ? ': ' + x.description : '') });
@@ -871,7 +873,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const state = r ? (r.status === 'RUNNING' ? 'RUNNING' : r.status === 'BLOCKED' ? 'BLOCKED' : r.status === 'STALE' ? 'STALE' : r.status === 'FAILED' ? 'FAILED' : 'IDLE') : f ? 'FAILED' : agentState(id, d);
     const label = r ? runLabel(r, d) : id, nm = a && a.name && a.name !== a.id ? a.name : id;
     const mism = !!(mc && mc.mismatch), p = r ? latestRep(r) : null, tasks = d.tasks || [];
-    const stTxt = r && r.status === 'RUNNING' ? cap(T('running')) + ' · ' + liveDur(r.started) : r && r.staleLabel ? r.staleLabel : f ? cap(T('failed')) + ' · ' + relT(f.finished || f.created) : (STATE_TAG[state] ? cap(T(STATE_TAG[state][0])) : '');
+    const stTxt = r && r.status === 'RUNNING' ? cap(T('running')) + ' · ' + liveDur(r.started) : r && (r.staleLabel || r.lastEventAt) && r.status === 'STALE' ? staleText(r) : f ? cap(T('failed')) + ' · ' + shortDur(f.finished || f.created) : (STATE_TAG[state] ? cap(T(STATE_TAG[state][0])) : '');
     const head = dHead('bot', [nm, r && label.includes('#') ? h('span', { class: 'mono ag-mute' }, ' #' + label.split('#')[1]) : null], [OL(a && a.department ? (((d.org || {}).departments || []).find((x) => x.id === a.department) || {}).name || a.department : ''), r ? projName(r.project) : null, r ? T('session') + ' ' + sid4(r.session_id) : null].filter(Boolean).join(' · '));
     const chips = h('div', { class: 'mc-chips ag-dchips' }, stateChip(state, stTxt), mism ? tag(T('MODEL MISMATCH'), 'a') : null, r && r.stale ? tag(r.staleLevel === 'lost' ? T('LOST') : T('NO SIGNAL'), r.staleLevel === 'lost' ? 'r' : 'a') : null, r ? h('button', { type: 'button', class: 'btn ag-xs', onclick: () => goSub('sessions') }, T('Open session')) : null);
     const modelBox = () => [dsec(T('Model')), h('div', { class: 'mc-mcmp' }, h('div', null, h('small', null, T('Configured')), h('b', null, a && a.model && a.model !== 'inherit' ? famLabel(cfg) : T('inherits from the session'))),
@@ -942,7 +944,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   }
 
   // ---- 04 Live agents ----
-  const runChip = (r) => (r.status === 'STALE' ? h('span', { class: 'ag-chip ag-c-' + (r.staleLevel === 'lost' ? 'rose' : 'amber'), title: r.lastEventAt ? T('last event ') + fmtFull(r.lastEventAt) : null }, ico('warn'), r.staleLabel || STATUS_SK.STALE) : chip(r.status));
+  const runChip = (r) => (r.status === 'STALE' ? h('span', { class: 'ag-chip ag-c-' + (r.staleLevel === 'lost' ? 'rose' : 'amber'), title: r.lastEventAt ? T('last event ') + fmtFull(r.lastEventAt) : null }, ico('warn'), staleText(r)) : chip(r.status));
   function liveTables(d) {
     const L = d.live || { sessions: [], agents: [], recent: [] };
     const sCols = [{ h: T('Project') }, { h: T('Model') }, { h: T('State') }, { h: T('Start') }, { h: T('Last activity') }, { h: T('Duration') }, { h: T('Prompts'), num: 1 }, { h: T('Agents'), num: 1 }, { h: T('Tokens'), num: 1 }];
@@ -981,8 +983,10 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   function liveMap(d) {
     const L = d.live || {}, runs = runsAll(d), org = ((d.org || {}).agents) || [], att = attentionOf(d), pend = pendingOf(d), tk = tokInfo(d), failedN = (((d.attention || {}).failed) || []).length;
     const sel = st.orgSel ? resolveSel(st.orgSel, d) : null, graphMode = st.gView === 'graph';
+    const mapSum = () => { const sp = (st.G.live && st.G.live.spec) || specFor('live', d, null); return sp.edges.filter((e) => e.kind === 'recorded').reduce((n, e) => n + (e.count || 0), 0); };
+    const kcMap = () => { const all = delegToday(d), onMap = mapSum(), tip = TF('on the map {0} (running)', onMap); return h('span', { class: 'mc-kc hot', title: tip }, h('span', null, T('Delegations today')), h('b', { class: 'mono' }, fmtN(all)), all !== onMap ? h('small', { class: 'ag-kc-s' }, tip) : null); };
     const kc = (label, val, cls) => h('span', { class: 'mc-kc' + (cls ? ' ' + cls : '') }, h('span', null, label), h('b', { class: 'mono' }, val));
-    const kcRow = h('div', { class: 'mc-kpi-row ag-kcs' }, kc(T('Agents'), runs.filter((r) => r.status === 'RUNNING').length + ' / ' + org.length), kc(T('Delegations today'), fmtN(delegToday(d)), 'hot'), kc(tk.legacy ? T('Tokens today (processed)') : T('New tokens today'), fmtTok(tk.fresh)), kc(T('Approvals'), fmtN(pend.length)), kc(T('Failed'), fmtN(failedN), failedN ? 'bad' : ''), viewSeg(),
+    const kcRow = h('div', { class: 'mc-kpi-row ag-kcs' }, kc(T('Agents'), runs.filter((r) => r.status === 'RUNNING').length + ' / ' + org.length), kcMap(), kc(tk.legacy ? T('Tokens today (processed)') : T('New tokens today'), fmtTok(tk.fresh)), kc(T('Approvals'), fmtN(pend.length)), kc(T('Failed'), fmtN(failedN), failedN ? 'bad' : ''), viewSeg(),
       (railOverlay() ? h('button', { type: 'button', class: 'mc-kc alarm', 'data-rp': '1', 'aria-expanded': String(st.rail), 'aria-controls': 'ag-rail', onclick: () => openRail(!st.rail) }, ico('warn'), h('b', null, TP('1 intervention', '{0} interventions', attN(att)) + ' · ' + TP('1 approval', '{0} approvals', pend.length))) : null));
     const noRuns = !runs.some((r) => ['RUNNING', 'WAITING', 'BLOCKED', 'STALE'].includes(r.status));
     const stage = graphMode ? ensureGraph('live').host : h('section', { class: 'mc-panel ag-listpanel', 'aria-label': T('Organization and delegation') }, gTree(listFilter(gModel(d))));
