@@ -144,7 +144,7 @@ test('design-view.js (concept 07): three DQS groups, AI on a 1-5 scale with ODHA
 test('Wave 3 (design 07): project cards carry one colour chip at most, a red gate turns its measured bar neutral and shows the reason, steps have 16 px padding, dimmed results use colour not opacity', () => {
   const dv = readFileSync(join(REPO, 'dashboard', 'design-view.js'), 'utf8'); const css = readFileSync(join(REPO, 'dashboard', 'design.css'), 'utf8');
   const card = dv.slice(dv.indexOf('function projectCard'), dv.indexOf('function steps(d)')); assert.equal((card.match(/\bchip\(/g) || []).length, 2, 'two chip() call sites, mutually exclusive (error / open findings)');
-  assert.ok(!/chip\([^)]*'da'/.test(card), 'no phase chip'); assert.match(card, /TP\('1 gate failed', '\{0\} gates failed'/);
+  assert.ok(!/chip\([^)]*'da'/.test(card), 'no phase chip'); assert.match(card, /TP\('1 design gate failed', '\{0\} design gates failed'/);
   assert.match(dv, /CAT_GATE = \{ a11y: 'accessibility' \}/); assert.match(dv, /hard \? 'n' : 'g'/); assert.match(css, /\.ds-dqg \.mc-bar > i\.n \{ background: var\(--mc-text-3\)/);
   assert.match(css, /\.ds-root \.ds-steps \{[^}]*padding: 16px;/); assert.ok(!/\.ds-res td, \.ds-res th \{ opacity/.test(css));
 });

@@ -107,10 +107,11 @@ test('attentionOf: failed, blocked, stale (staleLabel / staleLevel / lastEventAt
   const E = makeEnv(); const d = data(); d.live.agents.push({ agent_id: 'run-lost', agent_type: 'qa-tester', started: iso(400), status: 'STALE', staleLevel: 'lost', staleLabel: 'Pravdepodobne stratený · 3 h', lastEventAt: iso(180), usage: usage(1), model: 'claude-haiku-4' });
   const a = E.T.attentionOf(d), by = Object.fromEntries(a.map((x) => [x.kind + ':' + x.node, x]));
   assert.ok(by['failed:fail:tf1']); assert.ok(by['mismatch:run:run-dev']);
-  assert.ok(by['stale:run:run-arch'] && by['stale:run:run-arch'].tone === 'a' && /Možno zaseknutý · 23 min/.test(by['stale:run:run-arch'].sub));
-  assert.ok(by['stale:run:run-lost'].tone === 'r' && /Pravdepodobne stratený · 3 h/.test(by['stale:run:run-lost'].sub), 'level "lost" is red');
+  assert.ok(by['stale:run:run-arch'] && by['stale:run:run-arch'].tone === 'a' && /zastaraný · 23 min/.test(by['stale:run:run-arch'].sub), 'duration from lastEventAt via shortDur: ' + by['stale:run:run-arch'].sub);
+  assert.ok(by['stale:run:run-lost'].tone === 'r' && /zastaraný · 3 h/.test(by['stale:run:run-lost'].sub), 'level "lost" is red');
   assert.equal(a[0].tone, 'r', 'red first');
-  const chip = E.T.runChip(d.live.agents[1]); assert.match(text(chip), /Možno zaseknutý · 23 min/);
+  const chip = E.T.runChip(d.live.agents[1]); assert.match(text(chip), /zastaraný · 23 min/);
+  const nl = { ...d.live.agents[1] }; delete nl.lastEventAt; assert.match(text(E.T.runChip(nl)), /Možno zaseknutý · 23 min/, 'fallback to the server staleLabel');
 });
 
 test('model comparison: configured (agent file) vs recorded (run usage); a mismatch is flagged, never explained', () => {
@@ -244,4 +245,11 @@ test('wave 3: no private project names in agenti.js; one window for delegation c
   const st = all(E.T.st.titleEl, (x) => x.attrs.role === 'status'); assert.equal(st.length, 1); assert.ok(!/\d{4}|updated|aktualizovan/.test(text(st[0])), 'status text only: ' + text(st[0]));
   E.T.st.gQ = 'zz'; E.T.st.sub = 'live'; E.T.st.root = el('div'); E.T.st.body = el('div'); E.T.st.titleEl = el('div'); E.T.st.head = el('div'); E.T.st.toastEl = el('div');
   E.win.AIH_VIEWS = undefined;
+});
+
+test('polish: Live KPI shows how many delegations are on the map; list names use #N', () => {
+  const E = makeEnv(); const d = withData(E, data()); E.T.st.sub = 'live'; E.T.st.gView = 'graph';
+  d.live.delegations.push({ from: 'ceo', to: 'qa-tester', count: 9, today: 9, lastTs: iso(3), fromRun: null, toRun: 'run-finished' });
+  const tx = text({ children: [].concat(E.T.VIEWS.live(d)).flat(Infinity) });
+  assert.match(tx, /Delegácie dnes\s+12/); assert.match(tx, /na mape 3 \(bežiace\)/);
 });

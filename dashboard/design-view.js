@@ -151,8 +151,8 @@
     const gates = (c.gates || []).filter((g) => g.state !== 'na'); const cnt = (st) => gates.filter((g) => g.status === st).length;
     const nF = cnt('FAIL'), nB = cnt('BLOCKED');
     const row = (cls, icon, text) => h('span', { class: 'ds-mg ' + cls }, ico(icon), h('span', null, text));
-    const gateRows = [nF ? row('er', 'xc', TP('1 gate failed', '{0} gates failed', nF)) : null, nB ? row('er', 'xc', TP('1 gate blocked', '{0} gates blocked', nB)) : null,
-      gates.length && !nF && !nB ? (gates.every((g) => g.status === 'PASS') ? row('ok', 'okc', T('All gates passed')) : row('wa', 'warn', T('Some gates are not confirmed'))) : null].filter(Boolean);
+    const gateRows = [nF ? row('er', 'xc', TP('1 design gate failed', '{0} design gates failed', nF)) : null, nB ? row('er', 'xc', TP('1 design gate blocked', '{0} design gates blocked', nB)) : null,
+      gates.length && !nF && !nB ? (gates.every((g) => g.status === 'PASS') ? row('ok', 'okc', T('All design gates passed')) : row('wa', 'warn', T('Some design gates are not confirmed'))) : null].filter(Boolean);
     return h('button', { type: 'button', class: 'ds-card', 'aria-pressed': String(c.id === S.sel), 'data-pid': c.id, onclick: () => select(c.id) },
       h('span', { class: 'ds-card-h' }, h('span', { class: 'ds-ico' }, ico('layers')), h('span', { class: 'ds-card-t' }, h('b', null, c.name), h('small', null, platformOf(c) + ' · ' + (c.version || NA) + ' · ' + (PHASES.find((p) => p[0] === c.designPhase) || [0, NA])[1]))),
       c.error ? chip(T('Could not be read'), 'er', 'warn') : [
@@ -187,9 +187,9 @@
       kpi(T('AI assessment – subjective'), aiAvg(q), 5, q.assessed.coverage, T('The opinion of a reviewing agent. It is not a measurement.'), T('subjective'))), overall, h('p', { class: 'mc-why ds-pad' }, dqsLine(d)));
   }
   // Overview card (concept 07): three groups. Measured = checks that ran (passed / total); AI estimate = rating 1-5 with the word ODHAD; not run = hatched bar, never a number.
-  function dqsRow(name, hint, kind, value, frac) {
+  function dqsRow(name, hint, kind, value, frac, note) {
     const bar = h('span', { class: 'mc-bar' + (kind === 'na' ? ' na' : ''), 'aria-hidden': 'true' }, kind === 'na' ? null : h('i', { class: kind })); if (kind !== 'na') bar.firstChild.style.width = Math.max(0, Math.min(100, frac * 100)) + '%';
-    return h('div', { class: 'mc-dq ds-dqr' }, h('span', { class: 'ds-dqn' }, h('b', null, name), hint ? h('small', null, hint) : null), bar, h('b', { class: 'mono' }, value));
+    return h('div', { class: 'mc-dq ds-dqr' }, h('span', { class: 'ds-dqn' }, h('b', null, name), hint ? h('small', null, hint) : null), bar, h('b', { class: 'mono' }, value), note ? h('small', { class: 'ds-dqnote' }, note) : null);
   }
   function dqsCard(d) {
     const q = d.dqsFull || d.dqs; const cats = q.categories || []; const sp = (d.dqs && d.dqs.split) || null;
@@ -199,7 +199,7 @@
     return sec('ds-dqc-h', T('Design Quality Score · DQS'), d.demo ? h('span', { class: 'mc-tag' }, T('DEMO DATA')) : null, summary,
       h('div', { class: 'ds-dqg' },
         grp(T('Measured'), null, q.measured && q.measured.coverage ? TF('Covers {0} % of the weights', q.measured.coverage) : T('not measured yet'),
-          m.map((c) => { const gt = (d.gates || []).find((g) => g.gate === CAT_GATE[c.id]); const hard = gt && (gt.status === 'FAIL' || gt.status === 'BLOCKED'); return dqsRow(CAT[c.id] || c.id, hard ? (gt.text || (gt.reason ? String(gt.reason) : T('Blocked'))) : null, hard ? 'n' : 'g', TF('{0} of {1} checks', c.measured.passed, c.measured.passed + c.measured.failed), c.measured.passed + c.measured.failed ? c.measured.passed / (c.measured.passed + c.measured.failed) : 0); })),
+          m.map((c) => { const gt = (d.gates || []).find((g) => g.gate === CAT_GATE[c.id]); const hard = gt && (gt.status === 'FAIL' || gt.status === 'BLOCKED'); return dqsRow(CAT[c.id] || c.id, null, hard ? 'n' : 'g', (hard ? TF('{0} of {1} static · browser checks not run', c.measured.passed, c.measured.passed + c.measured.failed) : TF('{0} of {1} checks', c.measured.passed, c.measured.passed + c.measured.failed)), c.measured.passed + c.measured.failed ? c.measured.passed / (c.measured.passed + c.measured.failed) : 0, hard ? (gt.text || (gt.reason ? String(gt.reason) : T('Blocked'))) : null); })),
         grp(T('AI assessment – subjective'), h('span', { class: 'mc-tag nv' }, T('ESTIMATE')), T('scale 1-5, an opinion, not a measurement'),
           a.map((c) => dqsRow(CAT[c.id] || c.id, null, 'v', c.assessed.rating + ' / 5', c.assessed.rating / 5))),
         grp(T('Not run'), null, T('no data - never shown as a number'),

@@ -48,7 +48,7 @@ test('renderer: names are never dropped by zoom level, type is scaled to stay re
 test('renderer: count pills avoid names / hexes / other pills, badges scale with --gls, long second lines end with an ellipsis', () => {
   const js = read('dashboard/mc/graph.js');
   assert.match(js, /const clash = \(r\) =>/); assert.match(js, /placed\.push\(pillBox/); assert.match(js, /mc-badge ' \+ b\.tone, transform: S\.gls > 1/);
-  assert.match(js, /trunc\(n\.sub, subMax\(n, S\.gls\)\)/);
+  assert.match(js, /subText\(n, S\.gls\)/); assert.match(js, /function addPlates/); assert.match(js, /while \(L > 6 && clash\(L\)\)/, 'names are shortened, never dropped'); assert.match(js, /headerHit\(v\)/);
 });
 
 test('wave 3 graph fixes: labels have a canvas-coloured patch, selection ring, svg is no Tab stop, structure edges keep full opacity, resize refits, isNew follows toRun, no layoutOnly', () => {
@@ -60,4 +60,12 @@ test('wave 3 graph fixes: labels have a canvas-coloured patch, selection ring, s
   // isNew goes to the edge of the run named by delegation.toRun
   const d = bigLive(); d.live.delegations = [{ from: 'ceo', to: 'ag0', count: 3, today: 1, lastTs: Date.now(), toRun: 'r1' }]; d.live.agents[1].agent_type = 'ag0';
   const s = M.liveModel(d, { prevMaxDelegationTs: 0 }), e = s.edges.find((x) => x.isNew); assert.ok(e, 'one new edge'); assert.equal(e.to, 'run:r1');
+});
+
+test('live node sub texts use the host format: "zastaraný · 4 h 58 min", "zlyhal · 26 min", minutes below 60', () => {
+  const d = bigLive(); d.live.agents[0].status = 'RUNNING'; d.live.agents[0].started = new Date(Date.now() - 298 * 60000).toISOString(); d.live.agents[1].stale = true; d.live.agents[1].started = new Date(Date.now() - 298 * 60000).toISOString();
+  d.attention.failed = [{ task_id: 'tf', agent: 'ag3', project: 'x/p0', created: new Date(Date.now() - 27 * 60000).toISOString(), finished: new Date(Date.now() - 26 * 60000).toISOString() }];
+  const T = (k) => ({ 'stale · {0}': 'zastaraný · {0}', failed: 'zlyhal', '{0} min': '{0} min' }[k] || k), s = M.liveModel(d, { t: T });
+  const sub = (id) => s.nodes.find((n) => n.id === id).sub;
+  assert.equal(sub('run:r1'), 'zastaraný · 4 h 58 min'); assert.equal(sub('run:r0'), '4 h 58 min'); assert.equal(sub('fail:tf'), 'zlyhal · 26 min');
 });
