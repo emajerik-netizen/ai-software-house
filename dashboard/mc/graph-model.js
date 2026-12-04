@@ -69,7 +69,8 @@
   const titleCase = (s) => String(s).split(/[-_\s]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
   // 'one|few|many' (Slovak) or 'one|many' (English): the dictionary entry carries the forms
   const plural = (form, n) => { const p = String(form).split('|'); const i = p.length >= 3 ? (n === 1 ? 0 : n >= 2 && n <= 4 ? 1 : 2) : (n === 1 ? 0 : p.length - 1); return n + ' ' + p[i]; };
-  const advLabel = (a) => (/fable/i.test(a.id) ? 'Fable' : a.id);
+  const dispName = (id, T) => (/fable|cto-advisor/i.test(String(id || '')) ? (T ? T('Brain') : 'Brain') : id); // the advisor is shown as "Brain" (sk: Mozog); search still matches the agent id
+  const advLabel = (a, T) => dispName(a.id, T);
   const isAdvisor = (a) => /fable|cto-advisor/.test(String(a.id || '')) || (a.tier === 'top' && a.department === 'board');
 
   // search highlight: every whitespace separated word must occur in the node's search text
@@ -164,7 +165,7 @@
     const advInfo = advisorA ? info.get(advisorA.id) : null;
     if (advInfo && pass(F, advInfo)) {
       shownAgents.push(advInfo);
-      nodes.push(mk('advisor', 'adv:' + advisorA.id, advLabel(advisorA), T('Advisor').toLowerCase(), { columnId: 'ceo', state: advInfo.state === 'NEVER' || advInfo.state === 'IDLE' ? '' : advInfo.state, agentType: advisorA.id, tier: advInfo.tier, members: [advisorA.id],
+      nodes.push(mk('advisor', 'adv:' + advisorA.id, advLabel(advisorA, T), T('Advisor').toLowerCase(), { columnId: 'ceo', state: advInfo.state === 'NEVER' || advInfo.state === 'IDLE' ? '' : advInfo.state, agentType: advisorA.id, tier: advInfo.tier, members: [advisorA.id],
         a11yLabel: T('Advisor') + ' ' + advisorA.id, search: (T('Advisor') + ' ' + advisorA.id).toLowerCase(), glyph: 'advisor' }));
       overlays.push({ id: 'e:ceo>adv', from: 'ceo', to: 'adv:' + advisorA.id, kind: 'advisor', count: 0, today: 0, lastTs: 0, isNew: false });
     }
@@ -185,7 +186,7 @@
       nodes.push(node);
       if (exp) for (const x of ags) {
         const nm = x.a.id; const lbl = nm + ', ' + (x.a.tier ? x.a.tier + ', ' : '') + SN[x.state] + (x.mismatch ? ', ' + T('model mismatch') : '');
-        nodes.push(mk('agent', nm, nm, SN[x.state], { columnId: b.columnId, state: x.state, tier: x.tier, parent: b.id, w: 200, h: 46, cy: 23, r: 17, agentType: nm, members: [nm], subTone: tone(x.state),
+        nodes.push(mk('agent', nm, dispName(nm, T), SN[x.state], { columnId: b.columnId, state: x.state, tier: x.tier, parent: b.id, w: 200, h: 46, cy: 23, r: 17, agentType: nm, members: [nm], subTone: tone(x.state),
           projects: x.projects, model: { configured: x.cfg, used: x.used ? [x.used] : [], mismatch: x.mismatch }, badge: badgeFor(x.state === 'FAILED' ? 'FAILED' : '', 0), a11yLabel: lbl, search: nm.toLowerCase() + ' ' + (x.projects.join(' ')).toLowerCase(), glyph: nm }));
       }
     }
@@ -272,13 +273,13 @@
     nodes.push(...personNodes(O, T, sessRun ? 'RUNNING' : 'IDLE', sessModel ? sessModel[0].toUpperCase() + sessModel.slice(1) : ''));
     edges.push({ id: 'e:owner>ceo', from: 'owner', to: 'ceo', kind: 'structure', count: 0, today: 0, lastTs: 0, isNew: false });
     const advisorA = (O.agents || []).find(isAdvisor);
-    if (advisorA) { nodes.push(mk('advisor', 'adv:' + advisorA.id, advLabel(advisorA), T('Advisor').toLowerCase(), { columnId: 'ceo', agentType: advisorA.id, members: [advisorA.id], a11yLabel: T('Advisor') + ' ' + advisorA.id, search: (T('Advisor') + ' ' + advisorA.id).toLowerCase(), glyph: 'advisor' }));
+    if (advisorA) { nodes.push(mk('advisor', 'adv:' + advisorA.id, advLabel(advisorA, T), T('Advisor').toLowerCase(), { columnId: 'ceo', agentType: advisorA.id, members: [advisorA.id], a11yLabel: T('Advisor') + ' ' + advisorA.id, search: (T('Advisor') + ' ' + advisorA.id).toLowerCase(), glyph: 'advisor' }));
       overlays.push({ id: 'e:ceo>adv', from: 'ceo', to: 'adv:' + advisorA.id, kind: 'advisor', count: 0, today: 0, lastTs: 0, isNew: false }); }
     const shown = []; const maxD = { v: 1 };
     for (const r of kept) {
       const ag = agentsById.get(r.type) || {}, used = family(r.model), cfg = family(ag.model), mismatch = !!(cfg && used && cfg !== used);
       const depth = depthOf(r, 0); if (depth > maxD.v) maxD.v = depth;
-      const label = r.type + (r.of > 1 ? ' #' + r.idx : ''), mins = minutes(r.started, now);
+      const label = dispName(r.type, T) + (r.of > 1 ? ' #' + r.idx : ''), mins = minutes(r.started, now);
       const dur = mins === null ? '' : mins < 60 ? fmt(T('{0} min'), mins) : Math.floor(mins / 60) + ' h' + (mins % 60 ? ' ' + (mins % 60) + ' min' : ''); // < 60: minutes, else 'X h Y min' (host format)
       let sub = mins === null ? SN[r.state] : r.state === 'RUNNING' ? dur : r.state === 'STALE' ? fmt(T('stale · {0}'), dur) : (r.state === 'FAILED' ? T('failed') : r.state === 'BLOCKED' ? T('blocked') : T('waiting')) + ' · ' + dur;
       if (mismatch) sub += ' · ' + fmt(T('{0} models'), 2);

@@ -61,7 +61,7 @@
   "sub.nodata": "No data yet - rate_limits are only sent by the terminal status line (the claude command), not by VS Code or Claude Desktop. Work once in a terminal.",
   "rec.unused": "Agent {id} was not used in {days} days - consider merging it or sharpening its description.",
   "rec.builtin": "Built-in agent {id}: {runs}x ({k}k tokens). Prefer named agents with a cheaper model.",
-  "rec.fable": "{n}x Fable outside cto-advisor (e.g. a built-in agent inherited Fable) - check it.",
+  "rec.fable": "{n}x the Brain model (Fable) outside cto-advisor (e.g. a built-in agent inherited it) - check it.",
   "rec.reads": "{n} agent runs read > 60 files/searches - check Graphify-first.",
   "ts.note": "Saving = baseline (manual effort without AI) - human time with AI (including checks and fixes). Delivery speed-up = baseline / actual delivery time. Parallel agents are not added to delivery time.",
   "eff.fewer": "fewer than {min} runs ({runs})",
