@@ -417,7 +417,7 @@
             const dx = Math.max(24, (b.x - a.x) * 0.5), at = (t) => { const u = 1 - t, bz = (p0, p1, p2, p3) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3; return { x: bz(a.x, a.x + dx, b.x - dx, b.x), y: bz(a.y, a.y, b.y, b.y) }; };
             let best = null; for (const off of [0, -1, 1]) { for (const t of [0.78, 0.7, 0.62, 0.86, 0.54, 0.46, 0.38, 0.9]) { const c0 = at(t), c = { x: c0.x, y: c0.y + off * 24 * S.gls }, n0 = clash(pillBox(c.x, c.y, e.count + '×')); if (!best || n0 < best.n) best = { n: n0, c }; if (!n0) break; } if (best.n === 0) break; }
             midx = best.c.x; midy = best.c.y; placed.push(pillBox(midx, midy, e.count + '×')); } }
-        const lbl = e.kind === 'advisor' ? T('advises') : e.count > 0 ? e.count + '×' : '';
+        const lbl = e.kind === 'advisor' ? (e.plain ? '' : T('advises')) : e.count > 0 ? e.count + '×' : '';
         const sig = [d, e.kind, lbl, S.gls, num(midx), num(midy), e.id === flashId ? 'n' : ''].join('|');
         if (rec.sig !== sig) {
           rec.sig = sig; rec.from = e.from; rec.to = e.to; rec.el.setAttribute('class', 'mc-edge k-' + e.kind + (e.id === flashId ? ' is-new' : '') + (S.hl ? ' is-dim' : ''));

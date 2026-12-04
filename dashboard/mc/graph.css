@@ -60,6 +60,11 @@
 .mc-vnode{stroke:var(--gc-es);stroke-width:1.4;stroke-dasharray:3 3;fill:var(--gc-vfill);stroke-linejoin:round}
 .mc-vadv{stroke:var(--gc-vi);stroke-width:1.4;stroke-dasharray:3 3;fill:var(--gc-vfill)}
 .mc-vown{stroke:var(--gc-es);stroke-width:1.4;fill:var(--gc-vfill)}
+.mc-node.s-RUNNING .mc-vadv{stroke:var(--gc-g);stroke-width:3;stroke-dasharray:none}
+.mc-node.s-WAITING .mc-vadv,.mc-node.s-BLOCKED .mc-vadv{stroke:var(--gc-a);stroke-width:3;stroke-dasharray:none}
+.mc-node.s-STALE .mc-vadv{stroke:var(--gc-a);stroke-width:3;stroke-dasharray:5 4}
+.mc-node.s-FAILED .mc-vadv{stroke:var(--gc-r);stroke-width:3;stroke-dasharray:none}
+.mc-node.s-RUNNING .mc-glyph.dim path{stroke:var(--gc-icon)}
 .mc-nlabel{fill:var(--gc-tx);font:600 13px var(--gc-font);font-size:calc(13px*var(--gls,1))}
 .mc-lbg{fill:var(--gc-canvas);stroke:none;pointer-events:none}
 .mc-selring{display:none;fill:none;stroke:var(--gc-o);stroke-width:2;stroke-dasharray:4 3;pointer-events:none}

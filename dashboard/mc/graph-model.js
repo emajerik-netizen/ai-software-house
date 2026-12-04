@@ -254,7 +254,10 @@
     for (const f of (data.attention && data.attention.failed) || []) raw.push({ id: 'fail:' + f.task_id, runId: f.task_id, type: f.agent, state: 'FAILED', started: f.finished || f.created, project: f.project || '', model: '', taskId: f.task_id, desc: f.description || '' });
     const total = raw.length;
     for (const r of raw) { const ag = agentsById.get(r.type) || {}; r.ok = pass(F, { state: r.state, projects: [r.project], used: family(r.model), tier: ag.tier || null }); }
-    const byType = new Map(); for (const r of raw) (byType.get(r.type) || byType.set(r.type, []).get(r.type)).push(r);
+    const advisorA = (O.agents || []).find(isAdvisor), advId = advisorA ? advisorA.id : null;
+    const byStart0 = (x, y) => (Date.parse(x.started) || 0) - (Date.parse(y.started) || 0) || String(x.id).localeCompare(String(y.id));
+    const advRuns = advId ? raw.filter((r) => r.type === advId && r.ok).sort(byStart0) : []; // the advisor's runs light up the fixed advisor under the CEO (one copy per concurrent run), never a node on the right
+    const byType = new Map(); for (const r of raw) if (r.type !== advId) (byType.get(r.type) || byType.set(r.type, []).get(r.type)).push(r);
     const kept = []; const moreN = new Map(); const byStart = (x, y) => (Date.parse(x.started) || 0) - (Date.parse(y.started) || 0) || String(x.id).localeCompare(String(y.id));
     for (const [type, rs] of byType) {
       rs.sort(byStart); rs.forEach((r, i) => { r.idx = i + 1; r.of = rs.length; }); // numbering counts every concurrent run, so a filter never renumbers
@@ -272,10 +275,21 @@
     const sessRun = (L.sessions || []).some((s) => s.status === 'RUNNING'); const sessModel = family(((L.sessions || [])[0] || {}).model);
     nodes.push(...personNodes(O, T, sessRun ? 'RUNNING' : 'IDLE', sessModel ? sessModel[0].toUpperCase() + sessModel.slice(1) : ''));
     edges.push({ id: 'e:owner>ceo', from: 'owner', to: 'ceo', kind: 'structure', count: 0, today: 0, lastTs: 0, isNew: false });
-    const advisorA = (O.agents || []).find(isAdvisor);
-    if (advisorA) { nodes.push(mk('advisor', 'adv:' + advisorA.id, advLabel(advisorA, T), T('Advisor').toLowerCase(), { columnId: 'ceo', agentType: advisorA.id, members: [advisorA.id], a11yLabel: T('Advisor') + ' ' + advisorA.id, search: (T('Advisor') + ' ' + advisorA.id).toLowerCase(), glyph: 'advisor' }));
-      overlays.push({ id: 'e:ceo>adv', from: 'ceo', to: 'adv:' + advisorA.id, kind: 'advisor', count: 0, today: 0, lastTs: 0, isNew: false }); }
-    const shown = []; const maxD = { v: 1 };
+    const shown = [];
+    if (advisorA) {
+      const base = advLabel(advisorA, T), slots = advRuns.length ? advRuns : [null];
+      slots.forEach((r, i) => {
+        const id = 'adv:' + advisorA.id + (i ? '@' + r.runId : ''), label = base + (slots.length > 1 ? ' #' + (i + 1) : '');
+        let sub = T('Advisor').toLowerCase(), state = '';
+        if (r) { const mins = minutes(r.started, now), dur = mins === null ? '' : mins < 60 ? fmt(T('{0} min'), mins) : Math.floor(mins / 60) + ' h' + (mins % 60 ? ' ' + (mins % 60) + ' min' : '');
+          state = r.state; sub = r.state === 'RUNNING' ? (dur || SN[r.state]) : r.state === 'FAILED' ? T('failed') : r.state === 'BLOCKED' ? T('blocked') : r.state === 'STALE' ? fmt(T('stale · {0}'), dur) : T('waiting'); }
+        const n = mk('advisor', id, label, sub, { columnId: 'ceo', state, advIdx: i, agentType: advisorA.id, runId: r ? r.runId : '', startedAt: r ? r.started : null, project: r ? r.project : '', projects: r ? [r.project] : [],
+          subTone: r ? tone(r.state) : '', badge: r ? badgeFor(r.state, 0) : null, members: [advisorA.id], glyph: 'advisor',
+          a11yLabel: [T('Advisor'), label, r && SN[r.state], r && r.desc, r && r.project && projName(r.project)].filter(Boolean).join(', '), search: (T('Advisor') + ' ' + label + ' ' + advisorA.id + (r ? ' ' + r.project + ' ' + r.desc : '')).toLowerCase() });
+        nodes.push(n); if (r) shown.push(n);
+        overlays.push({ id: 'e:' + (i ? 'adv' + (i - 1) : 'ceo') + '>adv' + i, from: i ? nodes[nodes.length - 2].id : 'ceo', to: id, kind: 'advisor', plain: i > 0, count: 0, today: 0, lastTs: 0, isNew: false });
+      });
+    } const maxD = { v: 1 };
     for (const r of kept) {
       const ag = agentsById.get(r.type) || {}, used = family(r.model), cfg = family(ag.model), mismatch = !!(cfg && used && cfg !== used);
       const depth = depthOf(r, 0); if (depth > maxD.v) maxD.v = depth;
@@ -305,7 +319,7 @@
     const maxTs = maxDelegationTs(data);
     if (typeof o.prevMaxDelegationTs === 'number' && lastForPair.key && lastForPair.ts > o.prevMaxDelegationTs) { const e = edges.find((x) => x.id === lastForPair.key); if (e) e.isNew = true; }
     // projects (teams) of the shown runs
-    const projs = new Map(); for (const n of shown) if (n.project) (projs.get(n.project) || projs.set(n.project, []).get(n.project)).push(n);
+    const projs = new Map(); for (const n of shown) if (n.project && n.kind === 'run') (projs.get(n.project) || projs.set(n.project, []).get(n.project)).push(n);
     for (const [p, rs] of projs) {
       const tt = tasks.filter((t) => t.project === p), done = tt.filter((t) => t.status === 'DONE').length;
       const sub = tt.length ? fmt(T('{0} of {1} tasks'), done, tt.length) : fmt(T('{0} running'), rs.filter((r) => r.state === 'RUNNING').length), pl = projLabel(p);
@@ -367,7 +381,7 @@
       const pos = b0.pos; let minY = Infinity;
       if (!isOrg) { for (const n of free) if (pos[n.id].y < minY) minY = pos[n.id].y; if (Number.isFinite(minY)) for (const n of free) pos[n.id].y += 72 - minY; }
       for (const n of spec.nodes) if (n.parent && pos[n.parent]) { const p = pos[n.parent], sibs = spec.nodes.filter((s) => s.parent === n.parent), i = sibs.indexOf(n); pos[n.id] = { x: p.x + 13, y: p.y + 62 + i * 50, w: n.w, h: n.h, vc: p.vc }; } // in-card rows
-      const ceo = pos.ceo; for (const n of spec.nodes) if (ceo && (n.kind === 'advisor' || n.kind === 'owner')) pos[n.id] = { x: ceo.x + (ceo.w - n.w) / 2, y: n.kind === 'owner' ? ceo.y - n.h - 22 - (gEst - 1) * 20 : ceo.y + ceo.h + 58 + (gEst - 1) * 44, w: n.w, h: n.h, vc: ceo.vc }; // owner above, advisor under the CEO
+      const ceo = pos.ceo; for (const n of spec.nodes) if (ceo && (n.kind === 'advisor' || n.kind === 'owner')) pos[n.id] = { x: ceo.x + (ceo.w - n.w) / 2, y: n.kind === 'owner' ? ceo.y - n.h - 22 - (gEst - 1) * 20 : ceo.y + ceo.h + 58 + (gEst - 1) * 44 + (n.advIdx || 0) * (n.h + 30 + (gEst - 1) * 26), w: n.w, h: n.h, vc: ceo.vc }; // owner above, advisor under the CEO
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const id in pos) { const p = pos[id]; x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + p.w); y1 = Math.max(y1, p.y + p.h); }
       if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 200; y1 = 120; }

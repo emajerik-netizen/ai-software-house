@@ -831,7 +831,11 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
   function resolveSel(id, d) {
     if (!id) return null;
     if (id === 'ceo') return { kind: 'ceo' }; if (id === 'owner') return { kind: 'owner' };
-    if (id.startsWith('adv:')) { const a = orgAgent(d, id.slice(4)); return a ? { kind: 'agent', a, advisor: true } : null; }
+    if (id.startsWith('adv:')) { // fixed advisor under the CEO; while it works it carries its run (copies: adv:<id>@<runId>)
+      const [aid, rid0] = id.slice(4).split('@'), a = orgAgent(d, aid); if (!a) return null;
+      const lsp = rid0 ? null : st.G.live && st.G.live.spec, rid = rid0 || ((lsp && (lsp.nodes.find((n) => n.id === id) || {}).runId) || '');
+      const r = rid ? (runsAll(d).find((x) => x.agent_id === rid) || (((d.live || {}).recent) || []).find((x) => x.agent_id === rid)) : null;
+      return r ? { kind: 'agent', a, r, type: r.agent_type, advisor: true } : { kind: 'agent', a, advisor: true }; }
     const runId = id.startsWith('run:') ? id.slice(4) : id.includes('#') ? id.split('#')[1] : null;
     if (runId) { const r = runsAll(d).find((x) => x.agent_id === runId) || (((d.live || {}).recent) || []).find((x) => x.agent_id === runId); return r ? { kind: 'agent', a: orgAgent(d, r.agent_type), r, type: r.agent_type } : null; }
     if (id.startsWith('fail:')) { const f = (((d.attention || {}).failed) || []).find((t) => t.task_id === id.slice(5)); return f ? { kind: 'agent', a: orgAgent(d, f.agent), f, type: f.agent } : null; }
