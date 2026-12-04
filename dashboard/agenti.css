@@ -634,3 +634,8 @@ i.ag-m-opus { background: var(--mc-model-opus); } i.ag-m-sonnet { background: va
 /* design sets row of the Previews tab (reuses the screen tiles) */
 .pv-sets > p { margin: 0 0 8px; }
 .pv-setrow { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+
+/* design set decision (Design Studio -> Previews) and the grouped set card in Approvals */
+.pv-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; padding: 0; }
+.pv-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--glass-2); font-size: .9em; }
+.ag-setreq .ag-actions { margin-top: 8px; }
