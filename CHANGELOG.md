@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The advisor (`cto-advisor`, or a Fable-family advisor) is shown as **Brain** (Slovak: **Mozog**) in the Control Center: the advisor node under the CEO, its runs in the live graph and its row in the org view, and the "Advisor" line in the agent detail. The subtitle stays "advisor"; searching still finds the agent id. `house.mjs report fable` and the "outside cto-advisor" warning use the same name. Model detection (`isFableFamily`, the opt-in rule) is unchanged.
 
 ## 0.6.2 - 2026-12-03 - Design Studio preview fix, README screenshots
 - Design Studio: switching the app on the Previews tab no longer re-attaches the live preview frame, which reloaded an already used one-time ticket (console 404). The other app's frame is dropped at once.

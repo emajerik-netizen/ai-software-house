@@ -60,7 +60,7 @@
   "sub.nodata": "Zatiaľ žiadne dáta – rate_limits posiela len stavový riadok v termináli (príkaz claude), nie VS Code ani Claude Desktop. Pracuj raz v termináli.",
   "rec.unused": "Agent {id} sa za {days} dní nepoužil – zváž zlúčenie alebo spresnenie popisu.",
   "rec.builtin": "Vstavaný agent {id}: {runs}× ({k} tis. tokenov). Uprednostni pomenovaných agentov s lacnejším modelom.",
-  "rec.fable": "{n}× Fable mimo cto-advisor (napr. vstavaný agent zdedil Fable) – skontroluj to.",
+  "rec.fable": "{n}× model Mozgu (Fable) mimo cto-advisor (napr. vstavaný agent ho zdedil) – skontroluj to.",
   "rec.reads": "{n} behov agentov čítalo > 60 súborov/hľadaní – skontroluj Graphify-first.",
   "ts.note": "Úspora = odhad práce bez AI – čas človeka s AI (vrátane kontrol a opráv). Zrýchlenie dodania = odhad bez AI / skutočný čas dodania. Paralelní agenti sa do času dodania nepripočítavajú.",
   "eff.fewer": "menej ako {min} behov ({runs})",

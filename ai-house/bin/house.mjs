@@ -161,7 +161,7 @@ if (cmd === 'status') {
     for (const a of Object.values(stats).sort((x, y) => y.runs - x.runs)) out.push(`  ${(a.id + (a.builtIn ? ' (built-in)' : '')).padEnd(38)} runs ${String(a.runs).padStart(3)} · done ${a.done} · running ${a.running} · unknown ${a.unknown} · median ${min(a.median_ms)} · tokens ${k(a.usage.total)} · per task ${k(a.tokensPerDone)} · ${usd(a.usd)}`);
   } else if (kind === 'fable') {
     const f = fableStats(m);
-    out.push(`Fable over ${days} days: activations ${f.activations} (via escalation ${f.viaEscalation}, outside it ${f.unplanned}) · token share ${f.share == null ? 'N/A' : (f.share * 100).toFixed(1) + '%'} (DERIVED)`);
+    out.push(`Brain (Fable model) over ${days} days: activations ${f.activations} (via escalation ${f.viaEscalation}, outside it ${f.unplanned}) · token share ${f.share == null ? 'N/A' : (f.share * 100).toFixed(1) + '%'} (DERIVED)`);
     for (const a of f.list.slice(0, 15)) out.push(`  ${a.started?.slice(0, 16) || '?'} ${a.agent} · ${a.project} · ${k(a.tokens)} · ${usd(a.usd)} · outcome: ${a.outcome?.result || 'not recorded (MANUAL)'}`);
   } else if (kind === 'time') {
     const ts = timeSavings(m); out.push(ts.totals.note); out.push(`Items: ${ts.totals.items} · with data: ${ts.totals.withData} · estimated saving: ${ts.totals.withData ? (ts.totals.saved_ms / 36e5).toFixed(1) + ' h (' + ts.totals.quality + ')' : 'UNAVAILABLE'}`);

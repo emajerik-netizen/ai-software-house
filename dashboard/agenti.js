@@ -925,7 +925,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       !isTeam && projects.length ? [dsec(T('Serves teams')), chipList(projects.map(projName))] : null,
       isTeam ? [dsec(T('Tasks')), kvRows([[T('Done'), fmtN(tasks.filter((t) => t.status === 'DONE').length)], [T('Running'), fmtN(tasks.filter((t) => t.status === 'IN_PROGRESS').length)], [T('Failed'), fmtN(tasks.filter((t) => t.status === 'FAILED').length)]])] : null,
       dsec(T('Today')), kvRows([[T('Runs'), TF('{0} started, {1} running', fmtN(todayRuns.length), fmtN(cnt('RUNNING')))], [T('New tokens'), fmtTok(todayRuns.reduce((x, r) => x + (freshOf(r.usage) || 0), 0))], [T('Escalations'), fmtN(escToday)]]),
-      !isTeam ? [dsec(T('Leadership')), kvRows([[T('Reports to'), parN ? parN.label : 'CEO'], (d.org.agents || []).some((x) => /fable|cto-advisor/.test(x.id)) ? [T('Advisor'), 'Fable'] : null])] : null,
+      !isTeam ? [dsec(T('Leadership')), kvRows([[T('Reports to'), parN ? parN.label : 'CEO'], (d.org.agents || []).some((x) => /fable|cto-advisor/.test(x.id)) ? [T('Advisor'), T('Brain')] : null])] : null,
       h('button', { type: 'button', class: 'btn wide', onclick: () => goSub('live') }, T('Open in Live agents'))];
     return h('aside', { class: 'mc-drawer ag-drawer', role: 'complementary', 'aria-label': T('Detail') + ' ' + n.label }, dHead(isTeam ? 'folder' : 'hex', n.label, sub), chips, h('div', { class: 'mc-tp on', tabindex: '0' }, body));
   }
@@ -1331,7 +1331,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     return [
       h('div', { class: 'ag-grid' },
         kpi(T('Activations'), fmtN(F.activations), null, 'MEASURED'), kpi(T('Token share'), pct(F.share), T('tokens: ') + fmtTok(F.tokens), 'DERIVED'),
-        kpi(T('Via escalation (cto-advisor)'), fmtN(F.viaEscalation), T('planned'), 'MEASURED'), kpi(T('Unplanned'), fmtN(F.unplanned), F.unplanned > 0 ? T('Fable outside cto-advisor - check it') : T('ok'), 'MEASURED', { warn: F.unplanned > 0 })),
+        kpi(T('Via escalation (cto-advisor)'), fmtN(F.viaEscalation), T('planned'), 'MEASURED'), kpi(T('Unplanned'), fmtN(F.unplanned), F.unplanned > 0 ? T('Brain model outside cto-advisor - check it') : T('ok'), 'MEASURED', { warn: F.unplanned > 0 })),
       card(T('Advisor activations table'), 'MEASURED', table([{ h: T('Agent') }, { h: T('Project') }, { h: T('Description') }, { h: T('Start') }, { h: T('Duration') }, { h: T('Tokens'), num: 1 }, { h: T('USD (equiv.)'), num: 1 }, { h: T('Origin') }, { h: T('Outcome and record') }],
         (F.list || []).map((a) => [a.agent || NA, a.project || NA, a.description || NA, fmtT(a.started), fmtDur(a.duration_ms), fmtTok(a.tokens), fmtUsd(a.usd, a.usdKnown), a.viaEscalation ? badge(T('escalation'), 'green') : badge(T('unplanned'), 'amber'), a.outcome ? h('span', null, typeof a.outcome === 'object' ? JSON.stringify(a.outcome) : String(a.outcome), ' ', q('MANUAL')) : h('span', { class: 'ag-faint' }, T('not recorded')), outcomeForm(a, d)]), T('Advisor activations table'))),
     ];
