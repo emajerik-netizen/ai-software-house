@@ -1377,7 +1377,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
       // a baseline approval (phase V): the picture and the sha256 it is bound to are shown by compare-view.js, and it is decided right here (gui only, same strict check as every decision)
       if (x.kind === 'design' && x.stage === 'baseline' && window.AIH_COMPARE && window.AIH_COMPARE.baselineBox) return window.AIH_COMPARE.baselineBox(x, r.status, (state) => { if (st.blSha[r.id] !== state) { st.blSha[r.id] = state; paint(); } });
       if (x.kind === 'design') return h('div', { class: 'ag-form' }, h('p', null, T('This approval is about the design of the app. Look at the preview first.')), r.status === 'PENDING' ? h('p', { class: 'ag-banner ag-b-amber', role: 'note' }, T('Decide in the tab Preview of the app.')) : null,
-        h('div', { class: 'ag-actions' }, x.previewId && window.AIH_PREVIEW ? h('button', { type: 'button', class: 'btn sm', onclick: () => { window.AIH_PREVIEW.open(x.productId, x.previewId); goSub('nahlad'); } }, T('Open the preview')) : null));
+        h('div', { class: 'ag-actions' }, x.previewId && window.AIH_PREVIEW ? h('button', { type: 'button', class: 'btn sm', onclick: () => { window.AIH_PREVIEW.open(x.productId, x.previewId, x.set === undefined ? undefined : (x.set || '_none')); goSub('nahlad'); } }, T('Open the preview')) : null));
       return h('div', { class: 'ag-form pv-plan' }, h('h4', null, T('What you are approving')),
         x.matches === false ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, T('The plan or commands changed after this request. Do not approve until the request is renewed.')) : null,
         h('dl', { class: 'ag-cfg' }, row2(T('Product'), x.product), row2(T('Level'), x.level || T('not set')), row2(T('Has screens (user interface)'), yn(x.ui)), row2(T('Touches login, data or personal data'), yn(x.authDataPii)), row2(T('Targets'), (x.targets || []).join(', ') || T('not set'))),
@@ -1388,7 +1388,7 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
     const row2 = (k, v) => h('div', { class: 'ag-dr' }, h('dt', null, k), h('dd', null, String(v == null || v === '' ? '-' : v)));
     const req = (r) => {
       const row = (k, v) => v ? h('div', { class: 'ag-dr' }, h('dt', null, k), h('dd', null, String(v))) : null;
-      return h('article', { class: 'glass ag-card ag-req' },
+      return h('article', { class: 'glass ag-card ag-req', 'data-q': '1' },
         h('h3', null, r.title || r.id, badge(T(r.kind || 'other'), 'violet'), badge(KS[r.status] || r.status, KC[r.status] || 'slate')),
         h('dl', { class: 'ag-cfg' }, row(T('Reason'), r.reason), row(T('Benefit'), r.benefit), row(T('Risks'), r.risks), row(T('Alternatives'), r.alternatives),
           r.status !== 'PENDING' ? row(T('Decided'), fmtFull(r.decidedAt)) : null, r.decisionNote ? row(T('Decision note'), r.decisionNote) : null),
@@ -1400,12 +1400,28 @@ const TOKEN = () => (document.querySelector('meta[name="aih-token"]') || {}).con
           h('div', { class: 'ag-actions' }, btn(T('Approve'), 'ap:' + r.id + ':a', () => decide(r, 'APPROVED'), 'sm pri', { icon: 'okc', ...(r.kind === 'design' && r.detail && r.detail.stage === 'baseline' && st.blSha[r.id] !== 'ok' ? { disabled: true, title: st.blSha[r.id] === 'bad' ? T('The shown picture does NOT match the approval. Do not approve.') : T('Checking the picture…') } : {}) }), btn(T('Reject'), 'ap:' + r.id + ':r', () => decide(r, 'REJECTED'), 'sm', { icon: 'xc' }),
             OTHER_NO.includes(r.kind) ? null : btn(T('Other'), 'ap:' + r.id + ':o', () => decide(r, 'OTHER'), 'sm', (st.draft['ap:' + r.id] || '').trim() ? { title: T('Other answer - write it into the note') } : { disabled: true, title: T('Other answer - write it into the note') }), OTHER_NO.includes(r.kind) || (st.draft['ap:' + r.id] || '').trim() ? null : h('span', { class: 'ag-faint ag-other-why' }, T('"Other" unlocks once you type a note.')))) : null);
     };
-    const pend = A.requests.filter((r) => r.status === 'PENDING'), done = A.requests.filter((r) => r.status !== 'PENDING');
+    // pending design approvals of one design set (not baselines) are ONE compact card: the whole set is decided in the Design Studio -> Previews
+    const isSetItem = (r) => r.status === 'PENDING' && r.kind === 'design' && r.detail && r.detail.kind === 'design' && !r.detail.stage && 'set' in r.detail;
+    const setCard = (g) => h('article', { class: 'glass ag-card ag-req ag-setreq', 'data-q': '1' },
+      h('h3', null, g.productName || g.productId, badge(T('design'), 'violet'), badge(T('waiting'), 'amber')),
+      h('p', null, h('b', null, g.label), ' ', TP('1 picture is waiting', '{0} pictures are waiting', g.list.length)),
+      h('p', { class: 'ag-faint' }, T('The whole design is decided in one place: Design Studio, tab Previews.')),
+      // visible text (collapsed): screen, preview id and approval id of every picture, so the global search (textContent) finds a set by any of them
+      det('setpics:' + g.productId + ':' + g.set, T('Pictures in the design'), h('ul', { class: 'ag-list' }, g.list.map((r) => h('li', null, [r.detail.screen, r.detail.previewId, r.id].filter(Boolean).join(' · '))))),
+      h('div', { class: 'ag-actions' }, window.AIH_PREVIEW ? h('button', { type: 'button', class: 'btn sm pri', onclick: () => { window.AIH_PREVIEW.open(g.productId, g.list[0].detail.previewId, g.set); goSub('nahlad'); } }, T('Open in the Design Studio')) : null));
+    const groupSets = (list) => {
+      const map = new Map();
+      for (const r of list) { const x = r.detail; const k = x.productId + '|' + (x.set || '_none'); let g = map.get(k); if (!g) { g = { productId: x.productId, set: x.set || '_none', label: x.setLabel || (x.set ? x.set : T('Older designs')), list: [], productName: r.project || null }; map.set(k, g); } g.list.push(r); }
+      return [...map.values()];
+    };
+    const pendAll = A.requests.filter((r) => r.status === 'PENDING'), done = A.requests.filter((r) => r.status !== 'PENDING');
+    const setGroups = groupSets(pendAll.filter(isSetItem)); const pend = pendAll.filter((r) => !isSetItem(r));
     return [
       what(T('requests from agents that need your consent. You can approve or reject them right here.')),
       st.expert ? h('p', { class: 'ag-banner ag-b-amber ag-note', role: 'note' }, T('A decision in the GUI is a recorded owner consent. Native Claude Code confirmations stay in force - the GUI does not bypass them.')) : null,
-      h('h3', { class: 'ag-sec' }, T('Waiting for a decision'), h('span', { class: 'ag-count' }, String(pend.length))),
-      pend.length ? pend.map(req) : empty(T('No requests are waiting for a decision.')),
+      h('h3', { class: 'ag-sec' }, T('Waiting for a decision'), h('span', { class: 'ag-count' }, String(pend.length + setGroups.length))),
+      setGroups.map(setCard),
+      pend.length || setGroups.length ? pend.map(req) : empty(T('No requests are waiting for a decision.')),
       done.length ? h('h3', { class: 'ag-sec' }, T('Handled'), h('span', { class: 'ag-count' }, String(done.length))) : null,
       done.map(req),
       (st.expert ? (x) => x : (x) => det('guard', T('Guard events (technical)'), x))(card(T('Guard events (ask / deny)'), 'MEASURED', table([{ h: T('When') }, { h: T('Type') }, { h: T('Tool') }, { h: T('Reason') }, { h: T('Agent') }, { h: T('Project') }], (A.guard || []).slice(0, 100).map((e) => [fmtFull(e.ts), badge(T(e.kind), e.kind === 'deny' ? 'rose' : 'amber'), e.tool || NA, e.reason || NA, e.agent || NA, e.project || NA]), T('Guard events')))),

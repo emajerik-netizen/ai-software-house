@@ -13,7 +13,7 @@
   const KIND = { 'mockup-html': T('Mockup (HTML)'), 'mockup-image': T('Mockup (image)'), screenshot: T('Screenshot') };
   const VERDICT_HELP = { approve: T('You approve this design. The team may build the screen like this. It is still only a mockup.'), changes: T('You ask the designer for a change. Write what should be different - the designer will prepare a new version.'), reject: T('You reject this design. It will not be used.') };
   const VERDICT_BTN = { approve: T('Approve'), changes: T('Request a change'), reject: T('Reject') };
-  const ERRS = { ALREADY_DECIDED: T('This design was already decided.'), COMMENT_REQUIRED: T('Write what should change.'), DEMO: T('Demo mode: nothing is saved.'), FORBIDDEN: T('The decision must be made in this window (Control Center).'), NOT_FOUND: T('This preview no longer exists.') };
+  const ERRS = { ALREADY_DECIDED: T('This design was already decided.'), COMMENT_REQUIRED: T('Write what should change.'), DEMO: T('Demo mode: nothing is saved.'), FORBIDDEN: T('The decision must be made in this window (Control Center).'), NOT_FOUND: T('This preview no longer exists.'), SET_CHANGED: T('The design changed in the meantime. It was refreshed - check it and decide again.') };
 
   let C = null; // helpers handed over by agenti.js (badge, fmtFull, relT, det, expert)
   const h = (tag, attrs, ...kids) => {
@@ -28,10 +28,10 @@
   };
   const ico = (n) => (window.AIH_ICON ? window.AIH_ICON(n, 'sm') : null);
   const dashDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
-  const S = { loaded: false, loading: false, err: '', data: null, sel: null, theme: dashDark() ? 'dark' : 'light', frame: null, stopped: false, stageKey: '', seq: 0, ro: null, pending: null, comment: '', formErr: '', busy: false, result: '', lastFetch: 0, want: null, pin: null, pinName: '', dataFor: undefined, setWant: null, fseq: 0 };
+  const S = { loaded: false, loading: false, err: '', data: null, sel: null, theme: dashDark() ? 'dark' : 'light', frame: null, stopped: false, stageKey: '', seq: 0, ro: null, pending: null, comment: '', formErr: '', busy: false, result: '', lastFetch: 0, want: null, pin: null, pinName: '', dataFor: undefined, setWant: null, fseq: 0, sp: null, sc: '', se: '', sb: false, sr: null };
   const root = h('div', { class: 'pv-root' });
-  const pickerBox = h('div'), setsBox = h('div'), listBox = h('div'), stageBox = h('div'), infoBox = h('div');
-  root.append(h('h2', { class: 'pv-h2' }, T('Previews')), pickerBox, setsBox, listBox, stageBox, infoBox);
+  const pickerBox = h('div'), setsBox = h('div'), setBox = h('div'), listBox = h('div'), stageBox = h('div'), infoBox = h('div');
+  root.append(h('h2', { class: 'pv-h2' }, T('Previews')), pickerBox, setsBox, setBox, listBox, stageBox, infoBox);
 
   async function api(path, body) {
     const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AIH-Token': token() }, body: JSON.stringify(body) } : { headers: { 'X-AIH-Token': token() }, cache: 'no-store' };
@@ -87,11 +87,64 @@
     setsBox.replaceChildren(h('section', { class: 'glass ag-card pv-sets' }, h('h3', null, T('Design sets')), h('p', { class: 'ag-faint' }, T('Each set is one design round or Claude session. Sets never mix.')),
       h('div', { class: 'pv-screens pv-setrow', role: 'group', 'aria-label': T('Design sets') }, d.sets.map((x) => {
         const key = x.id === null ? '_none' : x.id; const on = (d.set === null ? '_none' : d.set) === key;
-        return h('button', { type: 'button', class: 'pv-screen pv-set', 'data-set': key, 'aria-pressed': String(on), onclick: () => { if (on) return; S.setWant = key; S.sel = null; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; fetchData(d.product); } },
+        return h('button', { type: 'button', class: 'pv-screen pv-set', 'data-set': key, 'aria-pressed': String(on), onclick: () => { if (on) return; S.setWant = key; S.sel = null; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; S.sp = null; S.sc = ''; S.se = ''; fetchData(d.product); } },
           h('b', null, on ? ico('check') : null, setName(x)), h('span', { class: 'ag-faint' }, (x.latest ? C.relT(x.latest) + ' · ' : '') + TP('1 preview', '{0} previews', x.count)),
           x.pending ? C.badge(TF('{0} waiting', x.pending), 'amber') : null);
       }))));
     if (focus) { const n = setsBox.querySelector('[data-set="' + focus + '"]'); if (n) n.focus({ preventScroll: true }); }
+  }
+
+  // ---- Decision on a WHOLE design set ("Rozhodnutie o návrhu"): one place, one button. Only pictures waiting for a decision are decided; the server re-checks the list (expect).
+  const setKey = () => (S.data && S.data.set === null ? '_none' : S.data && S.data.set);
+  const isCap = (x) => x.artifact === 'screenshot' || x.artifact === 'diff';
+  const setItems = () => items().filter((x) => !isCap(x));
+  const waitingItems = () => setItems().filter((x) => x.status === 'in-review' && x.approvalId && x.decidable !== false); // only pictures the server says can be decided
+  const blockedItems = () => setItems().filter((x) => x.status === 'in-review' && x.decidable === false);
+  const SET_VERDICT_BTN = { approve: T('Approve the whole design'), changes: T('Ask for changes'), reject: T('Reject the whole design') };
+  const SET_VERDICT_DONE = { approve: T('approved'), changes: T('changes requested'), reject: T('rejected') };
+  function renderSetCard() {
+    const d = S.data; if (!d || !d.product || !d.sets || !d.sets.length) { setBox.replaceChildren(); return; }
+    const cs = d.sets.find((x) => (x.id === null ? '_none' : x.id) === setKey()) || d.sets[0];
+    const all = setItems(); const wait = waitingItems(); const blocked = blockedItems(); const caps = items().filter(isCap);
+    const decided = all.filter((x) => x.status === 'approved' || x.status === 'rejected' || x.status === 'changes-requested').length;
+    const chip = (x) => { const st = x.status === 'in-review' && x.decidable === false ? [T('Needs a new version'), 'rose'] : x.status === 'draft' ? [T('Draft - not in review'), 'slate'] : (STATUS[x.status] || [x.status, 'slate']); return h('li', { class: 'pv-chip' }, h('span', null, (x.title || x.screen) + (x.iteration > 1 ? ' v' + x.iteration : '')), C.badge(st[0], st[1])); };
+    const kids = [h('h3', null, T('Decision on the design'), ' ', setName(cs)), h('p', { class: 'ag-faint' }, (cs.session8 ? T('Session') + ' ' + cs.session8 + ' · ' : '') + TF('{0} of {1} waiting for approval', wait.length + blocked.length, all.length))];
+    kids.push(h('ul', { class: 'pv-chips', 'aria-label': T('Screens') }, all.map(chip), caps.length ? h('li', { class: 'pv-chip' }, h('span', null, TF('Baseline pictures: {0}', caps.length)), C.badge(T('decided separately'), 'slate')) : null));
+    const res = S.sr && S.sr.key === d.product + '|' + setKey() ? S.sr : null;
+    if (res) kids.push(h('div', { class: 'ag-banner ag-b-cyan', role: 'status' }, h('p', null, h('b', null, TF('Your decision was recorded for {0} pictures.', res.results.length))),
+      h('ul', { class: 'ag-list' }, res.results.map((r) => { const it = items().find((x) => x.id === r.id); return h('li', null, ((it && (it.screen || it.title)) || r.id) + ' - ' + (SET_VERDICT_DONE[res.verdict] || res.verdict) + (r.manifestPending ? ' (' + T('will be refreshed on the next decision') + ')' : '')); }))));
+    if (d.demo) kids.push(h('p', { class: 'ag-banner ag-b-amber', role: 'note' }, T('In the demo you can only look - decisions are not saved.')));
+    if (!d.demo && blocked.length && wait.length) kids.push(h('p', { class: 'ag-banner ag-b-amber', role: 'note' }, TP('1 picture needs a new version and is left out of this decision.', '{0} pictures need a new version and are left out of this decision.', blocked.length)));
+    if (d.demo) { /* the demo note is shown above */ } else if (!wait.length) kids.push(h('p', { class: 'ag-faint' }, T('Nothing in this design is waiting for a decision.')));
+    else {
+      const rest = decided > 0;
+      const labelOf = (v) => (v === 'approve' && rest ? TF('Approve the rest ({0})', wait.length) : SET_VERDICT_BTN[v]);
+      kids.push(h('div', { class: 'ag-actions' }, ['approve', 'changes', 'reject'].map((v) => h('button', { type: 'button', class: 'btn sm' + (v === 'approve' ? ' pri' : ''), 'aria-pressed': String(S.sp === v), onclick: () => { S.sp = S.sp === v ? null : v; S.se = ''; S.spFocus = !!S.sp; renderSetCard(); } }, labelOf(v)))));
+      if (S.sp) {
+        const ta = S.sp === 'approve' ? null : h('textarea', { 'data-f': 'ta', class: 'pv-ta', rows: '3', maxlength: '300', 'aria-label': S.sp === 'changes' ? T('Comment (required)') : T('Comment (optional)'), placeholder: S.sp === 'changes' ? T('Comment (required)') : T('Comment (optional)'), oninput: (e) => { S.sc = e.target.value; } });
+        if (ta) ta.value = S.sc;
+        const confirmText = S.sp === 'approve' ? TP('Confirm: approve 1 picture', 'Confirm: approve {0} pictures', wait.length) : S.sp === 'reject' ? TP('Confirm: reject 1 picture', 'Confirm: reject {0} pictures', wait.length) : TP('Confirm: ask for changes on 1 picture', 'Confirm: ask for changes on {0} pictures', wait.length);
+        kids.push(h('div', { class: 'ag-form pv-confirm' }, h('p', null, VERDICT_HELP[S.sp]), ta, S.se ? h('p', { class: 'ag-banner ag-b-rose', role: 'alert' }, S.se) : null,
+          h('div', { class: 'ag-actions' }, h('button', { type: 'button', 'data-f': 'ok', class: 'btn sm pri', disabled: S.sb, onclick: submitSet }, S.sb ? T('Working…') : confirmText), h('button', { type: 'button', class: 'btn sm', onclick: () => { S.sp = null; S.se = ''; renderSetCard(); } }, T('Cancel')))));
+        if (S.se && ta) setTimeout(() => ta.focus(), 0);
+      }
+    }
+    setBox.replaceChildren(h('section', { class: 'glass ag-card pv-setcard' }, kids));
+    if (S.spFocus && S.sp) { const f = setBox.querySelector('[data-f="' + (S.sp === 'approve' ? 'ok' : 'ta') + '"]'); if (f) f.focus({ preventScroll: true }); }
+    S.spFocus = false;
+  }
+  async function submitSet() {
+    const d = S.data; const verdict = S.sp; if (!d || !verdict) return;
+    const comment = S.sc.trim(); const ids = waitingItems().map((x) => x.id);
+    if (verdict === 'changes' && !comment) { S.se = T('Write what should change.'); renderSetCard(); return; }
+    if (!ids.length) return;
+    S.sb = true; S.se = ''; renderSetCard();
+    try {
+      const j = await api('preview-review-set', { product: d.product, set: setKey(), verdict, comment, expect: ids });
+      S.sr = { key: d.product + '|' + setKey(), verdict, results: (j.result && j.result.results) || [] };
+      S.sp = null; S.sc = ''; S.sb = false; await fetchData(d.product); return;
+    } catch (e) { S.se = ERRS[e && e.code] || T('The decision could not be saved. Try again.'); if (e && e.code === 'SET_CHANGED') { S.sb = false; S.sp = null; await fetchData(d.product); S.se = ERRS.SET_CHANGED; renderSetCard(); return; } }
+    S.sb = false; renderSetCard();
   }
   function renderList() {
     const d = S.data; if (!d || !d.screens.length) { listBox.replaceChildren(); return; }
@@ -170,14 +223,14 @@
   }
 
   function renderAll(stage) {
-    if (!S.loaded && !S.err) { pickerBox.replaceChildren(); setsBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); infoBox.replaceChildren(h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('Loading…')))); return; }
-    if (S.err && !S.data) { pickerBox.replaceChildren(); setsBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); renderInfo(); return; }
+    if (!S.loaded && !S.err) { pickerBox.replaceChildren(); setsBox.replaceChildren(); setBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); infoBox.replaceChildren(h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('Loading…')))); return; }
+    if (S.err && !S.data) { pickerBox.replaceChildren(); setsBox.replaceChildren(); setBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren(); renderInfo(); return; }
     if (!S.data.products.length || (S.pin && S.data.product !== S.pin)) {
-      pickerBox.replaceChildren(); setsBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren();
+      pickerBox.replaceChildren(); setsBox.replaceChildren(); setBox.replaceChildren(); listBox.replaceChildren(); stageBox.replaceChildren();
       infoBox.replaceChildren(h('div', { class: 'glass ag-card' }, h('p', { class: 'ag-empty', role: 'status' }, T('No previews here yet. When the designer prepares a screen design, it will appear here.')), h('button', { type: 'button', class: 'btn sm', onclick: () => fetchData(null) }, T('Refresh'))));
       return;
     }
-    renderPicker(); renderSets(); renderList(); renderInfo();
+    renderPicker(); renderSets(); renderSetCard(); renderList(); renderInfo();
     const key = [S.data.product, S.sel, S.theme, S.frame, S.stopped].join('|');
     if (stage || key !== S.stageKey || !stageBox.firstChild) renderStage();
   }
@@ -192,7 +245,7 @@
       else if (S.want && S.loaded) { const w = S.want; if (items().some((x) => x.id === w.preview)) { S.sel = w.preview; S.want = null; } }
       if (!S.loaded && !S.loading) fetchData(S.pin || (S.want ? S.want.product : null));
       else if (wasShown && Date.now() - S.lastFetch > 10000 && !S.loading) fetchData(S.pin || (S.data && S.data.product), true);
-      if (wasShown) { renderPicker(); renderSets(); renderList(); if (!S.pending) renderInfo(); } else renderAll(true);
+      if (wasShown) { renderPicker(); renderSets(); if (!S.sp) renderSetCard(); renderList(); if (!S.pending) renderInfo(); } else renderAll(true);
       return [root];
     },
     // open a given preview (from the Approvals tab)
@@ -204,6 +257,10 @@
       if (v && S.loaded) { S.data = null; S.loaded = false; } // never keep another app's data on screen
       if (v && C) fetchData(v); else S.dataFor = undefined;
     },
-    open(product, preview) { if (product !== S.pin) { S.pin = product; S.setWant = null; S.sel = null; S.dataFor = undefined; } S.want = { product, preview }; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; },
+    open(product, preview, set) {
+      if (product !== S.pin) { S.pin = product; S.setWant = null; S.sel = null; S.dataFor = undefined; }
+      S.want = preview ? { product, preview } : null; S.pending = null; S.formErr = ''; S.result = ''; S.comment = ''; S.sp = null; S.sc = ''; S.se = '';
+      if (set) { S.setWant = set; S.sel = null; if (S.loaded && C && !S.loading) fetchData(product); }
+    },
   };
 })();

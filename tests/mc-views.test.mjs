@@ -253,3 +253,25 @@ test('polish: Live KPI shows how many delegations are on the map; list names use
   const tx = text({ children: [].concat(E.T.VIEWS.live(d)).flat(Infinity) });
   assert.match(tx, /Delegácie dnes\s+12/); assert.match(tx, /na mape 3 \(bežiace\)/);
 });
+
+test('Approvals: pending design approvals of one set are ONE card without decide buttons; baseline and plain approvals keep their own cards; cards carry data-q for the search', () => {
+  const E = makeEnv(); const d = data();
+  const dsg = (id, pv, set, extra = {}) => ({ id, kind: 'design', title: 'Preview ' + pv, status: 'PENDING', created: iso(5), subject: { productId: 'prd-aaaaaaaa', previewId: pv }, detail: { kind: 'design', productId: 'prd-aaaaaaaa', previewId: pv, set, setLabel: set ? 'Mail set' : null, screen: 's' + pv, ...extra } });
+  d.approvals = { pending: 5, guard: [], requests: [dsg('A1', 'p-001', 'mail-set'), dsg('A2', 'p-002', 'mail-set'), dsg('A3', 'p-003', 'mail-set'), dsg('A4', 'p-010', 'other-set'),
+    { id: 'A5', kind: 'design', title: 'Baseline p-020', status: 'PENDING', created: iso(4), subject: { productId: 'prd-aaaaaaaa', previewId: 'p-020', stage: 'baseline' }, detail: { kind: 'design', productId: 'prd-aaaaaaaa', previewId: 'p-020', stage: 'baseline', sha: 'a'.repeat(64) } },
+    { id: 'A6', kind: 'other', title: 'Plain request', status: 'PENDING', created: iso(3) }] };
+  E.T.st.data = d; E.T.st.sub = 'schvalenia';
+  const out = [].concat(E.T.VIEWS.schvalenia(d)).flat(Infinity);
+  const cards = all(out, (x) => x.tag === 'article' && /ag-req/.test(x.className));
+  const setCards = cards.filter((c) => /ag-setreq/.test(c.className));
+  assert.equal(setCards.length, 2, 'mail-set (3 pictures) and other-set (1) are one card each');
+  for (const needle of ['A1', 'A2', 'A3', 'p-001', 'p-002', 'p-003', 'Obrázky v návrhu']) assert.ok(text(setCards[0]).includes(needle), 'search text of the set card contains ' + needle);
+  assert.ok(!text(setCards[1]).includes('p-001'), 'another set card does not');
+  assert.match(text(setCards[0]), /Mail set/); assert.match(text(setCards[0]), /3 obrázky|čakajú 3|3/);
+  assert.equal(cards.length, 4, '2 set cards + baseline + plain: ' + cards.map((c) => text(c).slice(0, 30)).join(' | '));
+  for (const c of cards) assert.equal(c.attrs['data-q'], '1', 'search can filter every approval card');
+  for (const c of setCards) assert.equal(all(c, (x) => x.tag === 'button' && /Schváliť|Zamietnuť|Approve|Reject/.test(text(x))).length, 0, 'no decide buttons on a set card');
+  assert.ok(all(setCards[0], (x) => x.tag === 'button' && /Dizajn štúdiu/.test(text(x))).length <= 1);
+  // the baseline card keeps its buttons (one per picture), the plain one too
+  const rest = cards.filter((c) => !/ag-setreq/.test(c.className)); assert.ok(rest.every((c) => all(c, (x) => x.tag === 'button' && /Schváliť/.test(text(x))).length === 1));
+});

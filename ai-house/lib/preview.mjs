@@ -467,6 +467,14 @@ export function captureArtifactAdd(o = {}) {
   return res;
 }
 
+// Write a review result into a manifest only if it is still the one we decided on: re-read UNDER the product lock and keep every field of the fresh copy (e.g. a new supersededBy).
+// Returns the written manifest, or null when the manifest changed meanwhile (status / approvalId / sha256) - the caller reports it as pending and the sync step repairs it later.
+function writeReviewUnlocked(productId, m, patch, allowedStatuses = ['in-review']) { // the caller holds the product lock
+  let cur; try { cur = getPreview(productId, m.id); } catch { return null; }
+  if (!allowedStatuses.includes(cur.manifest.status) || (cur.manifest.approvalId || null) !== (m.approvalId || null) || cur.manifest.sha256 !== m.sha256) return null;
+  const next = { ...cur.manifest, ...patch }; S.writeAtomic(join(cur.dir, 'manifest.json'), next); return next;
+}
+const writeReviewIfUnchanged = (productId, m, patch, allowedStatuses) => S.withProductLock(productId, () => writeReviewUnlocked(productId, m, patch, allowedStatuses));
 // previewReview(productId, previewId, verdict, comment, { decidedVia, by, emit }) -> { manifest, approval }
 // approve -> approval APPROVED, manifest approved | changes (comment REQUIRED) -> approval REJECTED, manifest changes-requested | reject -> REJECTED, manifest rejected.
 // decidedVia is mandatory ('gui' from the dashboard, 'chat' needs the owner's words = the comment). A draft without an approval gets one opened here.
@@ -485,11 +493,89 @@ export function previewReview(productId, previewId, verdict, comment, { decidedV
   const decision = verdict === 'approve' ? 'APPROVED' : 'REJECTED';
   const approval = M.approvalDecide(approvalId, decision, verdict === 'changes' ? 'Changes requested: ' + note : note, by, { via: decidedVia, ...(decidedVia === 'chat' ? { quote: note } : {}) });
   const status = verdict === 'approve' ? 'approved' : verdict === 'changes' ? 'changes-requested' : 'rejected';
-  const next = { ...manifest, status, approvalId, review: { verdict, comment: note || null, at: new Date().toISOString(), via: decidedVia } };
-  S.withProductLock(productId, () => S.writeAtomic(join(dir, 'manifest.json'), next));
+  const next = writeReviewIfUnchanged(productId, manifest, { status, approvalId, review: { verdict, comment: note || null, at: new Date().toISOString(), via: decidedVia } }, [manifest.status]);
+  if (!next) throw perr('MANIFEST_CHANGED', 'the preview changed while it was being reviewed; open it again', { id: previewId }, 409);
   try { S.appendRecord(productId, { type: 'preview.reviewed', writer: decidedVia === 'gui' ? 'dashboard' : 'cli', previewId, verdict, approvalId, via: decidedVia }); } catch (e) { if (!(e instanceof S.StoreError)) throw e; }
   if (typeof emit === 'function') { try { emit(eventFor('preview.reviewed', next)); } catch { /* telemetry never blocks */ } }
   return { manifest: next, approval };
+}
+
+// previewDecidability(productId, manifest) -> null when the picture can be decided in a set decision, else a reason code: 'no-approval' | 'approval' (not PENDING) | 'mismatch' (approval bound to other bytes / picture) | 'bytes' (the file on disk differs from the manifest).
+export function previewDecidability(productId, m) {
+  if (m.status !== 'in-review' || CAPTURE_ONLY_ARTIFACTS.includes(m.artifact)) return null;
+  if (!m.approvalId) return 'no-approval';
+  const ap = M.getApproval(m.approvalId);
+  if (!ap || ap.status !== 'PENDING') return 'approval';
+  if (!approvalMatches(ap, productId, m)) return 'mismatch';
+  try { const { dir } = getPreview(productId, m.id); if (sha256(readVerified(productId, m, dir)) !== m.sha256) return 'bytes'; } catch { return 'bytes'; }
+  return null;
+}
+// previewReviewSet(productId, setId, verdict, comment, expect, { decidedVia, by, emit }) -> { batchId, verdict, decided, results, manifests, synced, manifestPending }
+// ONE decision for the previews of a design set that are waiting (status in-review). setId: a set slug or '_none' (older designs without a set). Never touches drafts, baselines or
+// capture artifacts and never opens a new approval. `expect` = the preview ids the owner SAW as waiting; if the live set differs (added / missing / changed on disk) nothing is written (409 SET_CHANGED).
+// Order: 1) sync manifests whose approval was decided elsewhere (e.g. by chat) 2) eligibility 3) ONE atomic approvalDecideMany 4) manifests under one lock 5) one chain record per picture.
+// A failure after step 3 returns { manifestPending }: step 1 repairs the manifests on the next call.
+const statusOfVerdict = (v) => (v === 'approve' ? 'approved' : v === 'changes' ? 'changes-requested' : 'rejected');
+const inReviewSetOf = (productId, key) => listPreviews(productId).filter((m) => (m.set || null) === key && !CAPTURE_ONLY_ARTIFACTS.includes(m.artifact));
+function approvalMatches(ap, productId, m) { const sj = ap && ap.subject; return !!ap && ap.kind === 'design' && !!sj && !sj.stage && sj.productId === productId && sj.previewId === m.id && sj.rev === m.sha256; }
+export function previewReviewSet(productId, setId, verdict, comment, expect, { decidedVia, by = 'owner', emit, _beforeWrite } = {}) { // _beforeWrite: test hook, runs between the decision (step 3) and the manifest write (step 4)
+  S.requireProduct(productId);
+  if (!VERDICTS.includes(verdict)) throw perr('INVALID_VERDICT', 'verdict must be approve, changes or reject', {});
+  if (!['gui', 'chat'].includes(decidedVia)) throw perr('VIA_REQUIRED', 'decidedVia (gui or chat) is required', {});
+  if (setId !== '_none' && !SET_RE.test(String(setId))) throw perr('INVALID_SET', 'invalid design set (lowercase letters, digits, hyphen, max 40)', { value: clean(setId, 40) });
+  const key = setId === '_none' ? null : String(setId);
+  const note = clean(comment, 300);
+  if (verdict === 'changes' && !note) throw perr('COMMENT_REQUIRED', 'a comment is required when asking for changes', {});
+  if (decidedVia === 'chat' && !note) throw perr('COMMENT_REQUIRED', 'a decision from the chat needs the owner\'s words', {});
+  if (!Array.isArray(expect) || !expect.length || expect.length > MAX_PREVIEWS || expect.some((x) => typeof x !== 'string' || !PREVIEW_ID_RE.test(x)) || new Set(expect).size !== expect.length) throw perr('INVALID_EXPECT', 'expect must list 1..' + MAX_PREVIEWS + ' unique preview ids', {});
+  // 1) repair: a manifest still in-review whose approval was already decided (chat `approval record`, or a failed earlier batch) takes over that decision
+  const synced = [];
+  for (const m of inReviewSetOf(productId, key)) {
+    if (m.status !== 'in-review' || !m.approvalId) continue;
+    const ap = M.getApproval(m.approvalId);
+    if (!approvalMatches(ap, productId, m) || !['APPROVED', 'REJECTED'].includes(ap.status)) continue;
+    const changes = ap.status === 'REJECTED' && /^Changes requested: /.test(ap.decisionNote || '');
+    const v = ap.status === 'APPROVED' ? 'approve' : changes ? 'changes' : 'reject';
+    const next = writeReviewIfUnchanged(productId, m, { status: statusOfVerdict(v), review: { verdict: v, comment: clean(changes ? (ap.decisionNote || '').slice('Changes requested: '.length) : ap.decisionNote, 300) || null, at: ap.decidedAt || new Date().toISOString(), via: ap.decidedVia || 'gui' } });
+    if (!next) continue; // the manifest changed meanwhile: left as it is, the next call looks again
+    synced.push(m.id);
+    try { S.appendRecord(productId, { type: 'preview.reviewed', writer: 'cli', previewId: m.id, verdict: v, approvalId: m.approvalId, via: next.review.via, synced: true }); } catch (e) { if (!(e instanceof S.StoreError)) throw e; }
+  }
+  // 2) eligibility (fresh read: manifests, approvals and the bytes on disk)
+  const eligible = []; const changed = []; const listed = new Set();
+  for (const m of inReviewSetOf(productId, key)) {
+    if (m.status !== 'in-review') continue; listed.add(m.id);
+    const ap = m.approvalId ? M.getApproval(m.approvalId) : null;
+    if (!m.approvalId || !ap || ap.status !== 'PENDING' || !approvalMatches(ap, productId, m)) continue;
+    let ok = false; try { const { dir } = getPreview(productId, m.id); ok = sha256(readVerified(productId, m, dir)) === m.sha256; } catch { ok = false; }
+    if (ok) eligible.push(m); else changed.push(m.id);
+  }
+  const eligIds = eligible.map((m) => m.id); const want = new Set(expect);
+  const added = eligIds.filter((x) => !want.has(x)); const missing = expect.filter((x) => !eligIds.includes(x) && !changed.includes(x));
+  const changedExp = changed.filter((x) => want.has(x));
+  if (added.length || missing.length || changedExp.length) throw perr('SET_CHANGED', 'the design set changed since you opened it', { added: added.join(','), missing: missing.join(','), changed: changedExp.join(',') }, 409);
+  // 3) one atomic decision
+  const batchId = 'B-' + Date.now().toString(36) + '-' + randomBytes(3).toString('hex');
+  const decision = verdict === 'approve' ? 'APPROVED' : 'REJECTED';
+  const items = eligible.map((m) => ({ id: m.approvalId, decision, note: verdict === 'changes' ? 'Changes requested: ' + note : note, quote: note }));
+  M.approvalDecideMany(items, by, { via: decidedVia, batchId });
+  if (typeof _beforeWrite === 'function') _beforeWrite();
+  // 4) manifests, under one lock
+  const at = new Date().toISOString(); const manifests = []; const manifestPending = [];
+  try {
+    S.withProductLock(productId, () => {
+      for (const m of eligible) {
+        try { const next = writeReviewUnlocked(productId, m, { status: statusOfVerdict(verdict), review: { verdict, comment: note || null, at, via: decidedVia } }); if (next) manifests.push(next); else manifestPending.push(m.id); }
+        catch { manifestPending.push(m.id); }
+      }
+    });
+  } catch { for (const m of eligible) if (!manifests.some((x) => x.id === m.id) && !manifestPending.includes(m.id)) manifestPending.push(m.id); }
+  // 5) one chain record + telemetry per picture
+  for (const n of manifests) {
+    try { S.appendRecord(productId, { type: 'preview.reviewed', writer: decidedVia === 'gui' ? 'dashboard' : 'cli', previewId: n.id, verdict, approvalId: n.approvalId, via: decidedVia, batchId }); } catch (e) { if (!(e instanceof S.StoreError)) throw e; }
+    if (typeof emit === 'function') { try { emit(eventFor('preview.reviewed', n)); } catch { /* telemetry never blocks */ } }
+  }
+  return { batchId, verdict, decided: eligible.length, results: eligible.map((m) => ({ id: m.id, status: statusOfVerdict(verdict), manifestPending: manifestPending.includes(m.id) })), manifests, synced, manifestPending };
 }
 
 // Telemetry event bodies (type + meta) for the caller's emit(): preview.added {product,id,kind,screen,iteration,bytes}, preview.reviewed {id,verdict}.

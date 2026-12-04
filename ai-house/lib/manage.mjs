@@ -155,6 +155,30 @@ export function approvalDecide(approvalId, decision, note, by = 'owner', opts = 
   Object.assign(a, { status: decision, decidedAt: new Date().toISOString(), decisionNote: str(note, 300), decidedBy: by, decidedVia: via, ...(quote ? { decisionQuote: quote } : {}), ...(opts.recId ? { recId: str(opts.recId, 80), nonceHash: str(opts.nonceHash, 64) } : {}) });
   audit('approval.decide', { approval: approvalId, decision, kind: a.kind, channel: via }, by); saveManual(m); return a;
 }
+// Decide several DESIGN approvals at once (the "approve the whole design set" button). All-or-nothing: every item is validated BEFORE anything changes,
+// then ONE manual.json write (atomic rename) and one audit line per approval, all sharing opts.batchId. Baseline/staged approvals are refused here (they keep their one-by-one sha check).
+export function approvalDecideMany(items, by = 'owner', opts = {}) {
+  const via = opts.via; if (via == null) fail('the decision channel (opts.via: gui or chat) is required'); if (!DECISION_CHANNELS.includes(via)) fail('decision channel must be gui or chat');
+  if (!Array.isArray(items) || !items.length || items.length > 200) fail('invalid approval batch');
+  const m = manual(); const seen = new Set(); const plan = [];
+  for (const it of items) {
+    if (!it || typeof it !== 'object') fail('invalid approval batch');
+    if (!['APPROVED', 'REJECTED'].includes(it.decision)) fail('decision APPROVED|REJECTED');
+    const a = m.approvals.find((x) => x.id === it.id) || fail('request does not exist');
+    if (seen.has(a.id)) fail('invalid approval batch'); seen.add(a.id);
+    if (a.status !== 'PENDING') fail('request was already decided');
+    if (canonicalApprovalKind(a.kind) !== 'design') fail('a batch decision is only for design approvals');
+    if (a.subject && a.subject.stage) fail('a batch decision cannot decide a staged design approval');
+    if (!approvalChannels(a.kind).includes(via)) fail('this kind of approval cannot be decided through this channel');
+    const quote = via === 'chat' ? (str(it.quote != null ? it.quote : it.note, 300) || fail("a decision from the chat needs the owner's words (--quote)")) : undefined;
+    plan.push({ a, decision: it.decision, note: str(it.note, 300), quote });
+  }
+  const batchId = str(opts.batchId, 60) || id('B'); const at = new Date().toISOString();
+  for (const p of plan) audit('approval.decide', { approval: p.a.id, decision: p.decision, kind: p.a.kind, channel: via, batchId }, by); // audit first: if it cannot be written nothing is changed
+  for (const p of plan) Object.assign(p.a, { status: p.decision, decidedAt: at, decisionNote: p.note, decidedBy: by, decidedVia: via, ...(p.quote ? { decisionQuote: p.quote } : {}) });
+  saveManual(m);
+  return plan.map((p) => p.a);
+}
 // single-use marker: a plan approval that already locked commands cannot lock again (store.lockCommands also refuses it)
 export function approvalMarkConsumed(approvalId, productId) {
   const m = manual(); const a = m.approvals.find((x) => x.id === approvalId) || fail('request does not exist');

@@ -371,3 +371,128 @@ test('design sets: CLI flags --set / --set-label, session id from the environmen
   for (const l of ['en', 'sk']) { assert.notEqual(t('preview.err.INVALID_SET', {}, l), 'preview.err.INVALID_SET'); assert.match(t('preview.usage', {}, l), /--set <slug>/); assert.match(t('preview.usage', {}, l), /--set-label/); }
   assert.match(t('preview.err.INVALID_SET', {}, 'sk'), /sady/);
 });
+
+// ---------------------------------------------------------------- design set decision (previewReviewSet)
+const setHtml = (i) => GOOD.replace('Login</title>', 'Screen ' + i + '</title>').replace('<h1 class="t" data-x="1" aria-label="Login">Login</h1>', '<h1>Screen ' + i + '</h1>');
+const mkSet = (count = 3, set = 'round-1', extra = {}) => {
+  const p = init(); const ms = [];
+  for (let i = 0; i < count; i++) ms.push(add(p.id, setHtml(i + 1), { screen: 'scr' + (i + 1), title: 'S' + (i + 1), review: true, set, ...extra }).manifest);
+  return { p, ms, ids: ms.map((m) => m.id) };
+};
+const auditLines = () => { try { return readFileSync(join(AIH, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); } catch { return []; } };
+const chainOf = (pid) => S.readRecords(pid, { type: 'preview.reviewed' }).records;
+const apStatus = (id) => M.getApproval(id).status;
+const manifestOf = (pid, id) => P.getPreview(pid, id).manifest;
+
+test('set approve: decides N approvals + N manifests + N chain records with one batchId; drafts and baselines are untouched', () => {
+  const { p, ms, ids } = mkSet(3);
+  const draft = add(p.id, setHtml(9), { screen: 'draftscr', title: 'D', set: 'round-1' }).manifest; // draft, no approval
+  const other = add(p.id, setHtml(8), { screen: 'othr', title: 'O', review: true, set: 'round-2' }).manifest; // another set
+  const base = M.approvalRequest({ kind: 'design', title: 'baseline', reason: 'r', subject: { productId: p.id, previewId: 'p-777', rev: 'a'.repeat(64), stage: 'baseline' } });
+  const out = P.previewReviewSet(p.id, 'round-1', 'approve', '', ids, { decidedVia: 'gui' });
+  assert.equal(out.decided, 3); assert.equal(out.results.length, 3);
+  for (const m of ms) { assert.equal(apStatus(m.approvalId), 'APPROVED'); assert.equal(manifestOf(p.id, m.id).status, 'approved'); assert.equal(manifestOf(p.id, m.id).review.via, 'gui'); }
+  const recs = chainOf(p.id).filter((r) => r.batchId === out.batchId); assert.equal(recs.length, 3);
+  assert.equal(manifestOf(p.id, draft.id).status, 'draft'); assert.equal(manifestOf(p.id, other.id).status, 'in-review'); assert.equal(apStatus(other.approvalId), 'PENDING'); assert.equal(apStatus(base.id), 'PENDING');
+  assert.equal(auditLines().filter((a) => a.action === 'approval.decide' && a.batchId === out.batchId).length, 3);
+});
+
+test('set approve: a file changed on disk -> 409 SET_CHANGED, nothing written', () => {
+  const { p, ms, ids } = mkSet(2);
+  const { dir } = P.getPreview(p.id, ms[1].id); writeFileSync(join(dir, 'preview.html'), B(setHtml(99)));
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', ids, { decidedVia: 'gui' }), (e) => e.code === 'SET_CHANGED' && e.status === 409);
+  for (const m of ms) { assert.equal(apStatus(m.approvalId), 'PENDING'); assert.equal(manifestOf(p.id, m.id).status, 'in-review'); }
+});
+
+test('set approve: expect differs from the eligible pictures (added / missing) -> 409, nothing written', () => {
+  const { p, ms, ids } = mkSet(3);
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', ids.slice(0, 2), { decidedVia: 'gui' }), (e) => e.code === 'SET_CHANGED' && /p-\d+/.test(e.vars.added));
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', [...ids, 'p-999'], { decidedVia: 'gui' }), (e) => e.code === 'SET_CHANGED' && e.vars.missing === 'p-999');
+  for (const m of ms) assert.equal(apStatus(m.approvalId), 'PENDING');
+});
+
+test('set approve: one approval already decided elsewhere -> all-or-nothing for the batch (the stale list is refused), the decided one is synced', () => {
+  const { p, ms, ids } = mkSet(3);
+  M.approvalDecide(ms[0].approvalId, 'APPROVED', 'ok from chat', 'main-session', { via: 'chat', quote: 'ok from chat' });
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', ids, { decidedVia: 'gui' }), (e) => e.code === 'SET_CHANGED' && e.vars.missing === ms[0].id);
+  assert.equal(apStatus(ms[1].approvalId), 'PENDING'); assert.equal(apStatus(ms[2].approvalId), 'PENDING');
+  assert.equal(manifestOf(p.id, ms[0].id).status, 'approved', 'step 1 synced the chat decision into the manifest');
+  const out = P.previewReviewSet(p.id, 'round-1', 'approve', '', ids.slice(1), { decidedVia: 'gui' }); assert.equal(out.decided, 2);
+});
+
+test('set review: sync repairs a chat-decided approval (changes and reject mapped from the note)', () => {
+  const { p, ms, ids } = mkSet(3);
+  M.approvalDecide(ms[0].approvalId, 'REJECTED', 'Changes requested: bigger button', 'main-session', { via: 'chat', quote: 'x' });
+  M.approvalDecide(ms[1].approvalId, 'REJECTED', 'no', 'main-session', { via: 'chat', quote: 'no' });
+  const out = P.previewReviewSet(p.id, 'round-1', 'approve', '', [ids[2]], { decidedVia: 'gui' });
+  assert.deepEqual(out.synced.sort(), [ids[0], ids[1]]);
+  assert.equal(manifestOf(p.id, ids[0]).status, 'changes-requested'); assert.equal(manifestOf(p.id, ids[0]).review.comment, 'bigger button'); assert.equal(manifestOf(p.id, ids[1]).status, 'rejected'); assert.equal(manifestOf(p.id, ids[2]).status, 'approved');
+});
+
+test('set review: changes without a comment is refused; with a comment it rejects all; bad input is refused', () => {
+  const { p, ms, ids } = mkSet(2);
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'changes', '  ', ids, { decidedVia: 'gui' }), (e) => e.code === 'COMMENT_REQUIRED');
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'maybe', '', ids, { decidedVia: 'gui' }), (e) => e.code === 'INVALID_VERDICT');
+  assert.throws(() => P.previewReviewSet(p.id, 'Bad Set', 'approve', '', ids, { decidedVia: 'gui' }), (e) => e.code === 'INVALID_SET');
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', [], { decidedVia: 'gui' }), (e) => e.code === 'INVALID_EXPECT');
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', [ids[0], ids[0]], { decidedVia: 'gui' }), (e) => e.code === 'INVALID_EXPECT');
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', ids, {}), (e) => e.code === 'VIA_REQUIRED');
+  const out = P.previewReviewSet(p.id, 'round-1', 'changes', 'make it blue', ids, { decidedVia: 'gui' });
+  assert.equal(out.decided, 2);
+  for (const m of ms) { assert.equal(apStatus(m.approvalId), 'REJECTED'); assert.equal(manifestOf(p.id, m.id).status, 'changes-requested'); assert.match(M.getApproval(m.approvalId).decisionNote, /^Changes requested: make it blue/); }
+});
+
+test('set approve: one picture rejected first, then the set approve decides only the rest', () => {
+  const { p, ms, ids } = mkSet(3);
+  P.previewReview(p.id, ids[0], 'reject', 'no', { decidedVia: 'gui' });
+  const out = P.previewReviewSet(p.id, 'round-1', 'approve', '', ids.slice(1), { decidedVia: 'gui' });
+  assert.equal(out.decided, 2);
+  assert.equal(manifestOf(p.id, ids[0]).status, 'rejected'); assert.equal(manifestOf(p.id, ids[1]).status, 'approved'); assert.equal(manifestOf(p.id, ids[2]).status, 'approved');
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', ids.slice(1), { decidedVia: 'gui' }), (e) => e.code === 'SET_CHANGED', 'a repeat finds nothing waiting');
+});
+
+test('set review: the set "_none" (older designs without a set) is addressed by "_none"', () => {
+  const p = init(); const m = add(p.id, setHtml(1), { screen: 'a', title: 'A', review: true }).manifest; assert.ok(!m.set);
+  const out = P.previewReviewSet(p.id, '_none', 'approve', '', [m.id], { decidedVia: 'gui' }); assert.equal(out.decided, 1);
+});
+
+// ---------------------------------------------------------------- review hardening: re-read under the lock, decidability, raw chat quote
+test('set approve: a manifest changed between the decision and the write (new supersededBy) is not overwritten -> manifestPending; the others are written; the next call repairs it', () => {
+  const { p, ms, ids } = mkSet(2);
+  const { dir } = P.getPreview(p.id, ids[1]);
+  const touch = () => { const cur = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')); cur.supersededBy = 'p-900'; cur.status = 'draft'; writeFileSync(join(dir, 'manifest.json'), JSON.stringify(cur)); };
+  const out = P.previewReviewSet(p.id, 'round-1', 'approve', '', ids, { decidedVia: 'gui', _beforeWrite: touch });
+  assert.equal(out.decided, 2); assert.deepEqual(out.manifestPending, [ids[1]]);
+  assert.equal(manifestOf(p.id, ids[0]).status, 'approved');
+  const cur = manifestOf(p.id, ids[1]); assert.equal(cur.supersededBy, 'p-900', 'the concurrent change is kept'); assert.equal(cur.status, 'draft', 'not overwritten');
+  assert.equal(chainOf(p.id).filter((r) => r.batchId === out.batchId).length, 1, 'a chain record only for the written picture');
+});
+
+test('set approve: the sync repair writes only an unchanged manifest (a changed one is left alone)', () => {
+  const { p, ms, ids } = mkSet(2);
+  M.approvalDecide(ms[0].approvalId, 'APPROVED', 'ok', 'main-session', { via: 'chat', quote: 'ok' });
+  M.approvalDecide(ms[1].approvalId, 'APPROVED', 'ok', 'main-session', { via: 'chat', quote: 'ok' });
+  const { dir } = P.getPreview(p.id, ids[1]); const cur = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')); cur.approvalId = 'A-moved-00000000'; writeFileSync(join(dir, 'manifest.json'), JSON.stringify(cur));
+  assert.throws(() => P.previewReviewSet(p.id, 'round-1', 'approve', '', ids, { decidedVia: 'gui' }), (e) => e.code === 'SET_CHANGED');
+  assert.equal(manifestOf(p.id, ids[0]).status, 'approved', 'the unchanged one was synced'); assert.equal(manifestOf(p.id, ids[1]).status, 'in-review', 'the changed one was not touched');
+});
+
+test('set review: previewDecidability reasons; chat quote of a batch is the raw note without the "Changes requested" prefix', () => {
+  const { p, ms, ids } = mkSet(4);
+  assert.equal(P.previewDecidability(p.id, manifestOf(p.id, ids[0])), null);
+  M.approvalDecide(ms[1].approvalId, 'APPROVED', 'x', 'main-session', { via: 'chat', quote: 'x' });
+  assert.equal(P.previewDecidability(p.id, manifestOf(p.id, ids[1])), 'approval');
+  const { dir } = P.getPreview(p.id, ids[2]); writeFileSync(join(dir, 'preview.html'), B(setHtml(77)));
+  assert.equal(P.previewDecidability(p.id, manifestOf(p.id, ids[2])), 'bytes');
+  const out = P.previewReviewSet(p.id, 'round-1', 'changes', 'bigger logo', [ids[0], ids[3]], { decidedVia: 'chat' });
+  assert.equal(out.decided, 2);
+  const a = M.getApproval(ms[0].approvalId); assert.equal(a.decisionQuote, 'bigger logo'); assert.match(a.decisionNote, /^Changes requested: bigger logo/);
+});
+
+test('set review: non-decidable pictures are left out of expect and the set approve works on the rest', () => {
+  const { p, ms, ids } = mkSet(3);
+  const { dir } = P.getPreview(p.id, ids[2]); writeFileSync(join(dir, 'preview.html'), B(setHtml(55)));
+  const dec = ids.filter((id) => P.previewDecidability(p.id, manifestOf(p.id, id)) === null); assert.deepEqual(dec, [ids[0], ids[1]]);
+  const out = P.previewReviewSet(p.id, 'round-1', 'approve', '', dec, { decidedVia: 'gui' }); assert.equal(out.decided, 2);
+  assert.equal(manifestOf(p.id, ids[2]).status, 'in-review'); assert.equal(apStatus(ms[2].approvalId), 'PENDING');
+});

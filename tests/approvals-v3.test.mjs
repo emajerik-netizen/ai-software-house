@@ -258,3 +258,28 @@ test('design stage (Extension 5): direction|final|baseline in the subject; final
   assert.match(msgOf(() => req('plan', { productId: p.id, stage: 'direction' })), /design/);
   assert.equal(req('design', { productId: p.id }).subject.stage, undefined, 'a plain preview approval stays stage-less and chat-capable');
 });
+
+// ---------------------------------------------------------------- approvalDecideMany (whole design set)
+const designAp = (p, pid, extra = {}) => req('design', { productId: p.id, previewId: pid, rev: 'c'.repeat(64), ...extra });
+const auditAll = () => readFileSync(join(AIH, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+test('approvalDecideMany: decides all, one audit line per id with the shared batchId, one decision channel', () => {
+  const p = newProduct(); const a = designAp(p, 'p-001'), b = designAp(p, 'p-002');
+  const out = M.approvalDecideMany([{ id: a.id, decision: 'APPROVED', note: 'fine' }, { id: b.id, decision: 'APPROVED' }], 'owner', { via: 'gui', batchId: 'B-test-1' });
+  assert.equal(out.length, 2); for (const x of [a, b]) { const g = M.getApproval(x.id); assert.equal(g.status, 'APPROVED'); assert.equal(g.decidedVia, 'gui'); }
+  assert.equal(M.getApproval(a.id).decisionNote, 'fine');
+  const lines = auditAll().filter((l) => l.action === 'approval.decide' && l.batchId === 'B-test-1'); assert.deepEqual(lines.map((l) => l.approval).sort(), [a.id, b.id].sort());
+});
+test('approvalDecideMany: atomic - one bad item (decided, unknown, duplicate, wrong kind, staged, baseline) leaves manual.json byte-identical', () => {
+  const p = newProduct(); const good = designAp(p, 'p-003'); const done = designAp(p, 'p-004'); M.approvalDecide(done.id, 'APPROVED', 'x', 'owner', { via: 'gui' });
+  const staged = designAp(p, 'p-005', { stage: 'final' }); const base = designAp(p, 'p-006', { stage: 'baseline' }); const plan = planFor(p);
+  const file = join(AIH, 'manual.json'); const before = readFileSync(file, 'utf8'); const auditBefore = readFileSync(join(AIH, 'audit.jsonl'), 'utf8');
+  for (const bad of [done.id, 'A-20260101-nope00', staged.id, base.id, plan.id]) {
+    assert.throws(() => M.approvalDecideMany([{ id: good.id, decision: 'APPROVED' }, { id: bad, decision: 'APPROVED' }], 'owner', { via: 'gui' }), /./, bad);
+    assert.equal(readFileSync(file, 'utf8'), before, 'manual.json unchanged after ' + bad);
+  }
+  assert.throws(() => M.approvalDecideMany([{ id: good.id, decision: 'APPROVED' }, { id: good.id, decision: 'APPROVED' }], 'owner', { via: 'gui' }));
+  assert.throws(() => M.approvalDecideMany([{ id: good.id, decision: 'OTHER', note: 'n' }], 'owner', { via: 'gui' }));
+  assert.throws(() => M.approvalDecideMany([{ id: good.id, decision: 'APPROVED' }], 'owner', {}));
+  assert.equal(readFileSync(file, 'utf8'), before); assert.equal(readFileSync(join(AIH, 'audit.jsonl'), 'utf8'), auditBefore, 'no audit line for a refused batch');
+  assert.equal(M.getApproval(good.id).status, 'PENDING');
+});

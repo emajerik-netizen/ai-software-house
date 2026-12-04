@@ -109,7 +109,7 @@ test('Approvals show WHAT is approved: decoded plan, command lines (standard / c
   const r = d.approvals.requests.find((x) => x.id === planAp.id); assert.ok(r && r.detail, 'plan approval has detail');
   assert.equal(r.detail.kind, 'plan'); assert.equal(r.detail.level, 'L3'); assert.equal(r.detail.ui, true); assert.equal(r.detail.authDataPii, true); assert.equal(r.detail.product, 'Portal'); assert.equal(r.detail.matches, true);
   const byGate = Object.fromEntries(r.detail.commands.map((c) => [c.gate, c])); assert.equal(byGate.tests.line, 'Run the automated tests'); assert.deepEqual(byGate.tests.argv, ['npm', 'test']); assert.equal(byGate.deploy.standard, false);
-  const dz = d.approvals.requests.find((x) => x.kind === 'design' && x.subject?.previewId === p3.id); assert.deepEqual(dz.detail, { kind: 'design', productId: product.id, previewId: p3.id });
+  const dz = d.approvals.requests.find((x) => x.kind === 'design' && x.subject?.previewId === p3.id); assert.deepEqual(dz.detail, { kind: 'design', productId: product.id, previewId: p3.id, set: null, setLabel: null, screen: 'orders' });
   S.setPlanInputs(product.id, { level: 'L2' }); // the plan changes after the request
   assert.equal(J(await call(live, '/api/agents?days=29')).approvals.requests.find((x) => x.id === planAp.id).detail.matches, false) // another days value = another cache key;
 });
@@ -172,4 +172,34 @@ test('design sets: sets[] per product (newest first, pending count), ?set filter
   const dp = J(await call(live, '/api/agents/design-product?id=' + prod2.id, { headers: { 'X-AIH-Token': tokL } }));
   if (dp.previews) { const m = dp.previews.mockups; assert.ok(m.some((x) => x.set === 'round-2' && x.setLabel === 'Round 2'), 'mockups carry set + label'); assert.ok(m.some((x) => x.set === 's-aaaa1111' && x.session8 === 'aaaa1111')); }
   void s2b;
+});
+
+test('preview-review-set: token + strictOk, validation, happy path decides the whole set once, a repeat is 409, audit carries the batchId; demo is 403', async () => {
+  mkdirSync(join(HOME, 'work', 'setapp'), { recursive: true });
+  const prod = S.productInit({ name: 'SetApp', root: join(HOME, 'work', 'setapp') }).product;
+  const mk = (i) => P.previewAdd({ productId: prod.id, buf: Buffer.from(mock('Set ' + i, 'set' + i)), filename: 'm.html', screen: 'scr' + i, title: 'S' + i, themes: 'light,dark', review: true, set: 'mail-set' }).manifest;
+  const ms = [mk(1), mk(2), mk(3)]; const ids = ms.map((m) => m.id);
+  const body = (o = {}) => ({ product: prod.id, set: 'mail-set', verdict: 'approve', comment: '', expect: ids, ...o });
+  assert.equal((await post(live, null, 'preview-review-set', body(), strict(live))).status, 403, 'no token');
+  assert.equal((await post(live, tokL, 'preview-review-set', body())).status, 403, 'no Origin / Sec-Fetch-Site: not strictOk');
+  assert.equal((await post(live, tokL, 'preview-review-set', body(), { Origin: 'http://127.0.0.1:' + live.port })).status, 403, 'Origin alone is not enough');
+  for (const [o, code] of [[{ verdict: 'maybe' }, 'INVALID_VERDICT'], [{ expect: [] }, 'INVALID_EXPECT'], [{ expect: ['x1'] }, 'INVALID_EXPECT'], [{ expect: [ids[0], ids[0]] }, 'INVALID_EXPECT'], [{ expect: 'p-001' }, 'INVALID_EXPECT'], [{ verdict: 'changes', comment: ' ' }, 'COMMENT_REQUIRED'], [{ set: 'Bad Set' }, 'INVALID_SET'], [{ product: 'nope' }, 'INVALID_PRODUCT']]) {
+    const r = await post(live, tokL, 'preview-review-set', body(o), strict(live)); assert.equal(r.status, 400, JSON.stringify(o)); assert.equal(J(r).code, code);
+  }
+  for (const m of ms) assert.equal(M.getApproval(m.approvalId).status, 'PENDING', 'nothing decided so far');
+  const stale = await post(live, tokL, 'preview-review-set', body({ expect: ids.slice(0, 2) }), strict(live)); assert.equal(stale.status, 409); assert.equal(J(stale).code, 'SET_CHANGED');
+  const sets = J(await call(live, '/api/agents/previews?product=' + prod.id + '&set=mail-set', { headers: { 'X-AIH-Token': tokL } })).sets; assert.equal(sets[0].decidable, 3);
+  // per-picture decidable flag: a changed file is reported (reason bytes) so the view leaves it out of `expect`
+  const lst = (await call(live, '/api/agents/previews?product=' + prod.id + '&set=mail-set', { headers: { 'X-AIH-Token': tokL } })); const flat = () => J(lst).screens.flatMap((g) => g.items);
+  assert.ok(flat().every((x) => x.decidable === true && x.reason === null));
+  const ok = await post(live, tokL, 'preview-review-set', body(), strict(live)); assert.equal(ok.status, 200);
+  const res = J(ok).result; assert.equal(res.decided, 3); assert.equal(res.results.length, 3); assert.ok(res.batchId);
+  for (const m of ms) { assert.equal(M.getApproval(m.approvalId).status, 'APPROVED'); assert.equal(M.getApproval(m.approvalId).decidedVia, 'gui'); assert.equal(P.getPreview(prod.id, m.id).manifest.status, 'approved'); }
+  const again = await post(live, tokL, 'preview-review-set', body(), strict(live)); assert.equal(again.status, 409); assert.equal(J(again).code, 'SET_CHANGED');
+  const lines = readFileSync(join(AIH, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const src = lines.filter((l) => l.action === 'preview.review.source' && l.batchId === res.batchId); assert.equal(src.length, 3); assert.ok(src.every((l) => l.origin && l.secFetchSite === 'same-origin'));
+  assert.equal(lines.filter((l) => l.action === 'approval.decide' && l.batchId === res.batchId).length, 3);
+  // demo
+  const dr = await post(demo, tokD, 'preview-review-set', body(), strict(demo)); assert.equal(dr.status, 403, 'the demo server refuses every POST outside its allow-list');
+  const { previewReviewSetAction, setDemo } = await import('../dashboard/agents-api.mjs'); setDemo(true, {}); await assert.rejects(() => previewReviewSetAction(body(), { strictOk: true }), (e) => e.status === 403 && e.code === 'DEMO'); setDemo(false, null);
 });

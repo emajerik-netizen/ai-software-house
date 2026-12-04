@@ -169,6 +169,8 @@ const ACTIONS = {
   'preview-ticket': (b) => previewTicket(b),
   // the owner's verdict on a preview: same strict check as approval/decide (own Origin + Sec-Fetch-Site: same-origin)
   'preview-review': (b, X, ctx = {}) => previewReviewAction(b, ctx),
+  // ONE decision for every waiting preview of a design set (Design Studio -> Previews); same strict check, all-or-nothing, `expect` = the ids the owner saw
+  'preview-review-set': (b, X, ctx = {}) => previewReviewSetAction(b, ctx),
 };
 export async function agentsAction(path, body, ctx = {}) {
   if (!Object.hasOwn(ACTIONS, path)) throw Object.assign(new Error('unknown action'), { code: 'INVALID' }); const fn = ACTIONS[path];
@@ -214,7 +216,7 @@ function safeErr(e) {
 }
 const clip = (v, n) => (v == null ? null : String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n));
 const s8 = (v) => String(v).toLowerCase().replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || null; // the short session id shown to the owner (the same 8 characters the default set id uses)
-const slim = (m) => ({ id: m.id, title: clip(m.title, 120), screen: clip(m.screen, 40), iteration: Number(m.iteration) || 1, supersedes: m.supersedes || null, kind: m.kind, status: m.status, ts: m.ts, note: clip(m.note, 300),
+const slim = (m) => ({ id: m.id, artifact: m.artifact ? clip(m.artifact, 20) : null, title: clip(m.title, 120), screen: clip(m.screen, 40), iteration: Number(m.iteration) || 1, supersedes: m.supersedes || null, kind: m.kind, status: m.status, ts: m.ts, note: clip(m.note, 300),
   themes: Array.isArray(m.themes) ? m.themes : ['light'], frames: Array.isArray(m.frames) ? m.frames : ['phone', 'tablet', 'desktop'], claimedBy: clip(m.claimedBy, 60), set: m.set ? clip(m.set, 40) : null, setLabel: m.set && m.setLabel ? clip(m.setLabel, 60) : null, session: m.session ? s8(m.session) : null, approvalId: m.approvalId || null, version: m.version || 1,
   review: m.review ? { verdict: m.review.verdict, comment: clip(m.review.comment, 300), at: m.review.at, via: m.review.via } : null });
 function group(list) { // newest first, grouped by screen (the screen with the newest preview first)
@@ -227,8 +229,8 @@ function setsOf(list) {
   const map = new Map();
   for (const m of list) {
     const k = m.set || null; let s = map.get(k);
-    if (!s) { s = { id: k, label: null, count: 0, pending: 0, latest: '', session8: null }; map.set(k, s); }
-    s.count++; if (m.status === 'in-review') s.pending++;
+    if (!s) { s = { id: k, label: null, count: 0, pending: 0, decidable: 0, latest: '', session8: null }; map.set(k, s); }
+    s.count++; if (m.status === 'in-review') { s.pending++; if (m.approvalId && !['screenshot', 'diff'].includes(m.artifact)) s.decidable++; }
     if (m.ts > s.latest) s.latest = m.ts;
     if (!s.label && m.setLabel) s.label = clip(m.setLabel, 60);
     if (!s.session8 && m.session) s.session8 = s8(m.session);
@@ -262,7 +264,13 @@ export async function previewsData(params) {
   } catch { return { available: true, demo: false, products: [], product: null, sets: [], set: null, screens: [] }; }
   products.sort((a, b) => (a.latest < b.latest ? 1 : -1));
   const product = products.find((x) => x.id === want) ? want : products[0] ? products[0].id : null;
-  let body = { sets: [], set: null, screens: [] }; if (product) { try { body = productBody(P.listPreviews(product), wantSet); } catch { body = { sets: [], set: null, screens: [] }; } }
+  let body = { sets: [], set: null, screens: [] }; if (product) {
+    try {
+      const list = P.listPreviews(product); body = productBody(list, wantSet); const byId = new Map(list.map((m) => [m.id, m]));
+      // per picture: can it be part of a whole-set decision? (reason: no-approval | approval = not waiting any more | mismatch | bytes = the file changed). The view builds `expect` from decidable pictures only.
+      if (typeof P.previewDecidability === 'function') for (const g of body.screens) for (const it of g.items) { if (it.status !== 'in-review' || ['screenshot', 'diff'].includes(it.artifact)) continue; const r = P.previewDecidability(product, byId.get(it.id)); it.decidable = !r; it.reason = r || null; }
+    } catch { body = { sets: [], set: null, screens: [] }; }
+  }
   return { available: true, demo: false, products, product, ...body };
 }
 
@@ -314,11 +322,37 @@ export async function previewReviewAction(b, ctx = {}) {
   return slim(out.manifest);
 }
 
+const SET_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export async function previewReviewSetAction(b, ctx = {}) {
+  if (DEMO) throw httpErr(403, 'DEMO', 'demo mode is read-only');
+  if (!ctx.strictOk) throw httpErr(403, 'FORBIDDEN', 'forbidden');
+  const P = await pv(); if (!P) throw httpErr(404, 'NOT_FOUND');
+  const S = await fstore();
+  const product = String(b.product || ''), set = String(b.set || ''), verdict = String(b.verdict || ''), comment = typeof b.comment === 'string' ? b.comment : '';
+  if (!S || !S.PRODUCT_ID_RE.test(product)) throw httpErr(400, 'INVALID_PRODUCT', 'invalid request');
+  if (set !== '_none' && !SET_SLUG_RE.test(set)) throw httpErr(400, 'INVALID_SET', 'invalid request');
+  if (!P.VERDICTS.includes(verdict)) throw httpErr(400, 'INVALID_VERDICT', 'invalid request');
+  if (verdict === 'changes' && !comment.trim()) throw httpErr(400, 'COMMENT_REQUIRED', 'invalid request');
+  const expect = b.expect;
+  if (!Array.isArray(expect) || !expect.length || expect.length > P.MAX_PREVIEWS || expect.some((x) => typeof x !== 'string' || !P.PREVIEW_ID_RE.test(x)) || new Set(expect).size !== expect.length) throw httpErr(400, 'INVALID_EXPECT', 'invalid request');
+  let out;
+  try {
+    const emit = await (async () => { const L = await lib('../hooks/lib.mjs'); return L && L.emit ? (ev) => L.emit({ ...ev, source: 'gui', quality: 'MEASURED' }) : undefined; })();
+    out = P.previewReviewSet(product, set, verdict, comment, expect, { decidedVia: 'gui', by: 'owner', emit });
+  } catch (e) { throw safeErr(e); }
+  try { const X = await mg(); for (const r of out.results) X.audit('preview.review.source', { preview: r.id, via: 'gui', batchId: out.batchId, origin: ctx.origin || 'absent', secFetchSite: clip(ctx.secFetch && ctx.secFetch.site, 20) }, 'owner'); } catch { /* the verdicts are already recorded */ }
+  return { batchId: out.batchId, verdict: out.verdict, decided: out.decided, results: out.results, synced: out.synced, manifestPending: out.manifestPending };
+}
+
 // ---- Approvals: WHAT the owner approves (security finding N1) - decoded plan and command lines of a plan approval, link target of a design approval
 async function approvalDetail(r) {
   const pid = r && r.subject && r.subject.productId; if (!pid) return null;
   if (r.kind === 'design') {
     const base = { kind: 'design', productId: pid, previewId: (r.subject && r.subject.previewId) || null };
+    // the design set + screen of the picture, so the Approvals tab can group a whole set into ONE card (decided in the Design Studio)
+    if (!(r.subject && r.subject.stage) && /^p-\d{3,5}$/.test(String(base.previewId))) {
+      try { const P = await pv(); const m = P ? P.getPreview(pid, base.previewId).manifest : null; if (m) return { ...base, set: m.set ? clip(m.set, 40) : null, setLabel: m.set && m.setLabel ? clip(m.setLabel, 60) : null, screen: clip(m.screen, 40) }; } catch { /* the card stays a plain one */ }
+    }
     // a baseline approval shows WHAT is approved: the picture (loaded by the view through preview-image) and the sha256 the approval is bound to
     if (r.subject && r.subject.stage === 'baseline' && /^p-\d{3,5}$/.test(String(base.previewId)) && /^[a-f0-9]{64}$/.test(String(r.subject.rev))) {
       let m = null; try { const P = await pv(); m = P ? P.getPreview(pid, base.previewId).manifest : null; } catch { m = null; }
