@@ -139,12 +139,12 @@ const { default: vmMod } = await import('node:vm');
 const FA = await import('../dashboard/factory-api.mjs');
 const DD = await import('../dashboard/demo-data.mjs');
 // a tiny DOM: enough for the view's h() helper; text nodes and classes are inspectable
-class FNode { constructor(t) { this.tag = t; this.kids = []; this.attrs = {}; this.nodeType = 1; this.className = ''; } append(...k) { this.kids.push(...k); } setAttribute(k, v) { this.attrs[k] = v; } getAttribute(k) { return this.attrs[k] ?? null; } addEventListener() {} replaceChildren(...k) { this.kids = k; } get isConnected() { return false; } querySelector() { return null; } contains() { return false; } }
+class FNode { constructor(t) { this.tag = t; this.kids = []; this.attrs = {}; this.nodeType = 1; this.className = ''; } append(...k) { this.kids.push(...k); } setAttribute(k, v) { this.attrs[k] = v; } removeAttribute(k) { delete this.attrs[k]; } getAttribute(k) { return this.attrs[k] ?? null; } addEventListener(t, f) { (this.ev ||= {})[t] = f; } replaceChildren(...k) { this.kids = k; } focus() { FNode.focused = this; } get isConnected() { return false; } querySelector() { return null; } contains() { return false; } }
 const walk = (n, f) => { if (!n || typeof n !== 'object') return; f(n); (n.kids || []).forEach((k) => walk(k, f)); };
 const textOf = (n) => { let s = ''; walk(n, (x) => { if (x.nodeType === 3) s += x.text + ' '; }); return s; };
 const hasClass = (n, c) => typeof n.className === 'string' && n.className.split(' ').includes(c);
-async function loadView(routes) {
-  const win = { AIH_VIEWS: {}, AIH_LANG: 'en', AIH_NAVIGATE: () => {} };
+async function loadView(routes, extra = {}) {
+  const win = { AIH_VIEWS: {}, AIH_LANG: 'en', AIH_NAVIGATE: () => {}, ...extra };
   const doc = { createElement: (t) => new FNode(t), createTextNode: (s) => ({ nodeType: 3, text: String(s) }), createElementNS: (_ns, t) => new FNode(t), querySelector: () => null, hidden: false, activeElement: null };
   const fetchStub = async (url) => { const u = new URL(url, 'http://x'); const fn = routes[u.pathname.replace('/api/agents/', '')]; if (!fn) return { ok: false, status: 404, json: async () => ({}) }; return { ok: true, status: 200, json: async () => fn(u.searchParams) }; };
   const ctx = vmMod.createContext({ window: win, document: doc, location: { hash: '', search: '' }, fetch: fetchStub, setInterval: () => 0, clearInterval() {}, setTimeout, Intl, Date, console, JSON, Object, Array, Map, Set, String, Number, isFinite, Promise });
@@ -208,7 +208,7 @@ test('lifecycle: 8 stages, sequential and consistent (no later failure before an
   const failed = prods.reduce((n, c) => n + win.AIH_FACTORY.failedOf(c).length, 0);
   const w2 = await loadView({ factory: () => ({ available: true, products: prods }) }); const page = w2.AIH_VIEWS.tovaren.show();
   let redCells = 0, redTags = 0, blkTags = 0, kpiVal = null;
-  page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'mc-gate') && hasClass(x, 'f') && x.kids.length && x.kids[0].attrs && x.kids[0].attrs.role === 'img') redCells++; if (hasClass(x, 'mc-tag') && hasClass(x, 'r')) redTags++; if (hasClass(x, 'mc-tag') && hasClass(x, 'a') && /Gate blocked|Without a tool/.test(textOf(x))) blkTags++; if (hasClass(x, 'mc-kpi') && /^Failed gates/.test(textOf(x))) kpiVal = Number(textOf(x).split(' ').filter(Boolean)[ 'Failed gates'.split(' ').length ]); }));
+  page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'mc-gate') && hasClass(x, 'f') && x.kids.length && x.kids[0].attrs && x.kids[0].tag === 'button' && x.kids[0].attrs['aria-expanded'] === 'false') redCells++; if (hasClass(x, 'mc-tag') && hasClass(x, 'r')) redTags++; if (hasClass(x, 'mc-tag') && hasClass(x, 'a') && /Gate blocked|Without a tool/.test(textOf(x))) blkTags++; if (hasClass(x, 'mc-kpi') && /^Failed gates/.test(textOf(x))) kpiVal = Number(textOf(x).split(' ').filter(Boolean)[ 'Failed gates'.split(' ').length ]); }));
   assert.equal(kpiVal, failed, 'KPI = number of FAIL/BLOCKED gates'); assert.equal(redTags + blkTags, expTagged, 'a red (failed) or amber (blocked) row tag for every product with such a gate and no other'); assert.equal(redCells, expF - 0, 'the red stage cells of the strip');
 });
 
@@ -220,7 +220,7 @@ test('divisions: Android / Windows / iOS and macOS / Web / Microsoft 365 first, 
   const w2 = await loadView({ factory: () => FA.factoryList(ctx), 'factory-product': (q) => FA.factoryProduct(ctx, q.get('id')) });
   const page = w2.AIH_VIEWS.tovaren.show(); let rows = 0, pri = 0, cells = 0, aside = 0, labels = [];
   page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'fa-pr')) rows++; if (/\bpri\b/.test(x.className)) pri++; if (hasClass(x, 'mc-gate') && hasClass(x, 'd') || hasClass(x, 'mc-gate')) cells++; if (x.tag === 'aside') aside++; if (hasClass(x, 'fa-dv')) labels.push(textOf(x)); }));
-  assert.equal(rows, 2, 'both demo products'); assert.equal(cells, 16 + 7, '8 stage cells per product + 7 legend cells'); assert.equal(aside, 1); assert.equal(pri, 1, 'one primary button (Open approvals)');
+  assert.equal(rows, 2, 'both demo products'); assert.equal(cells, 16 + 7, '8 stage cells per product + 7 legend cells'); assert.equal(aside, 2, 'the rail and the gate detail drawer'); assert.equal(pri, 1, 'one primary button (Open approvals)');
   assert.ok(labels.some((l) => /Android/.test(l)) && labels.some((l) => /Web/.test(l)));
   const txt = page.map(textOf).join(' '); assert.match(txt, /Approvals waiting/); assert.match(txt, /Failed gates/); assert.match(txt, /Without a tool/); assert.match(txt, /Legend/);
 });
@@ -235,7 +235,7 @@ test('Wave 3: gate labels are not doubled, the gate strip wrapper is a div, one 
   const ctx = { demo: DD.demoFactory(), tt: { t: (k) => k } };
   const w2 = await loadView({ factory: () => FA.factoryList(ctx), 'factory-product': (q) => FA.factoryProduct(ctx, q.get('id')) });
   const page = w2.AIH_VIEWS.tovaren.show(); const labels = []; let spanGates = 0, secs = []; 
-  page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'mc-gates') && x.tag === 'span') spanGates++; if (x.attrs && x.attrs.role === 'img' && x.attrs['aria-label']) labels.push(x.attrs['aria-label']); if (hasClass(x, 'mc-sec')) secs.push(textOf(x)); }));
+  page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'mc-gates') && x.tag === 'span') spanGates++; if (x.tag === 'button' && hasClass(x, 'cc') && x.attrs['aria-label']) labels.push(x.attrs['aria-label']); if (hasClass(x, 'mc-sec')) secs.push(textOf(x)); }));
   assert.ok(labels.length >= 16); assert.deepEqual(labels.filter((l) => /^(.+?): (.+?) \(\1: \2(;|\))/.test(l)), [], 'no "Requirements: Passed (Requirements: Passed)"'); assert.equal(spanGates, 0, 'div wrapper, not span, around the gate cells');
   assert.equal(secs.length, 1); assert.ok(!/Software factory/.test(secs[0]), 'the duplicate section label is gone');
   const src = readFileSync(join(REPO, 'dashboard', 'factory-view.js'), 'utf8');
@@ -248,4 +248,94 @@ test('polish: blocked has its own legend entry and icon, the no-tool count is am
   const src = readFileSync(join(REPO, 'dashboard', 'factory-view.js'), 'utf8'); const css = readFileSync(join(REPO, 'dashboard', 'factory.css'), 'utf8');
   assert.match(src, /\['f bk', T\('Blocked'\), ico\('pause'\)\]/); assert.match(src, /s\.blocked \? ico\('pause'\) : ico\('x'\)/); assert.match(src, /noTool \? 'a' : null\]\]/);
   assert.match(css, /\.mc-gate\.bk \.cc \{ color: var\(--mc-warning-ink\)/); assert.match(css, /\.fa-root \.mc-kpis \{ margin-bottom: 28px; \}/); assert.ok(!/fa-rh em\.r/.test(css));
+});
+
+// ---------------------------------------------------------------- design-only products + clickable gate detail
+mkdirSync(join(HOME, 'work', 'c'), { recursive: true }); mkdirSync(join(HOME, 'work', 'd'), { recursive: true });
+let pc, pd;
+test('design-only: kept out of gates/blockers in the list and detail; the flag is ignored (designOnlyIgnored) once a gate record exists; normal cards carry designOnly:false', async () => {
+  pc = S.productInit({ name: 'Mockups', root: join(HOME, 'work', 'c'), targets: ['web'], designOnly: true }).product;
+  pd = S.productInit({ name: 'Worked', root: join(HOME, 'work', 'd'), targets: ['web'], level: 'L2', designOnly: true }).product;
+  S.appendRecord(pd.id, { type: 'gate', gate: 'build', verdict: 'FAIL', reason: 'exit-code', evidenceType: 'local-build', writer: 'exec-runner', exitCode: 1, revStart: 'r1', revEnd: 'r1' });
+  const j = JSON.parse((await get(live, tokL, 'factory')).text);
+  const c = j.products.find((x) => x.id === pc.id), d = j.products.find((x) => x.id === pd.id), a = j.products.find((x) => x.id === pa.id);
+  assert.equal(c.designOnly, true); assert.equal(c.state, 'design-only'); assert.deepEqual(c.gates, []); assert.deepEqual(c.allGates, []); assert.equal(c.blockerCount, 0); assert.equal(c.deliveryReady, false); assert.equal(c.score, null);
+  assert.equal(d.designOnly, false); assert.equal(d.designOnlyIgnored, true); assert.ok(d.allGates.length > 5); assert.ok(d.blockerCount > 0);
+  assert.equal(a.designOnly, false); assert.equal(a.designOnlyIgnored, false);
+  const dc = JSON.parse((await get(live, tokL, 'factory-product?id=' + pc.id)).text); assert.equal(dc.designOnly, true); assert.deepEqual(dc.gates, []); assert.equal(dc.allBlockers, undefined); assert.equal(dc.history, undefined);
+  const dd = JSON.parse((await get(live, tokL, 'factory-product?id=' + pd.id)).text); assert.equal(dd.designOnlyIgnored, true); assert.ok(dd.gates.length > 5);
+  // a locked plan also un-hides it (checked on the pure rule)
+  assert.equal(FA.designOnlyOf({ designOnly: true, planLocked: { planHash: 'x' } }, []).on, false); assert.equal(FA.designOnlyOf({ designOnly: true }, []).on, true); assert.equal(FA.designOnlyOf({ designOnly: true, commandsLocked: { build: [] } }, []).ignored, true);
+  assert.equal(FA.designOnlyOf({ designOnly: false }, []).on, false);
+});
+
+test('gate detail data: every gate and blocker has a next step; the command is built only from the validated ids and never leaks a path or HOME', async () => {
+  const raw = (await get(live, tokL, 'factory-product?id=' + pa.id)).text; const j = JSON.parse(raw);
+  assert.ok(j.gates.every((g) => g.next && 'text' in g.next && 'cmd' in g.next));
+  const withCmd = j.gates.filter((g) => g.next.cmd); assert.ok(withCmd.length > 3);
+  assert.ok(withCmd.every((g) => g.next.cmd.startsWith('house.mjs ') && g.next.cmd.includes(pa.id)), 'every command names this product');
+  assert.ok(withCmd.every((g) => /^house\.mjs (product|exec|env|design|readiness|approval) /.test(g.next.cmd)));
+  const b = j.gates.find((g) => g.gate === 'build'); assert.equal(b.next.cmd, `house.mjs exec run --product ${pa.id} --gate build`); assert.match(b.next.text, /Run the check again/);
+  assert.ok(!raw.includes(HOME) && !raw.includes('/' + 'Users' + '/'), 'no absolute path in the API');
+  const sk = JSON.parse((await get(live, tokL, 'factory-product?id=' + pa.id + '&lang=sk')).text); assert.match(sk.gates.find((g) => g.gate === 'build').next.text, /Spusti kontrolu/);
+  assert.equal(FA.nextStep({ t: (k) => k }, { gate: 'bad gate; rm', reason: 'no-record', status: 'MISSING' }, pa.id).cmd, null, 'an invalid gate name yields no command');
+  assert.equal(FA.nextStep({ t: (k) => k }, { gate: 'build', reason: 'no-record', status: 'MISSING' }, '../x').cmd, null, 'an invalid product id yields no command');
+  assert.equal(FA.nextStep({ t: (k) => k }, { gate: 'build', status: 'PASS' }, pa.id).cmd, null);
+});
+
+test('view: design-only stays out of the KPIs and the rail, appears in a collapsed group with an Open Design Studio button; cells, rail rows and tiles are real buttons with aria-expanded / aria-controls; Esc handler; no innerHTML', async () => {
+  const mk = (id, name, extra = {}) => ({ id, name, targets: ['web'], pending: [], gates: [], blockers: [], allGates: [], tokens: { value: null }, ...extra });
+  const bad = mk('prd-00000001', 'Real', { allGates: [{ gate: 'build', status: 'FAIL', state: 'mandatory', reason: 'exit-code' }], blockers: [{ gate: 'build', status: 'FAIL', text: 'failed' }] });
+  const dOnly = mk('prd-00000002', 'Mockups', { designOnly: true, state: 'design-only', previewCount: 2, allGates: [{ gate: 'build', status: 'FAIL', state: 'mandatory' }] });
+  const win = await loadView({ factory: () => ({ available: true, products: [bad, dOnly] }) });
+  const page = win.AIH_VIEWS.tovaren.show(); const txt = page.map(textOf).join(' ');
+  let kpi = {}; let doGroup = 0, openBtn = 0, rows = 0, railBtns = 0, cellBtns = 0, spanImg = 0;
+  page.forEach((n) => walk(n, (x) => { if (hasClass(x, 'mc-kpi')) { const t = textOf(x); const m = /^(Products in work|Failed gates|All products) /.exec(t); if (m) kpi[m[1]] = t; } if (hasClass(x, 'fa-do')) doGroup++; if (x.tag === 'button' && /Open Design Studio/.test(textOf(x))) openBtn++; if (hasClass(x, 'fa-pr')) rows++; if (hasClass(x, 'fa-fb')) railBtns++; if (x.tag === 'button' && hasClass(x, 'cc') && x.attrs['data-gk'] && x.attrs['aria-controls'] === 'fa-gd') cellBtns++; if (x.attrs && x.attrs.role === 'img') spanImg++; }));
+  assert.match(kpi['Products in work'], /Products in work\s+1\b/); assert.match(kpi['Failed gates'], /Failed gates\s+1\b/); assert.match(kpi['Products in work'], /All products\s+1\b/, 'design-only is not counted');
+  assert.equal(doGroup, 1); assert.match(txt, /Design only \(1\)/); assert.match(txt, /1 design only/); assert.equal(openBtn, 1); assert.equal(rows, 1, 'only the tracked product has a lifecycle row'); assert.equal(railBtns, 1, 'only the real failure is in the rail'); assert.equal(cellBtns, 8);
+  assert.equal(spanImg, 0, 'lifecycle cells are buttons, not role=img spans');
+  const src = readFileSync(join(REPO, 'dashboard', 'factory-view.js'), 'utf8');
+  assert.match(src, /e\.key !== 'Escape'/); assert.match(src, /aria-controls/); assert.match(src, /aria-expanded/); assert.match(src, /id: 'fa-gd'/); assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML/.test(src));
+  assert.match(src, /preventScroll/); assert.match(src, /c\.sig === S\.gdSig/, 'the refresh rebuilds the drawer only when its content changed');
+});
+
+test('i18n + css: gate detail strings exist in Slovak, the drawer css has a focus ring and no accent colour', () => {
+  const sk = JSON.parse(readFileSync(join(REPO, 'dashboard', 'i18n', 'sk.json'), 'utf8'));
+  for (const k of ['Design only', 'Design only ({0})', '{0} design only', 'Gate detail', 'Stage detail', 'Next step', 'Open Design Studio', 'Close gate detail (Esc)']) assert.ok(typeof sk[k] === 'string' && sk[k], k);
+  const css = readFileSync(join(REPO, 'dashboard', 'factory.css'), 'utf8'); assert.match(css, /\.fa-gd \{[^}]*position: fixed/); assert.match(css, /focus-visible/); assert.ok(!/--mc-accent/.test(css));
+});
+
+test('view behaviour (fake DOM): clicking a stage cell and a rail row opens the gate detail drawer with the reason, next step and exact command; clicking again closes it', async () => {
+  const ctx = { demo: DD.demoFactory(), tt: { t: (k) => k } };
+  const w = await loadView({ factory: () => FA.factoryList(ctx), 'factory-product': (q) => FA.factoryProduct(ctx, q.get('id')) });
+  const page = w.AIH_VIEWS.tovaren.show(); await new Promise((r) => setTimeout(r, 30));
+  const find = (pred) => { let hit = null; page.forEach((n) => walk(n, (x) => { if (!hit && pred(x)) hit = x; })); return hit; };
+  const drawer = find((x) => x.attrs && x.attrs.id === 'fa-gd'); assert.ok(drawer); assert.equal(drawer.hidden, true);
+  const rail = find((x) => hasClass(x, 'fa-fb')); assert.ok(rail, 'a failed gate row exists in the demo'); rail.ev.click(); await new Promise((r) => setTimeout(r, 30));
+  assert.equal(drawer.hidden, false); assert.equal(FNode.focused && FNode.focused.attrs.id, 'fa-gd-h', 'focus moves into the drawer heading');
+  const t = textOf(drawer); assert.match(t, /Gate detail/); assert.match(t, /Why/); assert.match(t, /Next step|Command/);
+  const close = find((x) => x.tag === 'button' && x.attrs && x.attrs['aria-label'] === 'Close gate detail (Esc)'); assert.ok(close); close.ev.click(); assert.equal(drawer.hidden, true);
+  const cell = find((x) => x.tag === 'button' && hasClass(x, 'cc') && x.attrs['data-gk'].includes(':s:build')); cell.ev.click(); await new Promise((r) => setTimeout(r, 30));
+  assert.equal(drawer.hidden, false); assert.match(textOf(drawer), /Stage detail/); cell.ev.click(); assert.equal(drawer.hidden, true, 'the same trigger toggles');
+});
+
+test('phone width: the drawer is a modal dialog and the rest of the view is inert; both are removed on close; wide screens keep the aside', async () => {
+  const ctx = { demo: DD.demoFactory(), tt: { t: (k) => k } }; const routes = { factory: () => FA.factoryList(ctx), 'factory-product': (q) => FA.factoryProduct(ctx, q.get('id')) };
+  for (const [wide, matches] of [['phone', true], ['desktop', false]]) {
+    const w = await loadView(routes, { matchMedia: () => ({ matches }) }); const page = w.AIH_VIEWS.tovaren.show(); await new Promise((r) => setTimeout(r, 30));
+    const rootN = page[0]; const find = (pred) => { let hit = null; walk(rootN, (x) => { if (!hit && pred(x)) hit = x; }); return hit; };
+    const drawer = find((x) => x.attrs && x.attrs.id === 'fa-gd'); find((x) => hasClass(x, 'fa-fb')).ev.click(); await new Promise((r) => setTimeout(r, 30));
+    const others = rootN.kids.filter((k) => k !== drawer && !(k.attrs && k.attrs.role === 'status' && k.attrs['aria-live'] && false));
+    if (matches) { assert.equal(drawer.attrs.role, 'dialog', wide); assert.equal(drawer.attrs['aria-modal'], 'true'); assert.ok(others.length >= 4 && others.every((k) => k.inert === true), 'every other root child is inert'); }
+    else { assert.equal(drawer.attrs.role, undefined); assert.ok(others.every((k) => !k.inert)); assert.equal(drawer.attrs['aria-labelledby'], 'fa-gd-h'); }
+    find((x) => x.tag === 'button' && x.attrs && x.attrs['aria-label'] === 'Close gate detail (Esc)').ev.click();
+    assert.equal(drawer.attrs.role, undefined); assert.ok(others.every((k) => !k.inert), 'inert is removed again on close');
+  }
+});
+test('a11y source rules: Esc guard, focus return only from inside, unique copy keys, announced copy result, Copy failed key, design button names the product', () => {
+  const src = readFileSync(join(REPO, 'dashboard', 'factory-view.js'), 'utf8');
+  assert.match(src, /e\.key !== 'Escape' \|\| !S\.gd \|\| !root\.isConnected \|\| e\.defaultPrevented/); assert.match(src, /closeGate\(!a \|\| a === document\.body \|\| drawer\.contains\(a\)\)/);
+  assert.match(src, /'data-dk': 'c' \+ copyN\+\+/); assert.match(src, /live\.textContent = ''; setTimeout/); assert.match(src, /T\('Copy failed'\)/); assert.match(src, /T\('Open Design Studio'\) \+ ' - ' \+ name/);
+  const sk = JSON.parse(readFileSync(join(REPO, 'dashboard', 'i18n', 'sk.json'), 'utf8')); assert.equal(sk['Copy failed'], 'Kopírovanie zlyhalo');
+  const css = readFileSync(join(REPO, 'dashboard', 'factory.css'), 'utf8'); assert.match(css, /\.fa-root:has\(\.fa-gd:not\(\[hidden\]\)\)/); assert.match(css, /inset: -10px/);
 });

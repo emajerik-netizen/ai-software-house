@@ -1,5 +1,5 @@
 {
-  "factory.usage": "Príkazy továrne:\n  house.mjs product init [<priečinok>] --name \"<názov>\" [--product-path <rel>] [--targets android,windows] [--divisions a,b] [--level L2] [--ui]\n  house.mjs product status <id> [--json] | product list [--all] [--json]\n  house.mjs product set <id> kľúč=hodnota ...   (name level phase status version targets divisions ui team)\n  house.mjs product export <id> | product lock <id> --approval <id-schválenia> | product archive <id>\n  house.mjs approval record <id-schválenia> APPROVED|REJECTED --via chat --quote \"<slová majiteľa>\"",
+  "factory.usage": "Príkazy továrne:\n  house.mjs product init [<priečinok>] --name \"<názov>\" [--product-path <rel>] [--targets android,windows] [--divisions a,b] [--level L2] [--ui] [--design-only]\n  house.mjs product status <id> [--json] | product list [--all] [--json]\n  house.mjs product set <id> kľúč=hodnota ...   (name level phase status version targets divisions ui designOnly team)\n  house.mjs product export <id> | product lock <id> --approval <id-schválenia> | product archive <id>\n  house.mjs approval record <id-schválenia> APPROVED|REJECTED --via chat --quote \"<slová majiteľa>\"",
   "factory.usage.bad": "Chyba použitia: {why}",
   "factory.usage.unknown": "neznámy príkaz „{what}“",
   "factory.usage.option": "neznáma alebo neúplná voľba {opt}",
@@ -194,5 +194,15 @@
   "factory.why.no-final-approval": "ešte si nedal záverečné schválenie dizajnu",
   "factory.why.final-approval-for-older-rev": "tvoje záverečné schválenie dizajnu je pre staršiu verziu",
   "factory.hint.phase-v": "Spustite: house.mjs design check a11y | responsive | interaction --url http://127.0.0.1:<port>",
-  "factory.hint.needs-vision-or-owner": "treba posudzovateľa, ktorý vidí obrázky, alebo tvoju vlastnú kontrolu"
+  "factory.hint.needs-vision-or-owner": "treba posudzovateľa, ktorý vidí obrázky, alebo tvoju vlastnú kontrolu",
+  "factory.status.designonly": "Len návrh: {on} (zaregistrované pre náhľady dizajnu; do Továrne sa nepočíta)",
+  "factory.next.run": "Spusti kontrolu znova, aby sa zapísal čerstvý výsledok.",
+  "factory.next.lock": "Najprv zamkni príkazy (po schválení plánu). Pri štandardnom pláne použi --standard, inak pridaj --approval <approval-id>.",
+  "factory.next.env": "Skontroluj, aké nástroje sú nainštalované na tomto počítači.",
+  "factory.next.a11y": "Spusti kontrolu prístupnosti na bežiacej appke (<port> nahraď portom tvojej appky).",
+  "factory.next.level": "Daj produktu úroveň, aby sa uplatnili správne brány.",
+  "factory.next.review": "Nezávislý agent (nie ten, čo to postavil) to musí skontrolovať a zapísať výsledok, alebo to potvrdí vlastník.",
+  "factory.next.approve": "Toto potrebuje tvoje rozhodnutie: schváľ to v Control Center v Schvaľovaniach.",
+  "factory.next.later": "Zatiaľ nič nerob: nástroj pre túto bránu ešte neexistuje.",
+  "factory.next.check": "Skontroluj produkt znova, aby sa pohľad obnovil."
 }

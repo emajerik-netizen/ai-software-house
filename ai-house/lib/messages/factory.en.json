@@ -1,5 +1,5 @@
 {
-  "factory.usage": "Factory commands:\n  house.mjs product init [<folder>] --name \"<name>\" [--product-path <rel>] [--targets android,windows] [--divisions a,b] [--level L2] [--ui]\n  house.mjs product status <id> [--json] | product list [--all] [--json]\n  house.mjs product set <id> key=value ...   (name level phase status version targets divisions ui team)\n  house.mjs product export <id> | product lock <id> --approval <approval-id> | product archive <id>\n  house.mjs approval record <approval-id> APPROVED|REJECTED --via chat --quote \"<the owner's words>\"",
+  "factory.usage": "Factory commands:\n  house.mjs product init [<folder>] --name \"<name>\" [--product-path <rel>] [--targets android,windows] [--divisions a,b] [--level L2] [--ui] [--design-only]\n  house.mjs product status <id> [--json] | product list [--all] [--json]\n  house.mjs product set <id> key=value ...   (name level phase status version targets divisions ui designOnly team)\n  house.mjs product export <id> | product lock <id> --approval <approval-id> | product archive <id>\n  house.mjs approval record <approval-id> APPROVED|REJECTED --via chat --quote \"<the owner's words>\"",
   "factory.usage.bad": "Usage error: {why}",
   "factory.usage.unknown": "unknown command \"{what}\"",
   "factory.usage.option": "unknown or incomplete option {opt}",
@@ -194,5 +194,15 @@
   "factory.why.no-final-approval": "you have not given the final design approval yet",
   "factory.why.final-approval-for-older-rev": "your final design approval is for an older version",
   "factory.hint.phase-v": "Run: house.mjs design check a11y | responsive | interaction --url http://127.0.0.1:<port>",
-  "factory.hint.needs-vision-or-owner": "needs a reviewer who can see images, or your own review"
+  "factory.hint.needs-vision-or-owner": "needs a reviewer who can see images, or your own review",
+  "factory.status.designonly": "Design only: {on} (registered for design previews; not counted in the Factory)",
+  "factory.next.run": "Run the check again so a fresh result is recorded.",
+  "factory.next.lock": "Lock the commands first (after you approve the plan). With a standard plan use --standard; otherwise add --approval <approval-id>.",
+  "factory.next.env": "Check which tools are installed on this computer.",
+  "factory.next.a11y": "Run the accessibility check against the running app (replace <port> with the port of your app).",
+  "factory.next.level": "Give the product a level so the right gates apply.",
+  "factory.next.review": "An independent agent (not the one that built it) must review this and record a result, or the owner confirms it.",
+  "factory.next.approve": "This needs your decision: approve it in the Control Center under Approvals.",
+  "factory.next.later": "Nothing to do yet: the tool for this gate does not exist yet.",
+  "factory.next.check": "Re-check the product to refresh this view."
 }
