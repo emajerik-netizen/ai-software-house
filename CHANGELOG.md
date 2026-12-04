@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Live graph: the advisor's runs no longer appear as a separate node in the "Delegated" column. The fixed advisor under the CEO lights up instead (green while running, amber when waiting or blocked, red when failed, the same in the org view) and shows the run's duration. Each further concurrent run adds a copy below it ("Brain #2", "#3", …). Clicking a working advisor opens that run.
 - The advisor (`cto-advisor`, or a Fable-family advisor) is shown as **Brain** (Slovak: **Mozog**) in the Control Center: the advisor node under the CEO, its runs in the live graph and its row in the org view, and the "Advisor" line in the agent detail. The subtitle stays "advisor"; searching still finds the agent id. `house.mjs report fable` and the "outside cto-advisor" warning use the same name. Model detection (`isFableFamily`, the opt-in rule) is unchanged.
 
 ## 0.6.2 - 2026-12-03 - Design Studio preview fix, README screenshots
