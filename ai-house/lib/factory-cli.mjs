@@ -18,7 +18,7 @@ export const FACTORY_WORDS = ['product', 'team', 'preview', 'design', 'visual', 
 export const isFactoryCommand = (cmd, sub) => FACTORY_WORDS.includes(cmd) || (cmd === 'approval' && sub === 'record');
 
 const PRODUCT_FLAGS = {
-  init: { value: ['name', 'root', 'product-path', 'targets', 'divisions', 'level'], bool: ['ui'] },
+  init: { value: ['name', 'root', 'product-path', 'targets', 'divisions', 'level'], bool: ['ui', 'design-only'] },
   status: { value: [], bool: ['json'] },
   list: { value: [], bool: ['all', 'json'] },
   set: { value: [], bool: [] },
@@ -61,7 +61,7 @@ export async function factoryCommand({ cmd, sub, rest = [], out, error, lang = c
     if (sub === 'init') {
       if (!flags.name) return usage(T('factory.usage.name'));
       const root = resolve(flags.root || pos[0] || process.cwd());
-      const r = S.productInit({ name: flags.name, root, productPath: flags['product-path'], projectKey: projectKey ? projectKey(root) : undefined, targets: flags.targets, divisions: flags.divisions, level: flags.level, ui: flags.ui });
+      const r = S.productInit({ name: flags.name, root, productPath: flags['product-path'], projectKey: projectKey ? projectKey(root) : undefined, targets: flags.targets, divisions: flags.divisions, level: flags.level, ui: flags.ui, designOnly: flags['design-only'] });
       out.push(`PRODUCT ${r.product.id}`);
       out.push(T('factory.init.ok', { name: r.product.name, id: r.product.id, root: r.product.root }));
       for (const w of r.warnings) out.push(T('factory.init.dupname', { id: w.id, name: w.name }));
@@ -83,6 +83,7 @@ export async function factoryCommand({ cmd, sub, rest = [], out, error, lang = c
       out.push(T('factory.status.head', { name: pr.name, id: pr.id, phase: pr.phase, status: pr.status, level: pr.level || '-' }));
       out.push(T('factory.status.where', { root: pr.root, path: pr.productPath }));
       out.push(T('factory.status.targets', { targets: pr.targets.join(', ') || '-', divisions: pr.divisions.join(', ') || '-', ui: pr.ui ? 'yes' : 'no' }));
+      if (pr.designOnly) out.push(T('factory.status.designonly', { on: 'yes' }));
       out.push(pr.commandsLocked ? T('factory.status.locked', { n: Object.keys(pr.commandsLocked).length, via: pr.lockedBy?.via || '?' }) : pr.commandsProposed ? T('factory.status.proposed', { n: Object.keys(pr.commandsProposed).length }) : T('factory.status.nocommands'));
       out.push(T('factory.status.gates', { n: Object.keys(st.gates).length }));
       const i = st.integrity;

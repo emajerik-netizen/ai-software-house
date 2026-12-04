@@ -3,7 +3,7 @@
 //
 // Layout (<S> = <AI_HOUSE_ROOT>/factory-state):
 //   <S>/index.json            [{ id, name, root, productPath, projectKey, createdAt, archived }]   (index.lock = writer lock)
-//   <S>/<id>/product.json     schema 3 (see newProduct)
+//   <S>/<id>/product.json     schema 3 (see newProduct; optional boolean designOnly = registered only for design previews, display-only, not part of the plan)
 //   <S>/<id>/gates.jsonl      append-only hash chain, one JSON record per line (see appendRecord / analyzeChain)
 //   <S>/<id>/.lock            single writer lock for this product (pid + ts, stale after 30 s)
 //   <project>/.ai-house/      readable summary snapshot written by exportSummary(); NEVER read back by this code.
@@ -184,8 +184,8 @@ const slugList = (v, label, max = 10) => {
   if (arr.length > max || arr.some((x) => typeof x !== 'string' || !SLUG_RE.test(x))) throw err('INVALID_FIELD', 'invalid list', { field: label });
   return [...new Set(arr)];
 };
-function newProduct({ id, name, root, productPath, projectKey, targets, divisions, level, ui, now }) {
-  return { schema: SCHEMA, id, name, root, productPath, projectKey: projectKey || null, divisions, targets, level: level || null, phase: 'new', status: 'active', version: '0.0.0', team: [], ui: !!ui, authDataPii: false, planLocked: null, consumedApprovals: [], chainHead: null,
+function newProduct({ id, name, root, productPath, projectKey, targets, divisions, level, ui, designOnly, now }) {
+  return { schema: SCHEMA, id, name, root, productPath, projectKey: projectKey || null, divisions, targets, level: level || null, phase: 'new', status: 'active', version: '0.0.0', team: [], ui: !!ui, designOnly: !!designOnly, authDataPii: false, planLocked: null, consumedApprovals: [], chainHead: null,
     commandsProposed: null, commandsLocked: null, commandsHash: null, buildDefHash: null, buildDefFiles: [], lockedBy: null, createdAt: now, updatedAt: now };
 }
 // ---------- plan binding (security fix M2): level, ui, authDataPii and targets are part of what the owner approves ----------
@@ -199,6 +199,7 @@ function voidLockIfPlanChanged(p) {
   p.commandsLocked = null; p.lockedBy = null; p.planLocked = null; return true;
 }
 // Fields settable through `product set` / updateProduct, each validated. Commands, status 'archived' and ids are never set here.
+const parseBool = (v, field) => { if (v === true || v === 'true' || v === '1' || v === 'yes') return true; if (v === false || v === 'false' || v === '0' || v === 'no') return false; throw err('INVALID_FIELD', field + ' must be true or false', { field }); };
 const SETTERS = {
   name: (v) => { const s = str(v, 80); if (!s) throw err('INVALID_FIELD', 'the name is empty', { field: 'name' }); return s; },
   level: (v) => { if (v === null || v === '' || v === 'none') return null; if (!LEVELS.includes(v)) throw err('INVALID_FIELD', 'level must be L0-L4', { field: 'level' }); return v; },
@@ -207,7 +208,8 @@ const SETTERS = {
   version: (v) => { const s = str(v, 30); if (!/^[0-9A-Za-z][\w.+-]{0,29}$/.test(s)) throw err('INVALID_FIELD', 'invalid version', { field: 'version' }); return s; },
   targets: (v) => slugList(v, 'targets'),
   divisions: (v) => slugList(v, 'divisions'),
-  ui: (v) => { if (v === true || v === 'true' || v === '1' || v === 'yes') return true; if (v === false || v === 'false' || v === '0' || v === 'no') return false; throw err('INVALID_FIELD', 'ui must be true or false', { field: 'ui' }); },
+  ui: (v) => parseBool(v, 'ui'),
+  designOnly: (v) => parseBool(v, 'designOnly'),
   team: (v) => { const a = Array.isArray(v) ? v : String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean); if (a.length > 30 || a.some((x) => !AGENT_RE.test(String(x)))) throw err('INVALID_FIELD', 'invalid team list', { field: 'team' }); return [...new Set(a)]; },
 };
 export const SETTABLE_FIELDS = Object.keys(SETTERS);
@@ -229,7 +231,7 @@ export function listProducts({ includeArchived = false } = {}) {
 
 // product init. Rules: existing directory, realpath, not "/", not HOME, not under ~/.claude (nor inside AI House itself),
 // one product per (root, productPath); a duplicate NAME only warns. Returns { product, warnings, record }.
-export function productInit({ name, root, productPath, projectKey, targets, divisions, level, ui, platform = process.platform } = {}) {
+export function productInit({ name, root, productPath, projectKey, targets, divisions, level, ui, designOnly, platform = process.platform } = {}) {
   const nm = SETTERS.name(name);
   if (typeof root !== 'string' || !root) throw err('PATH_REJECTED', 'the project folder is missing', { reason: 'missing' });
   let real;
@@ -256,7 +258,7 @@ export function productInit({ name, root, productPath, projectKey, targets, divi
     if (dupName) warnings.push({ code: 'DUPLICATE_NAME', id: dupName.id, name: dupName.name });
     let id; do { id = 'prd-' + randomBytes(4).toString('hex'); } while (idx.some((e) => e.id === id) || existsSync(join(storeRoot(), id)));
     const product = newProduct({ id, name: nm, root: real, productPath: pp, projectKey: str(projectKey, 120) || null, targets: targets == null ? [] : slugList(targets, 'targets'),
-      divisions: divisions == null ? [] : slugList(divisions, 'divisions'), level: level == null ? null : SETTERS.level(level), ui: ui == null ? false : SETTERS.ui(ui), now });
+      divisions: divisions == null ? [] : slugList(divisions, 'divisions'), level: level == null ? null : SETTERS.level(level), ui: ui == null ? false : SETTERS.ui(ui), designOnly: designOnly == null ? false : SETTERS.designOnly(designOnly), now });
     mkdirSync(join(storeRoot(), id), { recursive: true, mode: 0o700 });
     writeAtomic(productFile(id), product);
     idx.push({ id, name: nm, root: real, productPath: pp, projectKey: product.projectKey, createdAt: now, archived: false });

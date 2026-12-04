@@ -393,3 +393,31 @@ test('L7: export does not write the absolute root', () => {
   const j = JSON.parse(readFileSync(join(root, '.ai-house', 'product.json'), 'utf8')); assert.equal('root' in j, false); assert.ok(!JSON.stringify(j).includes(HOME));
   assert.ok(!readdirSync(join(root, '.ai-house')).includes('.gitignore'));
 });
+
+// ---------------------------------------------------------------- designOnly flag (display class: registered only for design previews)
+test('designOnly: validated setter, init option, audit record, legacy product.json = false, does NOT void a plan lock, not part of the plan hash', () => {
+  const p = init({ designOnly: true }).product; assert.equal(p.designOnly, true); assert.equal(init().product.designOnly, false);
+  assert.throws(() => init({ designOnly: 'maybe' }), { code: 'INVALID_FIELD' });
+  for (const [v, want] of [[false, false], ['true', true], ['0', false], ['yes', true]]) assert.equal(S.updateProduct(p.id, { designOnly: v }).product.designOnly, want, String(v));
+  assert.throws(() => S.updateProduct(p.id, { designOnly: 'maybe' }), { code: 'INVALID_FIELD', vars: { field: 'designOnly' } });
+  assert.ok(S.SETTABLE_FIELDS.includes('designOnly'));
+  const r = S.updateProduct(p.id, { designOnly: true }); assert.ok(r.record.recId); const last = JSON.parse(lines(p.id).at(-1)); assert.equal(last.type, 'product.updated'); assert.deepEqual(last.fields, ['designOnly']);
+  assert.equal(S.verifyChain(p.id).ok, true);
+  assert.equal(S.hashPlan({ ...p, designOnly: true }), S.hashPlan({ ...p, designOnly: false }), 'the plan hash ignores the flag');
+  // a lock made for the current plan survives toggling the flag
+  const f = join(S.productDir(p.id), 'product.json'); const j = JSON.parse(readFileSync(f, 'utf8')); j.planLocked = { planHash: S.hashPlan(j), level: j.level, ui: j.ui, authDataPii: j.authDataPii, approvalId: 'A-1' }; writeFileSync(f, JSON.stringify(j));
+  const off = S.updateProduct(p.id, { designOnly: false }); assert.equal(off.lockCleared, false); assert.ok(S.getProduct(p.id).planLocked, 'the lock is still there');
+  // a legacy product.json without the field reads as "not design only"
+  delete j.designOnly; writeFileSync(f, JSON.stringify(j)); assert.equal(!!S.getProduct(p.id).designOnly, false);
+});
+test('house.mjs product init --design-only / set designOnly=... / status shows the flag; a bad value is refused', () => {
+  const H = tempHome('aih-fs-do-'); const env = { AI_HOUSE_ROOT: join(H, '.claude', 'ai-house') }; const R = (args) => run(HOUSE, args, { home: H, env });
+  const dir = join(H, 'proj'); mkdirSync(dir);
+  const a = R(['product', 'init', dir, '--name', 'Mockups', '--design-only']); assert.equal(a.code, 0, a.err); const id = /^PRODUCT (prd-[0-9a-f]{8})$/m.exec(a.out)[1];
+  assert.equal(JSON.parse(R(['product', 'status', id, '--json']).out).product.designOnly, true); assert.match(R(['product', 'status', id]).out, /Design only/);
+  const off = R(['product', 'set', id, 'designOnly=false']); assert.equal(off.code, 0, off.err); assert.match(off.out.trim().split('\n').at(-1), /^RECORD /);
+  assert.equal(JSON.parse(R(['product', 'status', id, '--json']).out).product.designOnly, false); assert.ok(!/Design only/.test(R(['product', 'status', id]).out));
+  assert.equal(R(['product', 'set', id, 'designOnly=maybe']).code, 1);
+  assert.equal(R(['product', 'set', id, 'designOnly=true']).code, 0); assert.equal(JSON.parse(R(['product', 'status', id, '--json']).out).product.designOnly, true);
+  assert.equal(R(['product', 'status', id]).code, 0, 'the chain stays intact');
+});
