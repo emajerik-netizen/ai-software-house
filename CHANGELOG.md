@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.6.3 - 2026-12-04 - Factory design-only products and gate drawer, advisor shown as Brain (Mozog)
 - Factory: **design-only products.** A product registered only to show mockups in the Design Studio can be marked `designOnly` (`house.mjs product init ... --design-only` or `house.mjs product set <id> designOnly=true|false`). It stays out of every Factory KPI, the failed-gates rail and the lifecycle, and appears in a collapsed "Design only (n)" group with an "Open Design Studio" button; the Design Studio keeps showing it. The flag is ignored (and labelled) as soon as the product has a locked plan, locked commands or any recorded gate result, so real problems are never hidden. Product schema stays 3; the change is recorded in the evidence chain.
 - Factory: **gate detail drawer.** A lifecycle stage cell, a row in "Failed gates" and a gate tile in the product detail are now real buttons that open one drawer with the state, the reason, what is missing, the next step and the exact `house.mjs ...` command (built on the server from validated ids only, with a copy button). Keyboard: Esc closes, focus moves into the drawer and returns to the trigger; the periodic refresh keeps focus and the open drawer.
 - Live graph: the advisor's runs no longer appear as a separate node in the "Delegated" column. The fixed advisor under the CEO lights up instead (green while running, amber when waiting or blocked, red when failed, the same in the org view) and shows the run's duration. Each further concurrent run adds a copy below it ("Brain #2", "#3", …). Clicking a working advisor opens that run.
