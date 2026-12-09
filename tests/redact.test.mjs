@@ -5,7 +5,7 @@ import { redactLog, redactLine, LogRedactor, redactArgv, redactNote } from '../a
 
 const SECRETS = {
   aws: 'AKIAABCDEFGHIJKLMNOP', azureKey: 'AccountKey=abc123DEF456ghi789+/==', azureSas: 'SharedAccessSignature=sv=2020&sig=Zm9vYmFyYmF6', npm: 'npm_abcdefghijklmnopqrstuvwxyz0123456789', slack: 'xoxb-1234567890-abcdefghij',
-  google: 'AIzaSyA1234567890abcdefghijklmnopqrstuv', bearer: 'Authorization: Bearer abcdef0123456789.token', gradle: '-Pandroid.injected.signing.store.password=hunter2', flag: '--password hunter2', storePwd: 'storePassword=hunter2',
+  google: 'AIza' + 'SyA1234567890abcdefghijklmnopqrstuv', bearer: 'Authorization: Bearer abcdef0123456789.token', gradle: '-Pandroid.injected.signing.store.password=hunter2', flag: '--password hunter2', storePwd: 'storePassword=hunter2',
   keyPwd: 'keyPassword: hunter2', envKey: 'MY_API_KEY=abcd1234', envSecret: 'CLIENT_SECRET=abcd1234', envToken: 'GH_TOKEN=abcd1234', ghp: 'ghp_' + 'a'.repeat(30), sk: 'sk-' + 'b'.repeat(24), jwt: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.abcdefghij', email: 'owner@example.com', conn: 'Server=tcp:db.example.net;User Id=x;Password=y;',
 };
 test('every pattern of the catalog is hidden; the surrounding text survives', () => {
